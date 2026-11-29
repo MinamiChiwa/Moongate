@@ -82,7 +82,7 @@
                 </DockPanel>
               </Button>
 
-              <!-- 游戏连接器状态：未启用／已连接／已失效／未连接游戏等；点击打开弹出层，在里面启用、查看命令行文件与游戏状态、恢复原设置。 -->
+              <!-- CLI 工具状态：未启用／已连接／已失效／未连接游戏等；点击打开弹出层，在里面启用、查看命令行文件与游戏状态、恢复原设置。 -->
               <Button DockPanel.Dock="Top" x:Name="ConnectorChip" Classes="chip" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                       Margin="0,0,0,8" Command="{Binding Connector.ToggleLayerCommand}"
                       ToolTip.Tip="{Binding Connector.ChipTip}" AutomationProperties.Name="{Binding Connector.ChipTip}">
@@ -335,7 +335,7 @@
           </Border>
         </Panel>
 
-        <!-- 游戏连接器：叠在窗口内的弹出层，从状态胶囊下方展开，内容与设置页卡片相同；点外面或按 Esc 关闭，Tab 只在层内循环。 -->
+        <!-- CLI 工具：叠在窗口内的弹出层，从状态胶囊下方展开，内容与设置页卡片相同；点外面或按 Esc 关闭，Tab 只在层内循环。 -->
         <Panel x:Name="ConnectorLayer" IsVisible="{Binding Connector.IsOpen}">
           <Border Background="Transparent" PointerPressed="OnConnectorOutsidePressed" />
           <Border x:Name="ConnectorPanel" Classes="panel popup" Classes.open="{Binding Connector.IsOpen}"
@@ -356,7 +356,7 @@
           </Border>
         </Panel>
 
-        <!-- 首次启用游戏连接器前的风险确认：窗口级居中；点外面不关闭，Esc 等于取消，焦点落在确认按钮。
+        <!-- 首次启用 CLI 工具前的风险确认：窗口级居中；点外面不关闭，Esc 等于取消，焦点落在确认按钮。
              后端记住确认后（riskAcknowledged）不再出现；确认才发送启用请求，取消不发送。 -->
         <Panel x:Name="ConnectorRiskLayer" IsVisible="{Binding Connector.RiskOpen}">
           <Border Background="Transparent" PointerPressed="OnConnectorRiskOutsidePressed" />
@@ -384,7 +384,6 @@
                   </Border>
                   <TextBlock Classes="name strong" Text="{DynamicResource GC.RiskModules}" />
                   <TextBlock x:Name="ConnectorRiskModulesNow" Classes="body" Text="{DynamicResource GC.RiskModulesNow}" />
-                  <TextBlock x:Name="ConnectorRiskModulesLater" Classes="body muted" Text="{DynamicResource GC.RiskModulesLater}" />
                 </StackPanel>
               </ScrollViewer>
             </DockPanel>

@@ -167,6 +167,22 @@ public sealed record HealingTargetRow(string Name, string Amount, string Share, 
     public string EffectiveHint => EffectiveTip.Length > 0 ? EffectiveTip : Effective;
 }
 
+/// <summary>
+/// 明细里的“时间占比”：统计范围内每种正面效果（自身生效的增益）的生效时长占比，按占比从高到低，未知的排在最后。
+/// <see cref="Note"/> 写明口径、扣除的缺口与没有列出的极性未知的效果；后端没有生效时长（旧记录、未统计自身效果）时 <see cref="Missing"/> 为真、没有行。
+/// </summary>
+public sealed record EffectUptimeView(IReadOnlyList<EffectUptimeRow> Rows, string Note, bool Missing);
+
+/// <summary>
+/// 时间占比表的一行：效果编号、名称（游戏原文，缺失时为“未知效果”）、占比与生效时长（开始或结束时间不可靠时为“未知”）、悬停说明，
+/// 以及按占比排序用的比例（未知为 -1）。名称前的五边形与效果卡片相同（正面蓝色）。
+/// </summary>
+public sealed record EffectUptimeRow(string EffectId, string Name, string Share, string Active, string Tip, double Ratio)
+{
+    private static readonly EffectRow Icon = new(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, Polarity: EffectPolarity.Positive);
+    public IBrush Fill => Icon.Fill;
+}
+
 public sealed record EncounterRow(string Id, string When, string Target, string Length, string Dps, string Quality,
     bool Favorite, string Segment = "", string Record = "", bool DataIncomplete = false)
 {
@@ -344,6 +360,9 @@ public sealed record CombatPageData(string Status, IReadOnlyList<KpiTile> Kpis, 
 
     /// <summary>记录明细窗口的记录标题；DPS检测页与实时明细窗口为空。</summary>
     public RecordHeader? RecordInfo { get; init; }
+
+    /// <summary>明细里的“时间占比”；当前范围没有数据时为空。</summary>
+    public EffectUptimeView? Uptime { get; init; }
 
     /// <summary>
     /// 收藏浮窗的数据来源，不受“只显示收藏”影响：全部自身效果（已排好倒计时总时长）、当前攻击目标（与 DPS 浮窗血量区块同一个）的全部效果、
@@ -982,6 +1001,15 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
         new() { Id = "overheal", HeaderKey = "C.ColOverheal", Path = nameof(HealingTargetRow.Overheal), Kind = ColumnKind.Number, Width = 96,
             ToolTipPath = nameof(HealingTargetRow.EffectiveHint) }
     ];
+
+    /// <summary>“时间占比”：当前范围内正面效果的生效时长占比（主页面与明细窗口同一张表）；范围没有数据时不显示。</summary>
+    public bool HasUptime => Data.Uptime is not null;
+    public IReadOnlyList<EffectUptimeRow> UptimeRows => Data.Uptime?.Rows ?? [];
+    public string UptimeNote => Data.Uptime?.Note ?? string.Empty;
+    public bool HasUptimeNote => UptimeNote.Length > 0;
+    /// <summary>表格没有行时的文字：后端没有生效时长为“未读取”，有数据但没有正面效果时写明。</summary>
+    public string UptimeEmpty => Data.Uptime is { Missing: false }
+        ? UiText.Pick("这个范围没有正面效果", "這個範圍沒有正面效果") : UiText.Pick("未读取", "未讀取");
 
     /// <summary>明细表是否加入攻击特性与元素五列；表格横向滚动可到达。</summary>
     public bool ShowTraitColumns => Data.ShowTraitColumns;

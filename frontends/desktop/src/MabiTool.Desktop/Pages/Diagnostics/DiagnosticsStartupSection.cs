@@ -32,9 +32,10 @@ public sealed class DiagnosticsStartupSection : ObservableObject
             message = name is null ? Pick("已取消保存", "已取消儲存") : Pick($"已保存：{name}", $"已儲存：{name}");
             failed = false;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        // 生成、保存对话框与写入的任何失败都写在页面上（命令不等待这个任务，异常不能漏出去）。
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            message = Pick("保存失败：", "儲存失敗：") + Localization.CodeText.Error(exception);
+            message = Pick("保存失败：", "儲存失敗：") + Localization.CodeText.SaveError(exception);
             failed = true;
         }
         Raise(string.Empty);

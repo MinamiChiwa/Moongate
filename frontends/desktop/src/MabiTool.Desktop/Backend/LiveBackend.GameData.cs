@@ -8,11 +8,12 @@ using static MabiTool.Desktop.Localization.UiText;
 
 namespace MabiTool.Desktop.Backend;
 
-// 游戏连接器的数据读取（角色页、背包页资源卡的货币、环境信息与附近演奏浮窗元件）、交易所查价与背包估价。
+// CLI 工具的数据读取（角色页、背包页资源卡的货币、环境信息与附近演奏浮窗元件）、交易所查价与背包估价。
 // 读取只在界面可见时进行：角色页（可见处 character）读货币以外的全部主题，进入页面带 Refresh；背包页（inventory）只读货币；环境信息元件（overlay.environment）只读环境，
 // 附近演奏元件（overlay.nearby）只读附近；背包估价（inventory.valuation，背包页可见且估价开关打开）按名称向交易所取价。
 // 每个主题按自己的间隔读取（环境与附近 5 秒，属性、货币、任务 30 秒，成长指南 60 秒，估价 60 秒），没有可见使用者时一概不读；
 // 读取在后台任务里进行，不占住主循环；后端没有这些接口（旧宿主，404）时本次连接不再探测，读取失败按未读取。
+// 角色页的装备卡另读宿主装备栏，调度挂在这里（见 LiveBackend.Equipment.cs）。
 public sealed partial class LiveBackend
 {
     /// <summary>一次数据查询之后，同一主题再读的最小间隔（界面请求刷新时也不早于这个间隔的一部分，见 <see cref="ForcedSpacing"/>）。</summary>
@@ -61,6 +62,7 @@ public sealed partial class LiveBackend
             valuationUnsupported = false; valuationShown = false; valuationRows = new(StringComparer.Ordinal);
             valuationPricedAt = null; valuationFailure = null; valuationSignature = string.Empty; valuationReadAt = 0;
             valuationView = InventoryValuationView.Off;
+            ResetEquipment();
         }
     }
 
@@ -121,6 +123,7 @@ public sealed partial class LiveBackend
                 next = next is null ? at : Math.Min(next.Value, at);
             }
         if (ValuationDueAt(now) is { } valuation) next = next is null ? valuation : Math.Min(next.Value, valuation);
+        if (EquipmentDueAt(now) is { } equipment) next = next is null ? equipment : Math.Min(next.Value, equipment);
         return next;
     }
 
@@ -129,6 +132,7 @@ public sealed partial class LiveBackend
         List<string> topics;
         bool refresh;
         int generation;
+        lock (gate) StartEquipmentIfDue(api, token);
         lock (gate)
         {
             if (gameDataUnsupported || gameDataTask is { IsCompleted: false }) { StartValuationIfDue(api, token); return; }
@@ -243,10 +247,14 @@ public sealed partial class LiveBackend
         return nearbyMemo.Get([data, Localization.UiText.Language], () => CharacterMapper.Nearby(data));
     }
 
-    // 角色页的“刷新”：下一轮带 Refresh 读取角色页的全部主题（同一主题两次读取至少相隔 3 秒）。
+    // 角色页的“刷新”：下一轮带 Refresh 读取角色页的全部主题并重读装备栏（同一主题两次读取至少相隔 3 秒）。
     private void RequestCharacterRefresh()
     {
-        lock (gate) foreach (var topic in CharacterTopics) topicForced.Add(topic);
+        lock (gate)
+        {
+            foreach (var topic in CharacterTopics) topicForced.Add(topic);
+            equipmentForced = true;
+        }
         MarkDue(Due.Status, immediate: true);
     }
 

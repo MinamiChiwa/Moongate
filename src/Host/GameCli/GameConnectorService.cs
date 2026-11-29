@@ -92,8 +92,13 @@ public sealed class GameConnectorService : BackgroundService
     }
 
     /// <summary>紧急停止：取消排队的命令行调用并中断在途进程，游戏动作状态由调用方记为未知。</summary>
+    /// <summary>紧急停止时触发：没有持有活动锁、正在等待的执行（例如生活队列等加工完成）据此停下，不再发出命令。</summary>
+    public event Action? EmergencyStopped;
+
     public void EmergencyStop()
     {
+        // 先让等待中的执行记下紧急停止，再中断命令行：被中断的命令按紧急停止的原因结束。
+        EmergencyStopped?.Invoke();
         Cli.Interrupt();
         // 被中断的命令是否已让游戏动作生效未知：稍后重查一次演奏状态（结果只进诊断，不推进任何队列）。
         if (Current.Status.KnownValue == GameConnectorStatus.Connected)
@@ -264,17 +269,17 @@ public sealed class GameConnectorService : BackgroundService
 
     public async Task<GameConnectorSnapshot> CommandAsync(string principal, GameConnectorCommand command, string? idempotencyKey, CancellationToken ct = default)
     {
-        if (command is null || !Actions.Contains(command.Action, StringComparer.Ordinal)) throw new OperationException("request.invalid", "连接器命令无效");
+        if (command is null || !Actions.Contains(command.Action, StringComparer.Ordinal)) throw new OperationException("request.invalid", "CLI 工具命令无效");
         if (command.GameDirectory is { } given && (given.Length > 512 || given.Any(char.IsControl))) throw new OperationException("request.invalid", "游戏目录无效");
         var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(command, ContractJson.Options)));
         if (command.Action != "refresh")
         {
-            if (idempotencyKey is null) throw new OperationException("idempotency.required", "连接器命令需要 Idempotency-Key");
+            if (idempotencyKey is null) throw new OperationException("idempotency.required", "CLI 工具命令需要 Idempotency-Key");
             lock (gate)
             {
                 Prune();
                 if (receipts.TryGetValue((principal, idempotencyKey), out var previous))
-                    return previous.Hash == hash ? previous.Snapshot : throw new OperationException("idempotency.conflict", "幂等键已用于其他连接器命令");
+                    return previous.Hash == hash ? previous.Snapshot : throw new OperationException("idempotency.conflict", "幂等键已用于其他 CLI 工具命令");
             }
         }
         await commandGate.WaitAsync(ct).ConfigureAwait(false);
@@ -285,7 +290,7 @@ public sealed class GameConnectorService : BackgroundService
                 lock (gate)
                 {
                     Prune();
-                    if (receipts.Count >= MaximumReceipts) throw new OperationException("resource.capacityExceeded", "连接器命令回执达到上限");
+                    if (receipts.Count >= MaximumReceipts) throw new OperationException("resource.capacityExceeded", "CLI 工具命令回执达到上限");
                     receipts[(principal, idempotencyKey!)] = new(hash, result, clock.GetTimestamp());
                 }
             return result;
@@ -363,14 +368,14 @@ public sealed class GameConnectorService : BackgroundService
         "gameCli.directoryInvalid" => "所选目录里没有台服游戏程序",
         "gameCli.cliUnavailable" => "命令行工具文件不可用",
         "gameCli.deployedDiffers" => "台服目录已有不同的命令行工具",
-        "gameCli.noBackup" => "没有可恢复的连接器配置记录",
-        "gameCli.alreadyEnabled" => "连接器已经启用并已连接",
-        "gameCli.notEnabled" => "连接器尚未启用",
+        "gameCli.noBackup" => "没有可恢复的 CLI 工具配置记录",
+        "gameCli.alreadyEnabled" => "CLI 工具已经启用并已连接",
+        "gameCli.notEnabled" => "CLI 工具尚未启用",
         "gameCli.riskNotAcknowledged" => "首次开启需要先确认风险",
         "gameCli.preferencesMissing" => "未找到台服设置，请先正常启动台服一次",
-        "storage.unavailable" => "当前宿主没有数据根，无法启用连接器",
-        "platform.unsupported" => "当前平台不支持游戏连接器",
-        _ => "连接器操作无法完成"
+        "storage.unavailable" => "当前宿主没有数据根，无法启用 CLI 工具",
+        "platform.unsupported" => "当前平台不支持 CLI 工具",
+        _ => "CLI 工具操作无法完成"
     });
 
     private void Prune()

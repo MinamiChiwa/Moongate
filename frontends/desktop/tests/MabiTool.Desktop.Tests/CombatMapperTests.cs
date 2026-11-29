@@ -113,6 +113,26 @@ public sealed class CombatMapperTests
         Assert.Equal("不适用", rows[2].Range);
     }
 
+    // 时间占比只列正面效果，按占比排序；时间不可靠的写“未知”，后端没有生效时长时为“未读取”，都不显示 0。
+    [AvaloniaFact]
+    public void UptimeListsPositiveEffectsByShareAndKeepsUnreliableOrMissingTimesUnknown()
+    {
+        static CombatEffectUptime Effect(ulong id, double? active, double? ratio, string? polarity, string? reason = null) =>
+            new(new(id), active, ratio, reason, new("effect", new(id), "效果" + id, CombatNames.Resolved), polarity);
+        var view = CombatMapper.Uptime(new("self-effect-uptime-v1", 120000, 80000,
+            [Effect(1, 20000, 0.25, "buff"), Effect(2, 50000, 0.625, "buff"), Effect(3, null, null, "buff", "effect-end-unknown"),
+             Effect(4, 80000, 1, "debuff"), Effect(5, 80000, 1, null)], ["combat.captureDrops"]));
+        Assert.False(view.Missing);
+        Assert.Equal(["效果2", "效果1", "效果3"], view.Rows.Select(row => row.Name));
+        Assert.Equal(("62.5%", "0:50"), (view.Rows[0].Share, view.Rows[0].Active));
+        Assert.Equal(("未知", "未知"), (view.Rows[2].Share, view.Rows[2].Active));
+        Assert.Contains("时长未知", view.Rows[2].Tip);
+        Assert.Contains("抓包缺口 0:40 不计入", view.Note);
+        Assert.Contains("另有 1 种效果的极性未读取", view.Note);
+        var missing = CombatMapper.Uptime(null);
+        Assert.True(missing.Missing); Assert.Empty(missing.Rows);
+    }
+
     [AvaloniaFact]
     public void SummaryNumbersAndAttributionComeFromEncounter()
     {

@@ -206,7 +206,26 @@ public sealed record CombatEncounter(string Id, string Owner, string Observation
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatSegment? Segment = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatHealingSummary? Healing = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatRecordInfo? Record = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatBreakSummary? Break = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatBreakSummary? Break = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatEffectUptimeSummary? EffectUptime = null);
+/// <summary>
+/// 本机效果在统计范围内的生效时长（口径 self-effect-uptime-v1）。RangeMs 为统计范围时长（与 summary.durationMs 相同），
+/// ObservedMs 为扣除观测缺口时段后的时长；Effects 每种效果编号一项，同一效果的多层、多施放者与刷新按区间并集计时、不重复计算。
+/// Reasons 为范围内观测缺口的原因（缺口时段的生效状态未知，分子与分母一并扣除）及 effect-uptime-capacity（效果或区间超出上限）。
+/// 旧记录、未统计自身效果的观察与按起止时间截取的范围为空。
+/// </summary>
+public sealed record CombatEffectUptimeSummary(string CalculationVersion, double RangeMs, double ObservedMs,
+    IReadOnlyList<CombatEffectUptime> Effects, IReadOnlyList<string> Reasons);
+/// <summary>
+/// 一种本机效果的生效时长：ActiveMs 为统计范围内（扣除缺口时段）至少有一个实例生效的总时长，Ratio = ActiveMs ÷ ObservedMs。
+/// 开始或结束时间不可靠时两者为空并以 Reason 说明：effect-end-unknown（时长未知且到范围结束仍未移除）、
+/// effect-start-unknown（范围开始时已生效、但最后一次观测早于抓包缺口，范围内没有再次观测到）、effect-uptime-capacity。
+/// ResolvedName 与 Polarity 在读取时按客户端 Buff 表补齐，含义与效果视图相同。
+/// </summary>
+public sealed record CombatEffectUptime(UInt64String EffectId, double? ActiveMs, double? Ratio,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? ResolvedName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Polarity = null);
 /// <summary>
 /// 不是自动分段的历史记录：<c>timed-measurement</c> 为定时测量的结果，<c>saved-range</c> 为“保存记录”按范围存下的副本。
 /// 自动分段与旧历史为空。Name 为用户起的名称；Source 记录保存时的来源范围。

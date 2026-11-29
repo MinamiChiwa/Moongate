@@ -712,43 +712,56 @@ public sealed class OverlayTests
         canvas.LayoutUpdated += (_, _) => { layoutPasses++; canvas.PollDrag(); };
         try
         {
+            // 元件在副显示器正中（比例 0.5）：改尺寸期间外框左上角一直留在按下时的位置（布局按像素取整，允许半像素）。
+            var start = canvas.BoundsOf("color.current")!.Value;
+            void TopLeftStays()
+            {
+                var now = canvas.BoundsOf("color.current")!.Value.TopLeft;
+                Assert.InRange(now.X - start.X, -0.5, 0.5);
+                Assert.InRange(now.Y - start.Y, -0.5, 0.5);
+            }
             var press = Center(canvas.HandleOf("color.current")!, secondary);
             (cursor.Position, cursor.PrimaryButtonDown) = (OnSecondary(press), true);
             secondary.MouseDown(press, MouseButton.Left);
             Assert.True(canvas.IsManipulating);
 
-            // 拖过显示器右边界，一直拖到主显示器右下角：宽度停在副显示器工作区以内（扣除两侧边距），高度对齐 8 px 且不超出工作区。
+            // 拖过显示器右边界，一直拖到主显示器右下角：左上角不动，宽高停在副显示器工作区的右边距与下边距处（按 8 px 向下取整）。
             cursor.Position = new PixelPoint(1900, 1079);
             canvas.PollDrag();
             LayoutProbe.Render(secondary);
             var monitor = UserScreens[1].WorkingArea;
-            Assert.Equal(Math.Floor((monitor.Width / 1.25 - 24) / 8) * 8, color.Width);
-            Assert.InRange(color.Height!.Value, 304, monitor.Height / 1.25 - 24);
+            Assert.Equal(Math.Floor((monitor.Width / 1.25 - 12 - start.X) / 8) * 8, color.Width);
+            Assert.Equal(Math.Floor((monitor.Height / 1.25 - 12 - start.Y) / 8) * 8, color.Height);
             Assert.Equal(0, color.Height!.Value % 8);
             Assert.True(canvas.BoundsOf("color.current")!.Value.Right <= monitor.Width / 1.25 + 0.5);
+            TopLeftStays();
             // 光标不动时再排版几次：尺寸不变，不再要求排版。
             layoutPasses = 0;
             LayoutProbe.Render(secondary);
             LayoutProbe.Render(secondary);
             Assert.InRange(layoutPasses, 0, 4);
 
-            // 拖到最小以下：停在元件的最小尺寸 200×120。
+            // 拖到最小以下：停在元件的最小尺寸 200×120，左上角仍不动。
             cursor.Position = OnSecondary(press - new Vector(2000, 2000));
             canvas.PollDrag();
             LayoutProbe.Render(secondary);
             Assert.Equal((200d, 120d), (color.Width!.Value, color.Height!.Value));
+            TopLeftStays();
 
-            // 主按键松开：结束并保存，最终尺寸合法。
+            // 主按键松开：结束并保存，最终尺寸合法；保存的比例位置与尺寸就是看到的样子。
             cursor.Position = OnSecondary(press + new Vector(40, 24));
             cursor.PrimaryButtonDown = false;
             canvas.PollDrag();
             Assert.False(canvas.IsManipulating);
+            // 松开消息随后到达窗口，手柄的指针捕获随之释放；否则下一次按下仍交给手柄，变成又一次改尺寸。
+            secondary.MouseUp(press + new Vector(40, 24), MouseButton.Left);
             var saved = new OverlayLayoutStore(path).Active.Widgets.Single(widget => widget.WidgetId == "color.current");
-            Assert.Equal((color.Width, color.Height), (saved.Width, saved.Height));
+            Assert.Equal((color.X, color.Y, color.Width, color.Height), (saved.X, saved.Y, saved.Width, saved.Height));
             Assert.True(color.Width >= 200 && color.Height >= 120 && double.IsFinite(color.Width!.Value) && double.IsFinite(color.Height!.Value));
 
             // 之后仍可操作：再拖动一次元件。
             LayoutProbe.Render(secondary);
+            TopLeftStays();
             var frame = canvas.BoundsOf("color.current")!.Value;
             var grab = frame.TopLeft + new Vector(24, 24);
             (cursor.Position, cursor.PrimaryButtonDown) = (OnSecondary(grab), true);
@@ -760,6 +773,7 @@ public sealed class OverlayTests
             Assert.False(canvas.IsManipulating);
             LayoutProbe.Render(secondary);
             Assert.NotEqual(frame.TopLeft, canvas.BoundsOf("color.current")!.Value.TopLeft);
+            Assert.Equal((saved.Width, saved.Height), (color.Width, color.Height));
         }
         finally
         {
@@ -799,6 +813,19 @@ public sealed class OverlayTests
             Assert.Equal(resized, (saved.Width, saved.Height));
             // 诊断未打开也记下这次超时结束。
             Assert.Contains("resize color.current ended: no input for 10 s", File.ReadAllText(trace));
+
+            // 松开没有送到窗口：结束时释放手柄上的指针捕获，下一次在元件上按下拖动是移动，尺寸不变。
+            var (x, y) = (color.X, color.Y);
+            var frame = Center(canvas.FrameOf("color.current")!, secondary);
+            (cursor.Position, cursor.PrimaryButtonDown) = (OnSecondary(frame), true);
+            secondary.MouseDown(frame, MouseButton.Left);
+            cursor.Position = OnSecondary(frame + new Vector(-120, -80));
+            canvas.PollDrag();
+            Assert.Equal(resized, (color.Width, color.Height));
+            Assert.NotEqual((x, y), (color.X, color.Y));
+            cursor.PrimaryButtonDown = false;
+            canvas.PollDrag();
+            Assert.False(canvas.IsManipulating);
         }
         finally
         {
@@ -1558,6 +1585,9 @@ public sealed class OverlayTests
             LayoutProbe.Render(window);
             Assert.Equal(probe.Width!.Value, canvas.BoundsOf("probe.widget")!.Value.Width, 0);
             Assert.Equal(probe.Height!.Value, canvas.BoundsOf("probe.widget")!.Value.Height, 0);
+            // 没有显示器信息（整个画布当作一块）时左上角同样不动，元件不以中心放大。
+            Assert.InRange(canvas.BoundsOf("probe.widget")!.Value.X - start.X, -0.5, 0.5);
+            Assert.InRange(canvas.BoundsOf("probe.widget")!.Value.Y - start.Y, -0.5, 0.5);
 
             // 不能拖到最小尺寸以下（扩展元件没有声明时为 96 × 48）。
             Drag(window, Center(handle, window), new Vector(-2000, -2000));

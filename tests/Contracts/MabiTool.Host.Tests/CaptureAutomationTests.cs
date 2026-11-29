@@ -244,6 +244,8 @@ public sealed class CaptureAutomationTests
         var perDevice = records.Single(record => record.Event == "observation.capture.device").Fields!;
         Assert.Equal(DiagnosticEvents.CaptureDevice.Fields.Count, perDevice.Count);
         Assert.Equal(("wintun", "101", "link:113", "4096"), (perDevice["kind"], perDevice["linkType"], perDevice["issue"], perDevice["candidateDropped"]));
+        var connections = records.Single(record => record.Event == "observation.capture.connections").Fields!;
+        Assert.Equal(DiagnosticEvents.CaptureConnections.Fields.Count, connections.Count);
     }
 
     [Fact]

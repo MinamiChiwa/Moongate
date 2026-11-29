@@ -14,7 +14,7 @@ public sealed record PlaylistChip(string Id, string Name, string Note, string Co
 
 /// <summary>
 /// 一张乐谱。标题是游戏原文；<see cref="Tag"/> 说明同名第几张或无法选取的原因，
-/// <see cref="Selectable"/> 为假时不能加入队列，<see cref="Blocked"/> 写明原因（悬浮提示）；<see cref="Support"/> 是游戏连接器报告的可演奏性（玩家自制乐谱不能经连接器演奏）；
+/// <see cref="Selectable"/> 为假时不能加入队列，<see cref="Blocked"/> 写明原因（悬浮提示）；<see cref="Support"/> 是 CLI 工具报告的可演奏性（玩家自制乐谱不能经 CLI 工具演奏）；
 /// <see cref="Source"/> 是名称前来源标签的文字（游戏乐谱、自制乐谱、导入），<see cref="SourceKey"/> 是与界面语言无关的来源键
 /// （<see cref="ScoreSources.Game"/>、<see cref="ScoreSources.Composed"/>、<see cref="ScoreSources.Imported"/>，其他提供方为提供方原文），来源筛选按它比较。
 /// </summary>

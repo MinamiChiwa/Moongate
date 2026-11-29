@@ -323,7 +323,7 @@ public sealed class DiagnosticsTests
 
         Assert.False(export.ConfirmOpen);
         Assert.Equal((DiagnosticExportScope.LatestCapture, backend.SampleCapture!.SessionId), backend.DiagnosticExports.Single());
-        Assert.Equal("moongate-diagnostics-sample.json", saved);
+        Assert.Equal("moongate-diagnostics-sample.json.gz", saved);
         Assert.StartsWith("已保存", export.Message);
     }
 
@@ -379,6 +379,83 @@ public sealed class DiagnosticsTests
         await export.ExportAsync();
         export.ConfirmCommand.Execute(null);
         Assert.Equal(1, saves);
+    }
+
+    [Fact]
+    public void AllSessionsExportSubmitsTheTenMostRecentlyWrittenSessionsAndSkipsOnesBeingDeleted()
+    {
+        var start = new DateTimeOffset(2026, 11, 27, 0, 0, 0, TimeSpan.Zero);
+        MabiTool.Contracts.DiagnosticSessionSnapshot Session(int index, string state = "completed") => new(index.ToString("x32"), "owner",
+            "core", state, new(1), start.AddHours(index), start.AddHours(index).AddMinutes(30), new(0), new(0), new(0), new string('0', 64));
+        // 宿主默认保留 10 个已完成会话，加上正在写入的会话共 11 个；另有一个正在清理。
+        var sessions = Enumerable.Range(1, 10).Select(index => Session(index)).Append(Session(11, "active")).Append(Session(12, "deleting")).ToList();
+
+        var (chosen, notRequested) = LiveBackend.ExportSessions(sessions, DiagnosticExportScope.AllSessions, null);
+        Assert.Equal(LiveBackend.MaximumExportSessions, chosen.Count);
+        Assert.Equal(Enumerable.Range(2, 10).Reverse().Select(index => index.ToString("x32")), chosen.Select(item => item.Id));
+        Assert.Equal(1, notRequested);
+
+        var (capture, none) = LiveBackend.ExportSessions(sessions, DiagnosticExportScope.LatestCapture, 3.ToString("x32"));
+        Assert.Equal(3.ToString("x32"), Assert.Single(capture).Id);
+        Assert.Equal(0, none);
+    }
+
+    [AvaloniaFact]
+    public void ExportDocumentIsReadAfterDecompressionForDetailAndOmittedSessions()
+    {
+        UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
+        var written = new DateTimeOffset(2026, 11, 28, 10, 5, 0, TimeSpan.Zero);
+        var document = new MabiTool.Contracts.DiagnosticExportDocument(2, written, [], [], true,
+            [new(new string('a', 32), "core", written, written, "exportBudget"), new(new string('b', 32), "capture", written, written, "damaged")]);
+        using var packed = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Fastest, true))
+            System.Text.Json.JsonSerializer.Serialize(gzip, document, MabiTool.Contracts.ContractJson.Options);
+
+        var (detail, omitted) = LiveBackend.ExportHeader(packed.ToArray());
+        Assert.True(detail);
+        Assert.Equal([("core", "exportBudget"), ("capture", "damaged")], omitted.Select(item => (item.Module, item.Reason)));
+
+        var notice = DiagnosticsText.OmissionNotice(1, omitted);
+        Assert.Contains("较早的 1 个会话超出每次 10 个的上限", notice);
+        Assert.Contains("1 个较早的会话超出 16 MiB 导出上限（核心 ", notice);
+        Assert.Contains("1 个会话的文件已损坏或缺失（调试采集 ", notice);
+    }
+
+    [AvaloniaFact]
+    public async Task SaveRefusedByWindowsExplainsWhyAndLeavesNoPartialFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "moongate-export-save-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var target = Path.Combine(directory, "moongate-diagnostics-sample.json.gz");
+        File.WriteAllText(target, "earlier");
+        File.SetAttributes(target, FileAttributes.ReadOnly);
+        try
+        {
+            var export = Model(new SampleBackend()).Export;
+            export.FileSaver = async (name, content) =>
+            {
+                await ExportFileWriter.WriteAsync(Path.Combine(directory, name), content);
+                return name;
+            };
+            await export.ExportAsync();
+            Assert.True(export.Failed);
+            Assert.StartsWith("保存失败：Windows 拒绝写入所选位置（0x80070005）", export.Message);
+            Assert.Contains("受控文件夹访问", export.Message);
+            Assert.Equal("earlier", File.ReadAllText(target));
+            Assert.Equal([target], Directory.GetFiles(directory));
+
+            // 保存对话框本身出错时同样写明原因，不静默结束。
+            export.FileSaver = (_, _) => throw new System.Runtime.InteropServices.COMException("dialog", unchecked((int)0x80004005));
+            await export.ExportAsync();
+            Assert.True(export.Failed);
+            Assert.Equal("保存失败：出错（0x80004005）", export.Message);
+            Assert.True(export.CanExport);
+        }
+        finally
+        {
+            File.SetAttributes(target, FileAttributes.Normal);
+            Directory.Delete(directory, true);
+        }
     }
 
     [AvaloniaFact]

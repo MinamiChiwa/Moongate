@@ -67,13 +67,13 @@ public sealed class LifeFacilityTile : ObservableObject
         set { if (Set(ref completed, value)) { Raise(nameof(CollectEnabled)); Raise(nameof(CollectText)); Raise(nameof(CollectTip)); } }
     }
 
-    /// <summary>“全部领取”始终显示；没有已完成的加工，或领取不可用（连接器、活动锁、专注钓鱼）时停用。</summary>
+    /// <summary>“全部领取”始终显示；没有已完成的加工，或领取不可用（CLI 工具、活动锁、专注钓鱼）时停用。</summary>
     public bool CollectEnabled => canCollect && completed > 0;
     public string CollectText => completed > 0 ? Localization.UiText.Pick($"全部领取 · {completed}", $"全部領取 · {completed}") : Localization.UiText.Pick("全部领取", "全部領取");
     /// <summary>停用原因：没有已完成的加工时写明；其余时候没有悬停提示。</summary>
     public string? CollectTip => completed > 0 ? null : LifeText.NothingToCollect;
 
-    /// <summary>领取是否可用（连接器、活动锁、专注钓鱼与指令）；与已完成数一起决定“全部领取”是否可点。</summary>
+    /// <summary>领取是否可用（CLI 工具、活动锁、专注钓鱼与指令）；与已完成数一起决定“全部领取”是否可点。</summary>
     public bool CanCollect { get => canCollect; set { if (Set(ref canCollect, value)) Raise(nameof(CollectEnabled)); } }
     public bool CanArrange { get => canArrange; set => Set(ref canArrange, value); }
 }
@@ -272,7 +272,18 @@ public sealed class LifePickRow : ObservableObject
     public int MaximumCount { get; init; } = 1;
     public string CountLabel { get; init; } = string.Empty;
     public required ICommand AddCommand { get; init; }
-    public string CountText { get => countText; set => Set(ref countText, value); }
+    /// <summary>该设施的空槽数（记下的槽位数减现有项目与总队列里待执行的项数）；槽位数未知时为空。</summary>
+    public int? FreeSlots { get; init; }
+    public string CountText
+    {
+        get => countText;
+        set { if (Set(ref countText, value)) { Raise(nameof(OverflowNote)); Raise(nameof(HasOverflowNote)); } }
+    }
+    /// <summary>项数超过空槽时的说明：多出的几项会在槽位空出后排入。</summary>
+    public string OverflowNote => FreeSlots is { } free && int.TryParse(countText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count) && count > free
+        ? Localization.UiText.Pick($"空槽 {free} 个，多出的 {count - free} 项会在槽位空出后排入", $"空槽 {free} 個，多出的 {count - free} 項會在槽位空出後排入")
+        : string.Empty;
+    public bool HasOverflowNote => OverflowNote.Length > 0;
 }
 
 /// <summary>按键对齐的就地同步：沿用已有的项（控件保留），按目标顺序移动、插入与删除。</summary>

@@ -19,7 +19,8 @@ public sealed partial class LifeService
         public required string Id { get; init; }
         public required string Kind { get; init; }
         public required string Target { get; init; }
-        public string? Facility { get; init; }
+        /// <summary>设施或技能归属；加入时客户端表还没读完的加工在执行时补上。</summary>
+        public string? Facility { get; set; }
         public int? Variant { get; init; }
         public int Count;
         public int Done;
@@ -33,6 +34,8 @@ public sealed partial class LifeService
         public int RoundNumber;
         /// <summary>最近一次执行时目录写明的单次花费（旧版单项接口的 CostText），不持久保存。</summary>
         public string? CostText;
+        /// <summary>队列运行中这项加工的设施槽位已满，等空出后再排；队列停下时清除，不持久保存。</summary>
+        public bool WaitingSlot;
 
         /// <summary>
         /// 剩余要发出的命令次数（花费上限与确认按它计算）：采集按剩余数量 ÷ 每次目标 10 个向上取整（实得多于 10 个时实际次数更少），
@@ -49,7 +52,7 @@ public sealed partial class LifeService
         {
             LifeRoundResult[] results;
             lock (Results) results = [.. Results];
-            return new(Id, Kind, Target, Facility, Variant, Count, Done, State, Immediate, LastCode, LastDetail, StateUnknown, AddedAt, StartedAt, EndedAt, results);
+            return new(Id, Kind, Target, Facility, Variant, Count, Done, State, Immediate, LastCode, LastDetail, StateUnknown, AddedAt, StartedAt, EndedAt, results, WaitingSlot);
         }
 
         public static QueueTask From(LifeTask task)
@@ -88,15 +91,16 @@ public sealed partial class LifeService
         var code = runner is { PauseRequested: true } ? "life.pauseRequested" : pauseCode;
         var currency = costCurrency ?? Kinds.Select(kind => UnitCost(catalog, kind)?.Currency).FirstOrDefault(x => x is not null);
         return new(new(queueRevision), queueState, code, pauseDetail, pauseTaskId, current?.Id, approvedCost, runner is null ? null : estimatedSpent, currency, QueueCapacity,
-            [.. history.Select(x => x.Contract()), .. active.Select(x => x.Contract())]);
+            [.. history.Select(x => x.Contract()), .. active.Select(x => x.Contract())], runner?.Wait, runner is { Immediate: false } run ? run.AutoCollect : null);
     }
 
     // 旧版单项接口的“当前动作”：正在执行的任务，没有时为最近一次结束或暂停的任务。调用方持有 gate。
     private LifeAction? ActionLocked() => Executing() is { } task ? Describe(task, LifeActionPhase.Running) : lastAction;
 
-    // 正在执行的任务：一轮进行中为当前任务，轮与轮之间为下一项要执行的任务。调用方持有 gate。
+    // 正在执行的任务：一轮进行中为当前任务，轮与轮之间为下一项要执行的任务（等待槽位的加工除外）；等待加工完成时没有。调用方持有 gate。
     private QueueTask? Executing() => runner is not { } run ? null
-        : run.Current ?? run.Only ?? active.FirstOrDefault(x => !x.Immediate && x.State is LifeTaskState.Pending or LifeTaskState.Running);
+        : run.Current ?? run.Only ?? (run.Wait is not null ? null
+            : active.FirstOrDefault(x => !x.Immediate && !x.WaitingSlot && x.State is LifeTaskState.Pending or LifeTaskState.Running));
 
     /// <summary>采集剩余 <paramref name="remaining"/> 个时估算的命令次数（每次以 10 个为目标）。</summary>
     private static int GatherCalls(int remaining) => remaining <= 0 ? 0 : (int)(((long)remaining + GatherPerCall - 1) / GatherPerCall);
@@ -245,6 +249,7 @@ public sealed partial class LifeService
                 if (runner is not null && cost?.Amount is { } unit && approvedCost is { } approved)
                     approvedCost = (int)Math.Min(int.MaxValue, approved + (long)unit * task.RemainingCalls);
                 Changed();
+                WakeLocked();
             }
         }
         return Current();
@@ -286,6 +291,7 @@ public sealed partial class LifeService
             }
             if (task.Done >= task.Count && task.Kind is "gather" or "alter" && !running) Finish(task, LifeTaskState.Completed);
             Changed();
+            WakeLocked();
         }
         return Current();
     }
@@ -301,6 +307,7 @@ public sealed partial class LifeService
             if (pauseTaskId == id) pauseTaskId = null;
             if (queueState == LifeQueueState.Paused && active.Count == 0 && runner is null) { queueState = LifeQueueState.Idle; pauseCode = pauseDetail = null; }
             Changed();
+            WakeLocked();
         }
         return Current();
     }
@@ -310,11 +317,11 @@ public sealed partial class LifeService
     {
         switch (request?.Action)
         {
-            case "start": await StartQueueAsync(request.ExpectedCostCeiling, ct).ConfigureAwait(false); break;
+            case "start": await StartQueueAsync(request.ExpectedCostCeiling, request.AutoCollect ?? true, ct).ConfigureAwait(false); break;
             case "pause":
                 lock (gate)
                 {
-                    if (runner is { Immediate: false } running) { running.PauseRequested = true; revision = checked(revision + 1); }
+                    if (runner is { Immediate: false } running) { running.PauseRequested = true; revision = checked(revision + 1); WakeLocked(); }
                     else if (runner is null && queueState == LifeQueueState.Idle && active.Count > 0)
                     { queueState = LifeQueueState.Paused; pauseCode = "life.pausedByUser"; pauseDetail = null; pauseTaskId = active[0].Id; Changed(); }
                 }
@@ -334,11 +341,11 @@ public sealed partial class LifeService
     private int Ceiling(TwCliCatalog? catalog) =>
         (int)Math.Min(int.MaxValue, active.Where(x => !x.Immediate).Sum(task => (long)task.RemainingCalls * (UnitCost(catalog, task.Kind)?.Amount ?? 0)));
 
-    private async Task StartQueueAsync(int? expectedCeiling, CancellationToken ct)
+    private async Task StartQueueAsync(int? expectedCeiling, bool autoCollect, CancellationToken ct)
     {
         var status = connector.Current;
         if (status.Status.KnownValue != GameConnectorStatus.Connected)
-            throw new OperationException("life.connectorUnavailable", "游戏连接器未连接", new Dictionary<string, JsonElement> { ["reason"] = JsonSerializer.SerializeToElement(status.Reason) });
+            throw new OperationException("life.connectorUnavailable", "CLI 工具未连接", new Dictionary<string, JsonElement> { ["reason"] = JsonSerializer.SerializeToElement(status.Reason) });
         var catalog = await life.CatalogAsync(ct).ConfigureAwait(false);
         if (catalog is null || catalog.Loading) throw new OperationException("life.commandUnavailable", "游戏目录尚未读取");
         int ceiling;
@@ -353,7 +360,7 @@ public sealed partial class LifeService
                 throw new OperationException("life.costChanged", "整队花费与确认时不同，请按当前花费重新确认", new Dictionary<string, JsonElement>
                 { ["ceiling"] = JsonSerializer.SerializeToElement(ceiling) });
         }
-        Launch(null, ceiling, Kinds.Select(kind => UnitCost(catalog, kind)?.Currency).FirstOrDefault(x => x is not null));
+        Launch(null, ceiling, Kinds.Select(kind => UnitCost(catalog, kind)?.Currency).FirstOrDefault(x => x is not null), autoCollect);
     }
 
     // ───────────────────────── 旧版单项接口 ─────────────────────────
@@ -383,7 +390,7 @@ public sealed partial class LifeService
 
         var status = connector.Current;
         if (status.Status.KnownValue != GameConnectorStatus.Connected)
-            throw new OperationException("life.connectorUnavailable", "游戏连接器未连接", new Dictionary<string, JsonElement> { ["reason"] = JsonSerializer.SerializeToElement(status.Reason) });
+            throw new OperationException("life.connectorUnavailable", "CLI 工具未连接", new Dictionary<string, JsonElement> { ["reason"] = JsonSerializer.SerializeToElement(status.Reason) });
         var command = CommandOf(kind);
         // 花费取执行当时的目录备注，与确认框显示的文字不一致时要求重新确认。
         var catalog = await life.CatalogAsync(ct).ConfigureAwait(false);

@@ -262,6 +262,42 @@ public sealed class DiagnosticApiTests
     }
 
     [Fact]
+    public async Task ExportOverBudgetKeepsTheMostRecentlyWrittenSessionsAndListsDamagedAndOmittedOnes()
+    {
+        await using var fixture = new Fixture();
+        var damaged = await fixture.Store.BeginAsync("client", "color");
+        await fixture.Store.AppendAsync(damaged.Id, [fixture.Record()]);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        // 较早写入的会话含大量互不相同的记录，压缩后单独就超出下面的预算。
+        var older = await fixture.Store.BeginAsync("client", "rooms");
+        for (var batch = 0; batch < 4; batch++)
+            await fixture.Store.AppendAsync(older.Id, Enumerable.Range(0, 256).Select(_ => DiagnosticSanitizer.Create(fixture.Clock.GetUtcNow(),
+                "warning", "rooms", "resource.busy", Guid.NewGuid().ToString("N"))).ToArray());
+        fixture.Clock.Advance(TimeSpan.FromSeconds(1));
+        var newest = await fixture.Store.BeginAsync("client", "rooms");
+        await fixture.Store.AppendAsync(newest.Id, [fixture.Record("revision.stale")]);
+        (damaged, older, newest) = (fixture.Store.Get(damaged.Id, "client", false), fixture.Store.Get(older.Id, "client", false),
+            fixture.Store.Get(newest.Id, "client", false));
+        var damagedPath = fixture.Paths.Resolve("diagnostics", damaged.Module, damaged.Id, "events.jsonl");
+        File.WriteAllText(damagedPath, "changed");
+        var plan = new DiagnosticExportPlan([damaged, older, newest], fixture.Clock.GetUtcNow());
+
+        var budgeted = new DiagnosticStore(fixture.Database, fixture.Paths, fixture.Assets, fixture.Clock) { ExportBudgetBytes = 4096 };
+        var artifact = await budgeted.ExportAsync("client", plan, default);
+        Assert.InRange(artifact.Asset.SizeBytes.Value, 1UL, 4096UL);
+        var document = await Decode(await fixture.Read(artifact));
+        Assert.Equal(newest, Assert.Single(document.Sessions).Session);
+        Assert.Equal([(damaged.Id, "color", "damaged"), (older.Id, "rooms", "exportBudget")],
+            document.OmittedSessions!.Select(x => (x.Id, x.Module, x.Reason)));
+        Assert.Equal(older.LastWrittenAt, document.OmittedSessions![1].LastWrittenAt);
+        Assert.Equal("changed", File.ReadAllText(damagedPath));
+
+        var tiny = new DiagnosticStore(fixture.Database, fixture.Paths, fixture.Assets, fixture.Clock) { ExportBudgetBytes = 64 };
+        Assert.Equal("diagnostics.exportTooLarge", (await Assert.ThrowsAsync<OperationException>(() => tiny.ExportAsync("client", plan, default))).Code);
+        Assert.Equal(1L, fixture.Database.ReadScalar("SELECT count(*) FROM platform_diagnostic_exports"));
+    }
+
+    [Fact]
     public async Task SourceAdmissionRejectsForeignDuplicateAndStaleVersionsBeforePinning()
     {
         await using var fixture = new Fixture(); var source = await fixture.Store.BeginAsync("client", "rooms");
@@ -421,6 +457,53 @@ public sealed class DiagnosticApiTests
         Assert.Equal(OperationState.Cancelled, fixture.Operations.Get(queued.Id, "client", false).State.KnownValue);
         Assert.Equal(0L, fixture.Database.ReadScalar("SELECT count(*) FROM platform_diagnostic_sources"));
         Assert.Equal(cancelExport ? 0L : 1L, fixture.Database.ReadScalar("SELECT count(*) FROM platform_diagnostic_exports"));
+    }
+
+    [Fact]
+    public async Task ExportExecutorKeepsAcceptingAfterAnExportResultCannotBeRecorded()
+    {
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var paused = 0;
+        await using var fixture = new Fixture(async phase =>
+        {
+            if (phase != AssetCommitPhase.BlobPublished || Interlocked.Exchange(ref paused, 1) == 1) return;
+            published.TrySetResult(); await release.Task;
+        });
+        var retry = DiagnosticExportOperations.PersistRetry;
+        DiagnosticExportOperations.PersistRetry = [TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10)];
+        using var executor = new DiagnosticExportOperations(fixture.Operations, fixture.Store);
+        await executor.StartAsync(default);
+        try
+        {
+            var source = await fixture.Store.BeginAsync("client", "rooms");
+            var request = new DiagnosticExportRequest([new(source.Id, source.Revision)]);
+            var first = await executor.SubmitAsync("client", false, request, "unrecorded-export", default);
+            await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // 读完唯一的会话后进度为 0.9；导出文件已生成，这一份的结果从此写不进数据库。
+            Assert.Equal(0.9, fixture.Operations.Get(first.Id, "client", false).Progress);
+            await fixture.Database.WriteAsync(tx => tx.Execute(
+                $"CREATE TRIGGER block_export_result BEFORE UPDATE ON core_operations WHEN NEW.id='{first.Id}' AND NEW.terminal=1 BEGIN SELECT RAISE(ABORT,'injected'); END"));
+            release.TrySetResult();
+            using (var released = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                while ((long)fixture.Database.ReadScalar("SELECT count(*) FROM platform_diagnostic_sources")! != 0) await Task.Delay(10, released.Token);
+            Assert.Equal(0L, fixture.Database.ReadScalar("SELECT count(*) FROM platform_diagnostic_exports"));
+            Assert.Equal(OperationState.Running, fixture.Operations.Get(first.Id, "client", false).State.KnownValue);
+
+            var second = await executor.SubmitAsync("client", false, request, "export-after-unrecorded", default);
+            using var finished = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!SqliteStore.IsTerminal(fixture.Operations.Get(second.Id, "client", false).State.KnownValue)) await Task.Delay(10, finished.Token);
+            var done = fixture.Operations.Get(second.Id, "client", false);
+            Assert.Equal(OperationState.Succeeded, done.State.KnownValue);
+            Assert.Equal(1.0, done.Progress);
+            Assert.Equal(1L, fixture.Database.ReadScalar("SELECT count(*) FROM platform_diagnostic_exports"));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await executor.StopAsync(default);
+            DiagnosticExportOperations.PersistRetry = retry;
+        }
     }
 
     [Fact]

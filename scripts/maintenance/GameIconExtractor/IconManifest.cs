@@ -13,11 +13,13 @@ internal sealed record IconSpec(string Group, string Key, string Role, string? O
 
 /// <summary>
 /// 固定清单：属性图标经 <c>ClientAttributeIcons</c> 按客户端 ParameterInfo 表取（键与后端 /api/v1/client-icons 相同），
-/// 其余按核对过的资源路径取。生活技能与货币的名称、路径取自客户端 LivingSkill 与 MoneyInfo 表（2026-11-26 台服客户端）。
+/// 其余按核对过的资源路径取。生活技能与货币的名称、路径取自客户端 LivingSkill 与 MoneyInfo 表（2026-11-26 台服客户端），
+/// 装备组按 2026-11-29 台服客户端的 UI/Sprites 资源路径核对。
 /// </summary>
 internal static class IconManifest
 {
     private const string I64 = "UI/Sprites/Common/Icon64/";
+    private const string I256 = "UI/Sprites/Common/Icon256/";
     private const string Life = "UI/Sprites/LivingSkill/";
     private const string Item = "Icons/CommonIcon/Item_Icon/";
 
@@ -90,6 +92,39 @@ internal static class IconManifest
         new("inventory", "catalog", "道具名称目录", I64 + "Icon64_Book.png"),
         new("inventory", "currency", "货币（其他）", I64 + "Icon64_GoldBag.png"),
         new("inventory", "membership", "会员", I64 + "Icon64_Membership.png"),
+        // 角色页装备卡：槽位（客户端装备槽占位图标 Icon64_Equipment_*；戒指客户端只有彩色抽奖图，按同风格自绘）与装备的组成部分
+        new("equipment", "equipment", "装备", I256 + "Icon256_Equipment_Common.png"),
+        new("equipment", "weapon", "武器", I64 + "Icon64_Weapon.png"),
+        new("equipment", "offhand", "副手", I64 + "Icon64_Bag_Weapon.png"),
+        new("equipment", "helmet", "头盔", I64 + "Icon64_Equipment_Helmet.png"),
+        new("equipment", "armor", "上衣", I256 + "Icon256_Equipment_Shirt.png"),
+        new("equipment", "pants", "下装", I64 + "Icon64_Equipment_Pants.png"),
+        new("equipment", "gloves", "手套", I64 + "Icon64_Equipment_Gloves.png"),
+        new("equipment", "shoes", "鞋子", I64 + "Icon64_Equipment_Shoes.png"),
+        new("equipment", "necklace", "项链", I64 + "Icon64_Equipment_Necklace.png"),
+        new("equipment", "earring", "耳环", I64 + "Icon64_Equipment_EarDeco.png"),
+        new("equipment", "ring", "戒指", null),
+        new("equipment", "bracelet", "手镯", I64 + "Icon64_Equipment_Bracelet.png"),
+        new("equipment", "cape", "披风", I64 + "Icon64_Equipment_Cape.png"),
+        new("equipment", "emblem", "纹章", I64 + "Icon64_Emblem.png"),
+        new("equipment", "faceAccessory", "脸部饰品", I64 + "Icon64_Equipment_FaceAccessory.png"),
+        new("equipment", "instrument", "乐器", I64 + "Icon64_Equipment_Instrument.png"),
+        new("equipment", "fishingRod", "钓竿", I64 + "Icon64_Equipment_FishingRod.png"),
+        new("equipment", "pickaxe", "十字镐", I64 + "Icon64_Equipment_Pickaxe.png"),
+        new("equipment", "loggingAxe", "伐木斧", I64 + "Icon64_Equipment_LoggingAxe.png"),
+        new("equipment", "sickle", "镰刀", I64 + "Icon64_Equipment_Sickle.png"),
+        new("equipment", "hoe", "锄头", I64 + "Icon64_Equipment_Hoe.png"),
+        new("equipment", "herbalistHoe", "药草锄", I64 + "Icon64_Equipment_HerbalistHoe.png"),
+        new("equipment", "insectNet", "捕虫网", I64 + "Icon64_Equipment_InsectNet.png"),
+        new("equipment", "woolCutter", "羊毛剪", I64 + "Icon64_Equipment_WoolCutter.png"),
+        new("equipment", "gem", "宝石", I64 + "Icon64_Jewel_Common.png"),
+        new("equipment", "rune", "符文", I64 + "Icon64_Rune_Common.png"),
+        new("equipment", "enchant", "附魔", I64 + "Icon64_Star_Enchant.png"),
+        new("equipment", "enhance", "槽位强化", I64 + "Icon64_Equipment_Upgrade.png"),
+        new("equipment", "durability", "耐久", I64 + "Icon64_Durability.png"),
+        new("equipment", "transcend", "超越", null),
+        new("equipment", "dye", "染色", I64 + "Icon64_Dyeing.png"),
+        new("equipment", "trade", "可交易次数", I64 + "Icon64_Trade.png"),
         // 生活技能（客户端 LivingSkill 表的 DisplayName 与 IconPath）
         new("life", "usualGathering", "日常采集", Life + "LivingSkill_UsualGathering.png", Names: ["日常採集"]),
         new("life", "logging", "伐木", Life + "LivingSkill_Logging.png", Names: ["伐木"]),

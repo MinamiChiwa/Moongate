@@ -4,20 +4,20 @@ using static MabiTool.Desktop.Localization.UiText;
 
 namespace MabiTool.Desktop.Backend;
 
-// 样本后端的游戏连接器：默认未启用、风险说明尚未确认；写操作按后端的规则改变状态（游戏运行时拒绝、启用需要确认风险）。
+// 样本后端的 CLI 工具：默认未启用、风险说明尚未确认；写操作按后端的规则改变状态（游戏运行时拒绝、启用需要确认风险）。
 // 已连接时乐谱“月光下的艾明馬夏”是玩家自制乐谱，其余可演奏。
 public sealed partial class SampleBackend
 {
-    /// <summary>测试用：连接器的当前状态；写操作会按后端的规则改变它。</summary>
+    /// <summary>测试用：CLI 工具的当前状态；写操作会按后端的规则改变它。</summary>
     internal GameConnectorView ConnectorView { get; set; } = SampleConnector(ConnectorState.Disabled);
 
-    /// <summary>测试用：收到的连接器写操作，按先后记录（动作、是否带风险确认、目录）。</summary>
+    /// <summary>测试用：收到的 CLI 工具写操作，按先后记录（动作、是否带风险确认、目录）。</summary>
     internal List<(string Action, bool RiskAcknowledged, string? Directory)> ConnectorCommands { get; } = [];
 
-    /// <summary>测试用：连接器已连接时各乐谱的可演奏性；没有列出的乐谱可演奏。</summary>
+    /// <summary>测试用：CLI 工具已连接时各乐谱的可演奏性；没有列出的乐谱可演奏。</summary>
     internal Dictionary<string, ScoreSupportView> ScoreSupport { get; } = new(StringComparer.Ordinal)
     {
-        ["s4"] = new(ScoreSupportState.UserComposed, "台服连接器不支持播放玩家自制乐谱")
+        ["s4"] = new(ScoreSupportState.UserComposed, "CLI 工具不支持播放玩家自制乐谱")
     };
 
     /// <summary>测试用：页面登记过的“需要查询可演奏性的乐谱”，按先后记录。</summary>
@@ -26,7 +26,7 @@ public sealed partial class SampleBackend
     /// <summary>测试用：演奏会话最近一次的错误原因码，显示在“游戏内演奏”层的当前曲目下方。</summary>
     internal string? PlayError { get; set; }
 
-    /// <summary>按状态组出一份自洽的连接器视图：写操作的可用性与被拒原因同后端一致。</summary>
+    /// <summary>按状态组出一份自洽的 CLI 工具视图：写操作的可用性与被拒原因同后端一致。</summary>
     internal static GameConnectorView SampleConnector(ConnectorState state, bool riskAcknowledged = false, bool? gameRunning = null)
     {
         var enabled = state is ConnectorState.Connected or ConnectorState.GameNotRunning;

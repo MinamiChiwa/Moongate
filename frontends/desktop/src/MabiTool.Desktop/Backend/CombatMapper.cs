@@ -118,6 +118,7 @@ public static class CombatMapper
             DefaultRecordName(scope, shown))
         {
             TargetEffectsNote = EffectNote(state, ordered, effectTarget, selected),
+            Uptime = shown is null ? null : Uptime(shown.EffectUptime),
             TagIds = ShownTagIds(groups),
             Health = observing ? Health(workspace!.CurrentTarget, state.HealthUnavailable) : null,
             HealthIdle = observing && state.HealthUnavailable is null && workspace!.CurrentTarget is null,
@@ -659,6 +660,54 @@ public static class CombatMapper
             summary?.Intervals is { } intervals ? Number(intervals.Value) : unknown,
             summary?.TimeShare is { } share ? Percent(share) : summary?.DurationMs is null ? unknown : Dash, note);
     }
+
+    /// <summary>
+    /// 明细里的“时间占比”：后端按统计范围给出的本机效果生效时长中极性为正面（buff）的项，占比 = 生效时长 ÷ 统计时长（扣除缺口时段），
+    /// 按占比从高到低、未知的排在最后。开始或结束时间不可靠的效果写“未知”并在提示里写原因；极性未读取的效果不列，在说明里写出种数。
+    /// 后端没有生效时长（旧记录、未统计自身效果）时只写“未读取”，不显示 0。
+    /// </summary>
+    public static EffectUptimeView Uptime(CombatEffectUptimeSummary? uptime)
+    {
+        if (uptime is null)
+            return new([], Pick("这个范围没有效果时间数据：旧版本保存的记录，或观测没有统计自身效果",
+                "這個範圍沒有效果時間資料：舊版本儲存的紀錄，或觀測沒有統計自身效果"), true);
+        var unknown = Pick("未知", "未知");
+        var rows = uptime.Effects.Where(effect => Polarity(effect.Polarity) == EffectPolarity.Positive).Select(effect =>
+        {
+            var name = CombatNames.Of(effect.ResolvedName, CombatNameKind.Effect, null, effect.EffectId.ToString());
+            var head = name.Tip.Length > 0 ? name.Tip : name.Text;
+            if (effect.ActiveMs is not { } active)
+                return new EffectUptimeRow(effect.EffectId.ToString(), name.Text, unknown, unknown, $"{head}\n{UptimeReason(effect.Reason)}", -1);
+            var share = effect.Ratio is { } ratio ? UptimePercent(ratio) : NotApplicable();
+            return new EffectUptimeRow(effect.EffectId.ToString(), name.Text, share, Clock(active),
+                $"{head}\n{Pick("生效", "生效")} {Clock(active)} ÷ {Pick("统计时长", "統計時長")} {Clock(uptime.ObservedMs)}", effect.Ratio ?? 0);
+        }).OrderByDescending(row => row.Ratio).ThenBy(row => row.Name, StringComparer.Ordinal).ToList();
+        var note = Pick($"时间占比 = 生效时长 ÷ 统计时长 {Clock(uptime.ObservedMs)}；同一效果的多层、多个施放者与刷新不重复计时",
+            $"時間佔比 = 生效時長 ÷ 統計時長 {Clock(uptime.ObservedMs)}；同一效果的多層、多個施放者與刷新不重複計時");
+        if (uptime.RangeMs - uptime.ObservedMs >= 1000)
+            note += Pick($"；抓包缺口 {Clock(uptime.RangeMs - uptime.ObservedMs)} 不计入", $"；抓包缺口 {Clock(uptime.RangeMs - uptime.ObservedMs)} 不計入");
+        var unclassified = uptime.Effects.Count(effect => Polarity(effect.Polarity) == EffectPolarity.Unknown);
+        if (unclassified > 0)
+            note += Pick($"；另有 {unclassified} 种效果的极性未读取，未列出", $"；另有 {unclassified} 種效果的極性未讀取，未列出");
+        return new(rows, note, false);
+    }
+
+    // 一位小数；不足 100% 的不进位成 100.0%。
+    private static string UptimePercent(double ratio)
+    {
+        var tenths = (int)Math.Round(Math.Clamp(ratio, 0, 1) * 1000, MidpointRounding.AwayFromZero);
+        if (tenths == 1000 && ratio < 1) tenths = 999;
+        return PercentTenths(tenths);
+    }
+
+    private static string UptimeReason(string? reason) => reason switch
+    {
+        "effect-end-unknown" => Pick("时长未知，到范围结束时仍未移除", "時長未知，到範圍結束時仍未移除"),
+        "effect-start-unknown" => Pick("范围开始前已生效，抓包缺口后没有再观测到", "範圍開始前已生效，抓包缺口後沒有再觀測到"),
+        "effect-uptime-capacity" => Pick("效果过多，超出统计上限", "效果過多，超出統計上限"),
+        null or "" => Pick("原因未知", "原因未知"),
+        var other => Localization.CodeText.Reason(other)
+    };
 
     // 间接与持续伤害占全部已归属伤害次数的比例（分类计数之和为分母）；分类未知的分组不参与。
     private static IReadOnlyList<CoverageTile> Classes(IReadOnlyList<CombatDamageGroup> skills)

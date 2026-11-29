@@ -155,6 +155,16 @@ public sealed partial class GameObservationService
                 .Count("other", other).Count("combatGapResets", reassembly.GapSceneResets?.Value ?? 0)
                 .Count("inventoryGapInvalidations", (ulong)Math.Max(0, inventoryGapInvalidations))));
         }
+        if (counters?.Streams is { } streams)
+        {
+            var connections = new DiagnosticFields().Count("elapsedSeconds", seconds).Count("midJoined", streams.MidJoined.Value)
+                .Count("unseenConnections", streams.Unseen.Value).Count("rejectedStreams", streams.Rejected.Value).Count("evictedStreams", streams.Evicted.Value)
+                .Count("failovers", streams.Failovers.Value).Count("nonPrimaryDamage", streams.NonPrimaryDamage.Value)
+                .Count("remotePortsReplaced", streams.RemotePortsReplaced.Value).Count("handoffFallbacks", streams.HandoffFallbacks.Value);
+            if (counters.Prearm is { } prearm)
+                connections.Count("prearmDelivered", prearm.Delivered.Value).Count("prearmExpired", prearm.Expired.Value).Count("prearmBudget", prearm.Budget.Value);
+            events.Add((DiagnosticEvents.CaptureConnections, connections));
+        }
         events.AddRange(DeviceEvents(seconds, counters, writtenDevices));
         return events;
     }

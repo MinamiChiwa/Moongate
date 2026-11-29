@@ -97,6 +97,67 @@ public sealed class MultiDeviceCaptureTests
     }
 
     [Fact]
+    public void PrearmPortsFollowTheMostRecentlyActiveServersSoAFifthServerPortStillCatchesTheNewConnectionStart()
+    {
+        // 同一次捕获先后连过 5 个不同端口的服务器：预缓冲端口保留最近有活动的 4 个，仍在传输的第一个端口不被替换，
+        // 最久没有活动的第二个被第五个替换；第五个服务器随后建的新连接开头进预缓冲，连接表列出后从 SYN 起交付。
+        var (router, reports, context) = Router(1);
+        var prearm = new PrearmBuffer(context.Diagnostics);
+        var ports = new HashSet<ushort>();
+        double at = 1000;
+        void Connect(FlowState flow, ushort local)
+        {
+            ports.Add(local);
+            Assert.True(Dispatch(router, ports, prearm, flow.Syn(), at += 10));
+            foreach (var frame in SyntheticCombat.Identity()) Assert.True(Dispatch(router, ports, prearm, flow.Data(frame), at += 10));
+        }
+        var servers = Enumerable.Range(0, 5).Select(i => Flow("43.212.230." + (170 + i), (ushort)(16001 + i), "172.19.84.237", (ushort)(1714 + i))).ToArray();
+        for (var i = 0; i < 4; i++) Connect(servers[i], (ushort)(1714 + i));
+        Assert.True(Dispatch(router, ports, prearm, servers[0].Data(SyntheticCombat.Damage(100)), at += 1000));
+        router.Retain(ports, at, At(at));
+        Connect(servers[4], 1718);
+        Assert.Equal(new ushort[] { 16001, 16003, 16004, 16005 }, router.RemotePorts.Order());
+        Assert.Equal(1, router.RemotePortsReplaced);
+
+        var next = Flow("43.212.230.174", 16005, "172.19.84.237", 1800);
+        Assert.True(Dispatch(router, ports, prearm, next.Syn(), at += 10));
+        foreach (var frame in SyntheticCombat.Identity().Append(SyntheticCombat.Damage(300))) Assert.True(Dispatch(router, ports, prearm, next.Data(frame), at += 10));
+        ports.Add(1800);
+        router.ReleasePrearmed(0, prearm, ports, _ => false, at + 500);
+        router.Tick(at + 800, At(at + 800));
+        Assert.Contains(300UL, reports.SelectMany(report => report.Frame.Damage).Select(damage => damage.Amount.Value));
+        Assert.Equal(0, prearm.Packets);
+    }
+
+    [Fact]
+    public void ConnectionSwitchCountersShowAMissedStartASilentNewConnectionAndUnpublishedDamage()
+    {
+        // 进图换连接：频道连接已确认身份并是战斗主连接；地下城连接 1800 的开头没收到（第一段就是伤害、没有个人数据），
+        // 它的伤害不发布、记为非主连接伤害；同时列出的新连接 1801 满 5 秒没有任何包，只计一次。
+        List<CombatCaptureReport> reports = [];
+        var context = new ObservationCaptureContext([Profile], _ => { }, reports.Add);
+        context.Configure(new(true, new(new string('a', 32), Profile.Id, true, true, true)));
+        var clock = 86_400_000d;
+        using var pipeline = new CapturePipeline(1, Tw20261110CombatProtocol.StreamProfile.KnownProtocols, "fixture-game", context,
+            CombatProtocolLayout.Tw20261110, null, new LocalIdentityMemory(), null, () => clock, () => At(clock));
+        var prearm = new PrearmBuffer(context.Diagnostics);
+        static (CaptureConnection, int, int) Row(ushort port) => (new("172.19.84.237", port, "43.212.230.170", 16000), 4242, 5);
+        var channel = Flow("43.212.230.170", 16000, "172.19.84.237", 1714);
+        pipeline.Refresh([Row(1714)], 4242, [prearm]);
+        Assert.True(Dispatch(pipeline.Router, pipeline.GamePorts, prearm, channel.Syn(), clock += 10));
+        foreach (var frame in SyntheticCombat.Identity()) Assert.True(Dispatch(pipeline.Router, pipeline.GamePorts, prearm, channel.Data(frame), clock += 10));
+        pipeline.Refresh([Row(1714), Row(1800), Row(1801)], 4242, [prearm]);
+        var dungeon = Flow("43.212.230.170", 16000, "172.19.84.237", 1800);
+        Assert.True(Dispatch(pipeline.Router, pipeline.GamePorts, prearm, dungeon.Data([.. SyntheticCombat.Damage(300), .. SyntheticCombat.Damage(301)]), clock += 10));
+        for (var step = 0; step < 12; step++) { clock += 500; pipeline.Refresh([Row(1714), Row(1800), Row(1801)], 4242, [prearm]); pipeline.Tick(); }
+
+        Assert.Equal(2, pipeline.Router.ConfirmedCount);
+        Assert.DoesNotContain(reports.SelectMany(report => report.Frame.Damage), damage => damage.Amount.Value is 300 or 301);
+        var streams = context.Diagnostics.Snapshot(0, 0).Streams!;
+        Assert.Equal((1UL, 1UL, 2UL), (streams.MidJoined.Value, streams.Unseen.Value, streams.NonPrimaryDamage.Value));
+    }
+
+    [Fact]
     public void UnlistedConnectionIsKeptWhileItsDataFlowsAndAnEndedOneIsReleasedAfterTheGrace()
     {
         // 包时点与连接表读取用同一单调时钟（从开机一天后的读数起）：连接表漏列仍在传输的连接时保留，已结束的连接静默满宽限期后释放。

@@ -58,9 +58,9 @@ public sealed class MusicLibraryTests
             "gameCli.disabled", DateTimeOffset.UnixEpoch, []));
         var empty = LiveBackend.MusicSourceLine(0, notice, null, null);
         Assert.StartsWith("0 张乐谱，游戏乐谱来源暂不可用：", empty);
-        Assert.Contains("游戏连接器", empty);
+        Assert.Contains("CLI 工具", empty);
         Assert.DoesNotContain("尚未从游戏同步", empty);
-        // 能力可用、还没有同步结果：正在同步；同步失败带原因；已有来源时连接器不可用只说明列表是上次同步的结果。
+        // 能力可用、还没有同步结果：正在同步；同步失败带原因；已有来源时 CLI 工具不可用只说明列表是上次同步的结果。
         Assert.Equal("0 张乐谱，正在从游戏同步", LiveBackend.MusicSourceLine(0, null, null, null));
         var failed = new GameMusicLibrarySync("e", GameMusicSyncStatus.Failed, "gameCli.readFailed", 0, null);
         Assert.StartsWith("0 张乐谱，同步失败：", LiveBackend.MusicSourceLine(0, null, null, failed));
@@ -101,9 +101,9 @@ public sealed class MusicLibraryTests
         window.Close();
     }
 
-    // 游戏连接器未启用时的说明：写明原因并指向侧栏的“游戏连接器”胶囊。
+    // CLI 工具未启用时的说明：写明原因并指向侧栏的“CLI 工具”胶囊。
     private static string PlayNotice(UiLanguage language) => language == UiLanguage.TraditionalChinese
-        ? "暫不可用：遊戲連接器未啟用（點左上角「遊戲連接器」查看）" : "暂不可用：游戏连接器未启用（点左上角“游戏连接器”查看）";
+        ? "暫不可用：CLI 工具未啟用（點左上角「CLI 工具」查看）" : "暂不可用：CLI 工具未启用（点左上角“CLI 工具”查看）";
 
     private static string? Unavailable(string id) => id == CapabilityIds.PerformancePlay
         ? CapabilityNotice.Describe(new(id, "performance", CapabilityStatus.Unavailable, null, null, null, null,
@@ -387,14 +387,14 @@ public sealed class MusicLibraryTests
     }
 
     private static string UserComposedTip(UiLanguage language) =>
-        language == UiLanguage.TraditionalChinese ? "台服連接器不支援播放玩家自製樂譜" : "台服连接器不支持播放玩家自制乐谱";
+        language == UiLanguage.TraditionalChinese ? "CLI 工具不支援播放玩家自製樂譜" : "CLI 工具不支持播放玩家自制乐谱";
 
     [AvaloniaTheory]
     [InlineData(UiLanguage.SimplifiedChinese)]
     [InlineData(UiLanguage.TraditionalChinese)]
     public async Task MiniStartIsGreyWithATipForUserComposedScoresAndOnlyWhenTheSupportIsKnown(UiLanguage language)
     {
-        // 连接器已连接：“月光下的艾明馬夏”（s4）是玩家自制乐谱，其余可演奏。
+        // CLI 工具已连接：“月光下的艾明馬夏”（s4）是玩家自制乐谱，其余可演奏。
         var backend = new SampleBackend { ConnectorView = SampleBackend.SampleConnector(ConnectorState.Connected, riskAcknowledged: true) };
         var window = OpenMini(backend, 440, 920, UiThemeChoice.Light, language);
         try
@@ -421,7 +421,7 @@ public sealed class MusicLibraryTests
             Click(window, start);
             Assert.DoesNotContain(backend.UiIntents, intent => intent.Item1 == "music.start");
 
-            // 可演奏性未知（连接器没有连上游戏）：不因乐谱类型停用。
+            // 可演奏性未知（CLI 工具没有连上游戏）：不因乐谱类型停用。
             backend.ConnectorView = SampleBackend.SampleConnector(ConnectorState.GameNotRunning, riskAcknowledged: true);
             backend.RaiseChanged();
             LayoutProbe.Settle();

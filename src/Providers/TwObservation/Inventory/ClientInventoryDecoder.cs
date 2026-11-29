@@ -10,8 +10,10 @@ namespace MabiTool.Providers.TwObservation.Inventory;
 
 /// <param name="StoppedAt">读取停止处的根字段名（其后的字段未读，见 <see cref="ClientInventoryDecoder.DecodeLogin"/>）；读到帧尾时为空。</param>
 /// <param name="Wallet">登录数据里的钱包与补充时间（停止处之后按 <see cref="LoginWalletLocator"/> 定位）；读到帧尾时直接取根字段。</param>
+/// <param name="Equipment">登录数据里的装备槽、槽位强化与开启唯一符文词条的装备；根字段里没有装备槽时为空。</param>
 public sealed record DecodedInventoryLogin(UInt64String CharacterId, IReadOnlyList<InventoryItem> Items,
-    IReadOnlyList<InventoryCoverage> Coverage, UInt64String? Gold, string BodySha256, string? StoppedAt = null, LoginWallet? Wallet = null);
+    IReadOnlyList<InventoryCoverage> Coverage, UInt64String? Gold, string BodySha256, string? StoppedAt = null, LoginWallet? Wallet = null,
+    InventoryEquipmentChange? Equipment = null);
 public sealed record InventoryUpdateLayout(string Category, InventoryContainer Container, string WireType,
     InventoryDeltaKind Kind, string? KeyType = null, bool Repeated = false, bool Collection = false);
 public sealed record DecodedInventoryUpdate(IReadOnlyList<InventoryDelta> Changes);
@@ -33,8 +35,12 @@ public sealed class ClientInventoryDecoder
             .Where(IsInventory).SelectMany(n => n == "MemorialSagaInventory" ? new[] { "MemorialSagaItem", "MemorialSagaMinion" } :
                 new[] { n[..^"Inventory".Length] }).ToArray() : [];
     private static bool IsInventory(string name) => name.EndsWith("Inventory", StringComparison.Ordinal);
-    private static bool CapturedRoot(string name) => IsInventory(name) || name == "Wallet" ||
+    // 装备栏额外读取的根字段：槽位强化与开启唯一符文词条的装备（后者的实例不是已装备标记的来源）。
+    private const string SlotEnhanceRoot = "EquipmentSlotEnhance", UniqueRuneRoot = "UniqueRuneOptionEnabledEquipment";
+    private static bool CapturedRoot(string name) => IsInventory(name) || name == "Wallet" || name is SlotEnhanceRoot or UniqueRuneRoot ||
         name.EndsWith("Slots", StringComparison.Ordinal) || name.StartsWith("Equipped", StringComparison.Ordinal);
+    /// <summary>装备槽、槽位强化与唯一符文词条的增量方法（布局里它们的类别是复制组名）。</summary>
+    public static bool IsEquipmentMethod(InventoryProtocolMethod method) => method.Category is "EquipmentSlots" or SlotEnhanceRoot or UniqueRuneRoot;
     public DecodedInventoryLogin DecodeLogin(byte[] body, CancellationToken cancellation = default)
     {
         CheckBody(body);
@@ -55,7 +61,7 @@ public sealed class ClientInventoryDecoder
             var domains = rootFields.Where(p => IsInventory(p.Key)).ToList();
             if (located.JamItems is { } jamItems && !rootFields.ContainsKey("JamItemInventory")) domains.Add(new("JamItemInventory", jamItems));
             var equipped = new HashSet<ulong>();
-            foreach (var field in rootFields.Where(p => !IsInventory(p.Key) && p.Key != "Wallet")) CollectInstances(field.Value, equipped);
+            foreach (var field in rootFields.Where(p => !IsInventory(p.Key) && p.Key is not ("Wallet" or SlotEnhanceRoot or UniqueRuneRoot))) CollectInstances(field.Value, equipped);
             foreach (var domain in domains)
                 if (domain.Value.Field("EquippedCostumes") is { } costumes) CollectInstances(costumes, equipped);
             var items = new List<InventoryItem>(); var coverage = new List<InventoryCoverage>();
@@ -106,10 +112,71 @@ public sealed class ClientInventoryDecoder
                     foreach (var container in Enum.GetValues<InventoryContainer>()) coverage.Add(new(unread, container, false, "inventory.domainUnread"));
             UInt64String? gold = located.Wallet.Values is { } wallet && wallet.TryGetValue("goldPaid", out var paid) && wallet.TryGetValue("goldFree", out var free)
                 ? new(checked(paid + free)) : null;
-            return new(new(character.Value), items, coverage, gold, Convert.ToHexStringLower(SHA256.HashData(body)), stoppedAt, located.Wallet);
+            return new(new(character.Value), items, coverage, gold, Convert.ToHexStringLower(SHA256.HashData(body)), stoppedAt, located.Wallet,
+                LoginEquipment(rootFields));
         }
         catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidOperationException or OverflowException)
         { throw new InvalidDataException("inventory.schemaOrBodyInvalid", error); }
+    }
+    // 登录数据里的装备栏：EquipmentSlots（槽位 → 装备记录）、EquipmentSlotEnhance（槽位 → 强化记录）与唯一符文词条开启的实例集合。
+    private static InventoryEquipmentChange? LoginEquipment(IReadOnlyDictionary<string, InventoryWireValue> root)
+    {
+        if (root.GetValueOrDefault("EquipmentSlots")?.Field("EquipmentSlots")?.Pairs is not { } pairs) return null;
+        var slots = pairs.Select(pair => Slot(pair.Key, pair.Value)).ToArray();
+        var enhancements = (root.GetValueOrDefault(SlotEnhanceRoot)?.Field("EquipmentSlotEnhanceStates")?.Pairs ?? [])
+            .Select(pair => new InventorySlotEnhance(SlotType(pair.Key), Json(pair.Value))).ToArray();
+        var unique = root.GetValueOrDefault(UniqueRuneRoot)?.Field("UniqueRuneOptionEnabledEquipments") is { } set ? Instances(set) : [];
+        CheckEquipment(slots.Select(x => x.SlotType), enhancements.Select(x => x.SlotType));
+        return new(true, slots, enhancements, [], unique);
+    }
+    /// <summary>
+    /// 装备槽、槽位强化与唯一符文词条的增量：AddSlot/UpdateSlot（槽位、装备记录）、RemoveSlot（槽位）、UpdateEnhanceState（槽位、强化记录）、
+    /// Update（开启唯一符文词条的全部实例）。结果为不替换的变化（<see cref="InventoryEquipmentChange.Replace"/> 为假）。
+    /// </summary>
+    public InventoryEquipmentChange DecodeEquipmentMethod(byte[] body, InventoryProtocolMethod method, CancellationToken cancellation = default)
+    {
+        if (!IsEquipmentMethod(method)) throw new InvalidDataException("inventory.updateUnsupported");
+        CheckBody(body);
+        try
+        {
+            var reader = new InventoryWireReader(body, wire, cancellation);
+            InventoryEquipmentChange result = (method.Name, method.Parameters.Count) switch
+            {
+                ("AddSlot" or "UpdateSlot", 2) => new(false, [Slot(reader.Value(method.Parameters[0]), reader.Value(method.Parameters[1]))], [], []),
+                ("RemoveSlot", 1) => new(false, [], [], [SlotType(reader.Value(method.Parameters[0]))]),
+                ("UpdateEnhanceState", 2) => new(false, [], [new(SlotType(reader.Value(method.Parameters[0])), Json(reader.Value(method.Parameters[1])))], []),
+                ("Update", 1) => new(false, [], [], [], Instances(reader.Value(method.Parameters[0]))),
+                _ => throw new InvalidDataException("inventory.updateUnsupported")
+            };
+            reader.EnsureEnd();
+            return result;
+        }
+        catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidOperationException or OverflowException)
+        { throw new InvalidDataException("inventory.schemaOrBodyInvalid", error); }
+    }
+    private static InventoryEquipmentSlot Slot(InventoryWireValue key, InventoryWireValue value)
+    {
+        var instance = value.Field("Id")?.Unsigned(); var sheet = value.Field("SheetId")?.Unsigned();
+        return new(SlotType(key), instance is > 0 ? new(instance.Value) : null, sheet is > 0 ? new(sheet.Value) : null, Json(value));
+    }
+    private static int SlotType(InventoryWireValue key) => key.Scalar switch
+    {
+        int value => value,
+        _ when key.Unsigned() is { } value && value <= int.MaxValue => (int)value,
+        _ => throw new InvalidDataException("inventory.equipmentSlotInvalid")
+    };
+    private static IReadOnlyList<UInt64String> Instances(InventoryWireValue set)
+    {
+        var result = new HashSet<ulong>(); CollectInstances(set, result);
+        if (result.Count > 4096) throw new InvalidDataException("inventory.itemBudget");
+        return result.Order().Select(id => new UInt64String(id)).ToArray();
+    }
+    private static JsonElement Json(InventoryWireValue value) => JsonSerializer.SerializeToElement(value.JsonValue());
+    private static void CheckEquipment(IEnumerable<int> slots, IEnumerable<int> enhancements)
+    {
+        var slotList = slots.ToList(); var enhanceList = enhancements.ToList();
+        if (slotList.Count > 64 || enhanceList.Count > 64 || slotList.Distinct().Count() != slotList.Count || enhanceList.Distinct().Count() != enhanceList.Count)
+            throw new InvalidDataException("inventory.equipmentSlotInvalid");
     }
     private static IReadOnlyDictionary<string, ulong>? WalletValues(InventoryWireValue wallet)
     {

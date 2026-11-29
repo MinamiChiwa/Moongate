@@ -13,6 +13,8 @@ public static class InventoryApi
     public static EndpointDefinition Resources { get; } = new("/api/v1/inventory/resources", "getInventoryResources", typeof(InventoryResourcesView));
     /// <summary>指定库存账户的钱包资源（只读）；背包页资源区按账号下拉读取。</summary>
     public static EndpointDefinition AccountResources { get; } = new("/api/v1/inventory/accounts/{id}/resources", "getInventoryAccountResources", typeof(InventoryResourcesView));
+    /// <summary>当前库存身份角色的装备栏（只读）：装备槽、装备、宝石、符文、附魔与槽位强化，名称与词条按客户端文字表换算。</summary>
+    public static EndpointDefinition Equipment { get; } = new("/api/v1/inventory/equipment", "getInventoryEquipment", typeof(InventoryEquipmentView));
     public static EndpointDefinition Accounts { get; } = new("/api/v1/inventory/accounts", "getInventoryAccounts", typeof(InventoryAccountPage));
     public static EndpointDefinition QueryAccounts { get; } = new("/api/v1/inventory/accounts/query", "queryInventoryAccounts", typeof(InventoryAccountPage),
         Method: "POST", RequestType: typeof(InventoryAccountQuery));
@@ -39,7 +41,7 @@ public static class InventoryApi
         Method: "POST", RequestType: typeof(InventoryExportRequest), Permission: ApiPermissions.InventoryEdit, SuccessStatus: 202, Idempotent: true);
 
     public static IReadOnlyList<EndpointDefinition> Endpoints { get; } = Array.AsReadOnly<EndpointDefinition>([
-        Capabilities, Snapshot, StartObservation, Observation, StopObservation, Resources, AccountResources, Accounts, QueryAccounts, Items,
+        Capabilities, Snapshot, StartObservation, Observation, StopObservation, Resources, AccountResources, Equipment, Accounts, QueryAccounts, Items,
         Associations, EditAssociations, SetCharacterSlots, Catalog, QueryCatalog, RefreshCatalog, ImportCatalog,
         PreviewImport, ImportPreview, CommitImport, Export
     ]);

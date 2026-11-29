@@ -18,6 +18,13 @@ public sealed partial class GameObservationService(GameControlContext controls, 
     SystemInfo system, TimeProvider clock, Func<WorkerProcessOptions?> options, ModuleRuntime modules, DiagnosticTrace? trace = null,
     GameCaptureSettingsStore? captureSettings = null, bool automation = false, GameBuildAdaptation? builds = null) : BackgroundService
 {
+    /// <summary>
+    /// Worker 帧（状态报告、战斗帧、库存帧）到达宿主时允许落后于宿主单调时钟的上限，超过视为抓包管线卡住并结束捕获。
+    /// Worker 写出时已把排队超龄的帧校正到写出时点减 1 秒（<c>ObservationCaptureRun.MaximumQueueLagMs</c>），
+    /// 这里另给宿主自身的短暂停顿（垃圾回收、处理大块库存帧）留出余量；原为 2 秒，进图换连接时宿主停顿约 1 秒就会结束捕获。
+    /// </summary>
+    internal const double MaximumFrameLagMs = 5000;
+
     /// <summary>绑定客户端的构建核对；未提供时只认已登记构建。</summary>
     internal GameBuildAdaptation Builds { get; } = builds ?? GameBuildAdaptation.RegisteredOnly;
     /// <summary>
@@ -88,8 +95,9 @@ public sealed partial class GameObservationService(GameControlContext controls, 
     {
         var assets = Path.Combine(paths.Temporary, "observation-worker");
         Directory.CreateDirectory(assets);
+        // 抓包 Worker 每秒可有数十帧：事件队列取 512 帧，宿主短暂停顿（垃圾回收、处理大块库存帧）时不因积压结束捕获。
         return new(executable, Path.GetDirectoryName(executable)!, assets, "game-observation")
-        { EnvironmentVariables = new Dictionary<string, string>(StringComparer.Ordinal) { [CacheRootVariable] = paths.Cache } };
+        { EnvironmentVariables = new Dictionary<string, string>(StringComparer.Ordinal) { [CacheRootVariable] = paths.Cache }, EventQueueCapacity = 512 };
     }
     public GameObservationRuntime Runtime()
     {
@@ -292,7 +300,7 @@ public sealed partial class GameObservationService(GameControlContext controls, 
                 lock (gate)
                 {
                     if (worker != session || captureId != id || state == "stopping") continue;
-                    if (report.MonotonicMs < lastReportMono || report.MonotonicMs > Mono() + 200 || Mono() - report.MonotonicMs > 2000)
+                    if (report.MonotonicMs < lastReportMono || report.MonotonicMs > Mono() + 200 || Mono() - report.MonotonicMs > MaximumFrameLagMs)
                         throw new WorkerException("worker.sequenceInvalid");
                     if (sourceGeneration != report.Value.CaptureGeneration)
                     {

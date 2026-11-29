@@ -167,7 +167,7 @@ public sealed partial class CombatHistoryStore
         };
         var totals = target.Attributed.Group("total", "total");
         var breakSummary = BreakIntervals.Summarize(breaks, totals.BreakedHitDamage, totals.BreakedHitCount, duration, breaksTruncated);
-        result = result with { Break = breakSummary };
+        result = result with { Break = breakSummary, EffectUptime = RangeUptime(limited ? sources.TakeLast(MaximumRangeEncounters).ToArray() : sources, limited) };
         var complete = !target.Partial && reasons.Count == 0;
         return new(RangeCalculationVersion, query.Scope, first.ObservationId, sources.Select(x => x.Encounter.Id).ToArray(),
             sources.Count == 1 ? sources[0].From : 0, sources.Count == 1 ? sources[0].To : duration, query.TargetId, targetName,
@@ -176,6 +176,14 @@ public sealed partial class CombatHistoryStore
     }
 
     private static readonly CombatResourceUsage EmptyResources = new(0, 0, 0, 0, new(0), new(0), new(0), new(0));
+
+    /// <summary>
+    /// 范围内本机效果的生效时长：由各记录保存的生效时长相加（整段范围才有）。按起止时间截取的范围、
+    /// 或任一记录没有生效时长（旧记录、未统计自身效果）时为空；超过分段上限时注明 range-segment-limit。
+    /// </summary>
+    private static CombatEffectUptimeSummary? RangeUptime(IReadOnlyList<RangeSource> sources, bool limited) =>
+        sources.Any(source => source.From > 0 || source.To < source.Encounter.Summary.DurationMs) ? null
+            : EffectUptime.Merge(sources.Select(source => source.Encounter.EffectUptime).ToArray(), limited ? ["range-segment-limit"] : null);
 
     private static bool HealingNotRetained(CombatEncounter value, ulong cast, ulong received) =>
         value.Healing is { } healing && (cast != healing.CastCount.Value || received != healing.ReceivedCount.Value ||
@@ -380,6 +388,7 @@ public sealed partial class CombatHistoryStore
             Id = id, Owner = principal, ObservationId = first.ObservationId, GameSessionId = first.GameSessionId, Generation = first.Generation,
             StartedAt = first.StartedAt.AddMilliseconds(sources[0].From), StartedMonotonicMs = 0, EndedMonotonicMs = cumulative, Favorite = true,
             BoundaryRevision = new(1), Segment = null, Healing = savedHealing,
+            EffectUptime = RangeUptime(sources.TakeLast(MaximumRangeEncounters).ToArray(), sources.Count > MaximumRangeEncounters),
             Summary = snapshot.Summary with { EncounterId = id, Final = true, RollingDps = null,
                 Owner = principal, ObservationId = first.ObservationId, Revision = new(1),
                 Healing = savedHealing is null ? null : savedHealing with { Targets = null } }

@@ -255,6 +255,8 @@ internal sealed class LegacyClientLayoutReader
             var name = Text(I32(metadata, fields + (range.Start + i) * 12));
             if (name.Contains("Inventory", StringComparison.Ordinal) || name.Contains("Wallet", StringComparison.Ordinal) ||
                 name.Contains("EquipmentSlots", StringComparison.Ordinal) || name.Contains("EquipmentToolSlots", StringComparison.Ordinal) ||
+                name.StartsWith("REPLICATION_EquipmentSlotEnhance_", StringComparison.Ordinal) ||
+                name.StartsWith("REPLICATION_UniqueRuneOptionEnabledEquipment_", StringComparison.Ordinal) ||
                 name.Contains("EquippedCostumes", StringComparison.Ordinal) || name == "CHANNEL_MyCharacterPersonalData_NTF" ||
                 name == "REPLICATION_GuildMembers_UpdateGuildMemberInfo_REPL" || WalletProtocol.ExtraProtocolNames.Contains(name)) result.Add(name, Opcode(name));
         }
@@ -266,7 +268,9 @@ internal sealed class LegacyClientLayoutReader
         var methods = Pair(48, 36); var parameters = Pair(88, 12);
         var result = new Dictionary<uint, InventoryProtocolMethod>();
         foreach (var pair in indices.Where(p => p.Value >= 0 && p.Key.Contains(".IReplicatedGroups.I", StringComparison.Ordinal) &&
-            (p.Key.EndsWith("InventoryReplicated", StringComparison.Ordinal) || p.Key.EndsWith("IGuildMembersReplicated", StringComparison.Ordinal))))
+            (p.Key.EndsWith("InventoryReplicated", StringComparison.Ordinal) || p.Key.EndsWith("IGuildMembersReplicated", StringComparison.Ordinal) ||
+             p.Key.EndsWith(".IEquipmentSlotsReplicated", StringComparison.Ordinal) || p.Key.EndsWith(".IEquipmentSlotEnhanceReplicated", StringComparison.Ordinal) ||
+             p.Key.EndsWith(".IUniqueRuneOptionEnabledEquipmentReplicated", StringComparison.Ordinal))))
         {
             cancellation.ThrowIfCancellationRequested();
             var simple = pair.Key.Split('.').Last(); var group = simple[1..^"Replicated".Length];

@@ -33,9 +33,17 @@ public sealed record DiagnosticExportSession(DiagnosticSessionSnapshot Session, 
 /// <param name="SchemaVersion">当前为 2；v1 文档没有 captures 与 containsDetail。</param>
 /// <param name="Captures">所选会话中调试采集会话的采集信息及开始、结束时的运行状态总览。</param>
 /// <param name="ContainsDetail">任一所选采集包含文字详情时为 true。</param>
+/// <param name="OmittedSessions">v2 的可选字段：所选会话中没有写入本文档的会话及原因；没有省略时不输出，旧文档没有该字段。</param>
 public sealed record DiagnosticExportDocument(int SchemaVersion, DateTimeOffset CreatedAt,
     IReadOnlyList<DiagnosticExportSession> Sessions, IReadOnlyList<DiagnosticCaptureExport>? Captures = null,
-    bool? ContainsDetail = null);
+    bool? ContainsDetail = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DiagnosticExportOmission>? OmittedSessions = null);
+/// <summary>导出时省略的一个会话。</summary>
+/// <param name="Reason">
+/// exportBudget：压缩后的文档超过 16 MiB 导出上限，按最近写入时间从新到旧保留后放不下；
+/// damaged：源文件缺失、短于固定水位、哈希不符或记录不合白名单；unreadable：源文件被其他程序占用或拒绝读取。
+/// </param>
+public sealed record DiagnosticExportOmission(string Id, string Module, DateTimeOffset StartedAt, DateTimeOffset LastWrittenAt, string Reason);
 /// <param name="State">稳定小写状态码；探针故障时为 unavailable。</param>
 /// <param name="Reason">已登记错误码，或为空。</param>
 /// <param name="TruncatedEntries">超出每探针计数或短值上限而截断的条目数。</param>

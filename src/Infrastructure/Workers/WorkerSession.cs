@@ -22,6 +22,8 @@ public sealed record WorkerProcessOptions(string Executable, string WorkerDirect
     /// <summary>心跳丢失判定（也是未指定期限的命令的默认期限）；机器繁忙或扫描时 5 秒会误判，取 15 秒。进程退出时管道断开，读取循环即时发现。</summary>
     public TimeSpan HeartbeatTimeout { get; init; } = TimeSpan.FromSeconds(15);
     public TimeSpan CancellationGrace { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>一次调用待宿主处理的事件帧上限（1–4096），满了按宿主跟不上（worker.outputBackpressure）结束会话；抓包 Worker 每秒可有数十帧，取更大的值。</summary>
+    public int EventQueueCapacity { get; init; } = 64;
     internal string InactiveRequestCode { get; init; } = "worker.requestInactive";
     /// <summary>通道调试事件的入口及所属模块；为空时不记录。</summary>
     public DiagnosticTrace? Trace { get; init; }
@@ -34,11 +36,15 @@ public sealed record WorkerFailure(string Code, string? RunId);
 
 public sealed class WorkerCall
 {
-    internal WorkerCall(WorkerFrame request) { Request = request; }
+    internal WorkerCall(WorkerFrame request, int capacity = 64)
+    {
+        Request = request;
+        Queue = Channel.CreateBounded<WorkerFrame>(new BoundedChannelOptions(capacity) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true });
+    }
     internal WorkerFrame Request { get; }
     internal TaskCompletionSource<WorkerFrame> Terminal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    internal Channel<WorkerFrame> Queue { get; } = Channel.CreateBounded<WorkerFrame>(new BoundedChannelOptions(64)
-        { FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = true });
+    // 一次调用待宿主处理的事件帧，容量取 WorkerProcessOptions.EventQueueCapacity：满了视为宿主跟不上（worker.outputBackpressure）并结束会话。
+    internal Channel<WorkerFrame> Queue { get; }
     internal bool Accepted { get; set; }
     internal bool PortPending { get; set; }
     internal CancellationTokenSource PortCancellation { get; } = new();
@@ -114,7 +120,8 @@ public sealed class WorkerSession : IAsyncDisposable
         if (!File.Exists(options.Executable) || !Directory.Exists(options.WorkerDirectory) || !Directory.Exists(options.AssetRoot) ||
             options.StartupTimeout <= TimeSpan.Zero || options.StartupTimeout > TimeSpan.FromMinutes(1) ||
             options.HeartbeatInterval < TimeSpan.FromMilliseconds(50) || options.HeartbeatTimeout < options.HeartbeatInterval * 2 ||
-            options.HeartbeatTimeout > TimeSpan.FromMinutes(1) || options.CancellationGrace <= TimeSpan.Zero || options.CancellationGrace > TimeSpan.FromSeconds(10))
+            options.HeartbeatTimeout > TimeSpan.FromMinutes(1) || options.CancellationGrace <= TimeSpan.Zero || options.CancellationGrace > TimeSpan.FromSeconds(10) ||
+            options.EventQueueCapacity is < 1 or > 4096)
             throw new ArgumentException("Worker 启动配置无效。");
         var name = "mabitool-worker-" + Guid.NewGuid().ToString("N");
         var secret = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
@@ -185,7 +192,7 @@ public sealed class WorkerSession : IAsyncDisposable
             ? JsonSerializer.SerializeToElement(new { method = request.Method, arguments = request.Arguments.Clone() }, WorkerProtocol.Json)
             : JsonSerializer.SerializeToElement(new { method = request.Method, argumentsAsset = request.ArgumentsAsset }, WorkerProtocol.Json);
         var call = new WorkerCall(new(1, "1", Guid.NewGuid().ToString("N"), "request", request.RunId,
-            request.BindingRevision, request.FencingToken, payload)) { PortHandler = portHandler };
+            request.BindingRevision, request.FencingToken, payload), options.EventQueueCapacity) { PortHandler = portHandler };
         lock (gate)
         {
             if (!IsAlive) throw new WorkerException("worker.disconnected");

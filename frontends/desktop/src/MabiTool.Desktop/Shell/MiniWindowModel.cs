@@ -73,7 +73,7 @@ public sealed class MiniWindowModel : BackendPageModel<MusicPageData>
     /// <summary>
     /// 开始演奏、下一首与停止会让后端在游戏里执行；<c>performance.play</c> 标为不可用时停用，
     /// 其余状态（可用、降级、未知、没有该编号、未连接）沿用页面数据。所选乐谱或队列首项是玩家自制乐谱时开始演奏另行停用
-    /// （游戏连接器不能播放玩家自制乐谱，<see cref="StartHint"/> 写明原因）；可演奏性未知时不停用。
+    /// （CLI 工具不能播放玩家自制乐谱，<see cref="StartHint"/> 写明原因）；可演奏性未知时不停用。
     /// </summary>
     public bool CanStart => Data.Actions.CanStart && !HasCapabilityNotice && !StartBlockedByScore;
     public bool CanNext => Data.Actions.CanNext && !HasCapabilityNotice;
@@ -86,7 +86,7 @@ public sealed class MiniWindowModel : BackendPageModel<MusicPageData>
     public bool StartBlockedByScore =>
         Selected is { Support: ScoreSupportState.UserComposed } || QueueHead is { Support: ScoreSupportState.UserComposed };
 
-    /// <summary>“开始演奏”的悬浮提示（含停用状态下）：玩家自制乐谱不能经连接器演奏；没有时为空，不显示提示。</summary>
+    /// <summary>“开始演奏”的悬浮提示（含停用状态下）：玩家自制乐谱不能经 CLI 工具演奏；没有时为空，不显示提示。</summary>
     public string? StartHint => StartBlockedByScore ? ScoreSupportView.UserComposedTip : null;
 
     /// <summary>演奏会话最近一次错误的说明（原因码经共用映射，未收录的原样显示）；没有时为空。</summary>

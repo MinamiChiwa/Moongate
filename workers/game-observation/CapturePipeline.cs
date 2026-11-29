@@ -37,7 +37,8 @@ internal sealed class CapturePipeline : IDisposable
         this.context = context; this.layout = layout; this.localIdentities = localIdentities; this.maps = maps;
         this.mono = mono ?? Mono; this.utc = utc ?? (() => DateTimeOffset.UtcNow);
         Router = new CaptureStreamRouter(devices, signature, context.Diagnostics.Stream,
-            () => new(gameSessionId, context, () => checked((ulong)Interlocked.Increment(ref generation)), Primary, layout, InventoryPrimary, localIdentities, build));
+            () => new(gameSessionId, context, () => checked((ulong)Interlocked.Increment(ref generation)), Primary, layout, InventoryPrimary, localIdentities, build),
+            context.Diagnostics);
     }
 
     internal static double Mono() => Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency);
@@ -101,6 +102,39 @@ internal sealed class CapturePipeline : IDisposable
             context.Execute(() => Router.ReleasePrearmed(device, prearms[device], GamePorts,
                 tuple => table.Any(row => row.Connection == tuple && row.ProcessId != processId), mono()));
         }
+        context.Execute(() => TrackUnseenConnections(now));
+    }
+
+    /// <summary>判过定论的游戏端口及其最近一次列在连接表中的时点：首次读表时已有的端口与已有包到达或已计过“没有包”的端口；离开连接表满 30 秒后删除。</summary>
+    private Dictionary<ushort, double>? settledPorts;
+    /// <summary>捕获开始后新列出、还没有任何包到达的游戏端口及其首次列出的时点。</summary>
+    private readonly Dictionary<ushort, double> pendingPorts = [];
+    private const double SettledRetentionMs = 30_000;
+    private const int MaximumTrackedPorts = 256;
+    /// <summary>
+    /// 诊断：捕获开始后新列出的游戏进程连接满 <see cref="ConnectionRetention.GraceMs"/> 仍没有任何包到达任何已打开的设备（没有建立接收流）时计一次，
+    /// 说明它的包走在没有打开或不受支持的设备上，或过滤器没有放行。首次读表时已有的连接（捕获开始前建立、可能长期没有下行）不计。
+    /// </summary>
+    private void TrackUnseenConnections(double now)
+    {
+        if (settledPorts is null) { settledPorts = GamePorts.ToDictionary(port => port, _ => now); return; }
+        var routed = Router.LocalPorts.ToHashSet();
+        foreach (var port in GamePorts)
+        {
+            if (routed.Contains(port)) { pendingPorts.Remove(port); if (settledPorts.Count < MaximumTrackedPorts || settledPorts.ContainsKey(port)) settledPorts[port] = now; }
+            else if (settledPorts.ContainsKey(port)) settledPorts[port] = now;
+            else if (pendingPorts.Count < ConnectionRetention.MaximumChannels) pendingPorts.TryAdd(port, now);
+        }
+        foreach (var (port, since) in pendingPorts.ToArray())
+        {
+            if (!GamePorts.Contains(port)) pendingPorts.Remove(port);
+            else if (now - since >= ConnectionRetention.GraceMs)
+            {
+                pendingPorts.Remove(port); context.Diagnostics.UnseenConnection();
+                if (settledPorts.Count < MaximumTrackedPorts) settledPorts[port] = now;
+            }
+        }
+        foreach (var (port, listed) in settledPorts.ToArray()) if (now - listed >= SettledRetentionMs) settledPorts.Remove(port);
     }
 
     /// <summary>当前应设的过滤器：游戏端口与仍保留的流的本地端口，及已确认游戏流的远端端口。</summary>

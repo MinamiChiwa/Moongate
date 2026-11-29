@@ -14,7 +14,7 @@ using static MabiTool.Desktop.Tests.TestUi;
 
 namespace MabiTool.Desktop.Tests;
 
-/// <summary>游戏连接器：状态胶囊文字、首次启用的风险确认、设置页卡片与胶囊一致、LiveBackend 对连接器接口的读取。</summary>
+/// <summary>CLI 工具：状态胶囊文字、首次启用的风险确认、设置页卡片与胶囊一致、LiveBackend 对 CLI 工具接口的读取。</summary>
 public sealed class GameConnectorTests
 {
     private static SampleBackend SampleAt(ConnectorState state, bool riskAcknowledged = true, bool? running = null) =>
@@ -109,7 +109,7 @@ public sealed class GameConnectorTests
             var shell = (ShellViewModel)window.DataContext!;
             Click(window, Named<Button>(window, "ConnectorChip"));
             Assert.True(shell.Connector.IsOpen);
-            Assert.Equal("游戏连接器：游戏连接器未启用，启用后需从 Nexon Launcher 重启台服", shell.Connector.ChipTip);
+            Assert.Equal("CLI 工具：CLI 工具未启用，启用后需从 Nexon Launcher 重启台服", shell.Connector.ChipTip);
             Click(window, Named<Button>(window, "ConnectorOnButton"));
 
             // 窗口级居中窗口：焦点落在确认按钮，点外面不关闭。
@@ -126,10 +126,11 @@ public sealed class GameConnectorTests
             Assert.Contains(items, text => text!.Contains("账号风险"));
             Assert.Contains(items, text => text!.Contains("恢复原设置"));
             Assert.Contains("乐谱库游戏内演奏", Named<TextBlock>(window, "ConnectorRiskModulesNow").Text);
-            // 角色信息、附近玩家与环境、交易所查价已接入；聊天与动作不做，不再出现在清单里。
+            // 角色信息、附近玩家与环境、交易所查价与生活都已接入，不再有“之后接入”；聊天与动作不做，不出现在清单里。
             Assert.Contains("交易所查价", Named<TextBlock>(window, "ConnectorRiskModulesNow").Text);
-            Assert.Contains("采集加工制作", Named<TextBlock>(window, "ConnectorRiskModulesLater").Text);
-            Assert.DoesNotContain("聊天", Named<TextBlock>(window, "ConnectorRiskModulesNow").Text + Named<TextBlock>(window, "ConnectorRiskModulesLater").Text);
+            Assert.Contains("生活（采集、加工、制作）", Named<TextBlock>(window, "ConnectorRiskModulesNow").Text);
+            Assert.DoesNotContain("之后接入", Named<TextBlock>(window, "ConnectorRiskModulesNow").Text);
+            Assert.DoesNotContain("聊天", Named<TextBlock>(window, "ConnectorRiskModulesNow").Text);
             PressAt(window, new Avalonia.Point(900, 700));
             Assert.True(shell.Connector.RiskOpen);
 
@@ -161,7 +162,7 @@ public sealed class GameConnectorTests
             var shell = (ShellViewModel)window.DataContext!;
             var page = Page<SettingsPage>(window);
             var card = Named<GameConnectorCardView>(page, "ConnectorCard");
-            Assert.Equal("游戏连接器未启用", Named<TextBlock>(card, "ConnectorStatusText").Text);
+            Assert.Equal("CLI 工具未启用", Named<TextBlock>(card, "ConnectorStatusText").Text);
 
             // 卡片里首次启用：弹出主窗口里的同一个风险确认窗口，确认前不发请求。
             Click(window, Named<Button>(card, "ConnectorOnButton"));
@@ -182,7 +183,7 @@ public sealed class GameConnectorTests
             backend.RaiseChanged();
             LayoutProbe.Settle();
             Assert.Equal("已失效", Named<TextBlock>(window, "ConnectorChipText").Text);
-            Assert.Equal("连接器已失效", Named<TextBlock>(card, "ConnectorStatusText").Text);
+            Assert.Equal("CLI 工具已失效", Named<TextBlock>(card, "ConnectorStatusText").Text);
             Assert.Equal(shell.Connector.Hint, Named<TextBlock>(card, "ConnectorHintText").Text);
             Assert.Equal("正常退出游戏后重新启用", shell.Connector.Hint);
         }
@@ -307,7 +308,7 @@ public sealed class GameConnectorTests
             host.ScoreSupport["game"] = GameScoreSupportState.Supported;
         });
         await using var _ = backend;
-        await Until(() => backend.GetGameConnector().IsLoaded, "读到连接器快照");
+        await Until(() => backend.GetGameConnector().IsLoaded, "读到 CLI 工具快照");
         var view = backend.GetGameConnector();
         Assert.Equal(ConnectorState.Connected, view.State);
         Assert.True(view.RiskAcknowledged);
@@ -316,7 +317,7 @@ public sealed class GameConnectorTests
         Assert.Equal(@"C:\Nexon\MabinogiMobile", view.GameDirectory);
         Assert.Equal("已连接", ConnectorText.Status(view));
 
-        // 连接器已连接：登记的乐谱批量查询一次，结果进入只读缓存，没登记的与没答案的是未知。
+        // CLI 工具已连接：登记的乐谱批量查询一次，结果进入只读缓存，没登记的与没答案的是未知。
         backend.RequestScoreSupport(["own", "game", "unlisted"]);
         await Until(() => backend.GameScoreSupportOf("own").State == ScoreSupportState.UserComposed, "查到可演奏性");
         Assert.Equal(ScoreSupportState.Supported, backend.GameScoreSupportOf("game").State);
@@ -330,7 +331,7 @@ public sealed class GameConnectorTests
         await Task.Delay(300, TestContext.Current.CancellationToken);
         Assert.Single(stub.ScoreSupportQueries);
 
-        // 连接器回到未启用：可演奏性全部回到未知，不再查询；写操作的回应直接成为最新状态。
+        // CLI 工具回到未启用：可演奏性全部回到未知，不再查询；写操作的回应直接成为最新状态。
         stub.Connector = Snapshot(GameConnectorStatus.Disabled, 2, running: false);
         var reply = await backend.CommandGameConnectorAsync("refresh", false, null, TestContext.Current.CancellationToken);
         Assert.True(reply.Ok);
@@ -347,9 +348,9 @@ public sealed class GameConnectorTests
     {
         var (backend, stub) = Connect();
         await using var _ = backend;
-        await Until(() => backend.GetGameConnector().Read == ConnectorRead.Unsupported, "探测到旧宿主没有连接器接口");
+        await Until(() => backend.GetGameConnector().Read == ConnectorRead.Unsupported, "探测到旧宿主没有 CLI 工具接口");
         Assert.Equal("未知", ConnectorText.Status(backend.GetGameConnector()));
-        Assert.Equal("后端没有提供游戏连接器", ConnectorText.Line(backend.GetGameConnector()));
+        Assert.Equal("后端没有提供 CLI 工具", ConnectorText.Line(backend.GetGameConnector()));
         backend.RequestScoreSupport(["a"]);
         await Task.Delay(800, TestContext.Current.CancellationToken);
         Assert.Equal(1, stub.Count("GET /api/v1/game/connector"));

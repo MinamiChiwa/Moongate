@@ -286,6 +286,33 @@
                 </StackPanel>
               </Border>
 
+              <!-- 时间占比：窗口所选范围内每种正面效果的生效时长 ÷ 统计时长；与主页面同一张表（同一套列设置）。 -->
+              <Border Classes="panel" x:Name="UptimeDetailPanel" IsVisible="{Binding HasUptime}">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="h2" FontSize="17" Text="{DynamicResource C.Uptime}" />
+                  <TextBlock Classes="note" TextWrapping="Wrap" Text="{Binding UptimeNote}" IsVisible="{Binding HasUptimeNote}" />
+                  <tables:DataTable x:Name="UptimeDetailTable" TableId="combat.uptime" ItemsSource="{Binding UptimeRows}" EmptyText="{Binding UptimeEmpty}"
+                                    BodyMaxHeight="320" CanExport="True">
+                    <tables:TableColumn Id="name" HeaderKey="C.ColEffect" Path="Name" Width="240" MinWidth="120" Fill="True" CanHide="False" ToolTipPath="Tip">
+                      <tables:TableColumn.CellTemplate>
+                        <DataTemplate DataType="combat:EffectUptimeRow">
+                          <DockPanel Margin="10,6">
+                            <Panel DockPanel.Dock="Left" Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
+                              <Path Width="10" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill"
+                                    Data="M10,0 L19,5 L17,22 L3,22 L1,5 Z" Fill="{Binding Fill}" />
+                              <controls:PackImage Kind="Effect" Key="{Binding EffectId}" Radius="3" Width="14" Height="14" IsHitTestVisible="False" />
+                            </Panel>
+                            <TextBlock Classes="name strong" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Name}" />
+                          </DockPanel>
+                        </DataTemplate>
+                      </tables:TableColumn.CellTemplate>
+                    </tables:TableColumn>
+                    <tables:TableColumn Id="share" HeaderKey="C.ColUptimeShare" Path="Share" Kind="Number" Width="110" ToolTipPath="Tip" />
+                    <tables:TableColumn Id="active" HeaderKey="C.ColUptimeActive" Path="Active" Kind="Number" Width="110" ToolTipPath="Tip" />
+                  </tables:DataTable>
+                </StackPanel>
+              </Border>
+
               <!-- 治疗明细：按目标的治疗量、次数、HPS、有效与溢出，末行为受到的治疗合计；与主页面同一张表（同一套列设置）。 -->
               <Border Classes="panel" x:Name="HealingDetailPanel" IsVisible="{Binding HasHealing}">
                 <StackPanel Spacing="8">

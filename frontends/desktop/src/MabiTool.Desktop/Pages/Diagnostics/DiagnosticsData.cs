@@ -59,11 +59,16 @@ public sealed record DiagnosticCaptureView(string Id, string SessionId, IReadOnl
 /// </summary>
 public sealed record DiagnosticCaptureReply(bool Ok, string Message, DiagnosticCaptureView? Capture);
 
-/// <summary>导出范围：最近一次调试采集的会话，或调用者可见的全部会话。</summary>
+/// <summary>导出范围：最近一次调试采集的会话，或调用者可见的全部会话（每次最多最近写入的 10 个）。</summary>
 public enum DiagnosticExportScope { LatestCapture, AllSessions }
 
 /// <summary>
-/// 导出的结果：<see cref="Content"/> 是完整的导出文档（UTF-8 JSON）；<see cref="ContainsDetail"/> 取自文档的 containsDetail。
+/// 导出的结果：<see cref="Content"/> 是完整的导出文档（实际后端为 gzip 压缩的 JSON）；<see cref="ContainsDetail"/> 取自文档的 containsDetail。
+/// <see cref="NotRequested"/> 是因单次 10 个上限没有提交的较早会话数，<see cref="Omitted"/> 是后端在文档里写明省略的会话。
 /// 失败时 <see cref="Content"/> 为空，<see cref="Message"/> 是错误码。
 /// </summary>
-public sealed record DiagnosticExportReply(bool Ok, string Message, byte[]? Content, bool ContainsDetail, string FileName);
+public sealed record DiagnosticExportReply(bool Ok, string Message, byte[]? Content, bool ContainsDetail, string FileName,
+    int NotRequested = 0, IReadOnlyList<DiagnosticExportOmissionView>? Omitted = null);
+
+/// <summary>导出文档里省略的一个会话：模块、最近写入时间与原因（exportBudget、damaged、unreadable）。</summary>
+public sealed record DiagnosticExportOmissionView(string Module, DateTimeOffset LastWrittenAt, string Reason);

@@ -139,7 +139,10 @@ internal static class StartupRecordExport
             text.AppendLine();
             Line("启动时间", launch.StartedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
             Line("退出码", launch.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? (launch.LaunchError is null ? "仍在运行" : "未能启动"));
-            Line("运行时长", launch.RanFor.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " 秒");
+            // 仍在运行的宿主没有退出时长：按启动到导出的时长写，并注明“至导出时”。
+            var running = launch.ExitCode is null && launch.LaunchError is null;
+            var ranFor = running ? now - launch.StartedAt : launch.RanFor;
+            Line("运行时长", Math.Max(0, ranFor.TotalSeconds).ToString("0.0", CultureInfo.InvariantCulture) + " 秒" + (running ? "（至导出时）" : string.Empty));
             if (launch.LaunchError is { } error) Line("启动错误", error);
             if (launch.Report is { } report)
             {

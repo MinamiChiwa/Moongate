@@ -45,7 +45,7 @@ public static class BuiltInModules
         catalog.Register(new ModuleDescriptor("rooms", "合奏", "奏", Color.Parse("#6F51E0"), ModuleOrigin.BuiltIn,
             () => new RoomsPage { DataContext = new RoomsPageModel(backend) },
             [new("rooms.readiness", new("信息浮窗", "資訊浮窗"), ["scale", "skin"])]));
-        // 乐谱库：本机乐谱、清单与演奏队列，经游戏连接器的游戏内演奏在“游戏内演奏”层；侧栏里排在合奏之后。
+        // 乐谱库：本机乐谱、清单与演奏队列，经 CLI 工具的游戏内演奏在“游戏内演奏”层；侧栏里排在合奏之后。
         catalog.Register(new ModuleDescriptor("music-library", new("乐谱库", "樂譜庫"), new("谱", "譜"), Color.Parse("#C97A10"),
             ModuleOrigin.BuiltIn, () => new MusicPage { DataContext = new MusicPageModel(backend, mini.Show) },
             [
@@ -58,7 +58,7 @@ public static class BuiltInModules
             [new("color.current", new("当前颜色", "目前顏色"), ["scale", "skin"])]));
         catalog.Register(new ModuleDescriptor("inventory", "背包", "包", Color.Parse("#0E8C7D"), ModuleOrigin.BuiltIn,
             () => new InventoryPage { DataContext = new InventoryPageModel(backend) }));
-        // 角色：角色信息页（游戏连接器的属性、货币、任务、环境与附近玩家）与“环境信息”浮窗元件。
+        // 角色：角色信息页（CLI 工具的属性、货币、任务、环境与附近玩家）与“环境信息”浮窗元件。
         catalog.Register(new ModuleDescriptor("character", "角色", "角", Color.Parse("#2E9E4F"), ModuleOrigin.BuiltIn,
             () => new CharacterPage { DataContext = new CharacterPageModel(backend) },
             [new("environment.info", new("环境信息", "環境資訊"), ["scale", "skin"], PresentationTopic: PresentationTopics.Environment)]));

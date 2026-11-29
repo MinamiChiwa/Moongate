@@ -198,7 +198,7 @@ public sealed partial class GameObservationService
             if (report.Frame is { } value && double.IsFinite(value.MonotonicMs)) age = Mono() - value.MonotonicMs;
             CaptureCombatValidation.Validate(report, targets[0].Source, targets[0].Request.GameSessionId);
             if (report.Frame.MonotonicMs > Mono() + 200) throw CaptureCombatValidation.Invalid("frame.ahead");
-            if (Mono() - report.Frame.MonotonicMs > 2000) throw CaptureCombatValidation.Invalid("frame.stale");
+            if (Mono() - report.Frame.MonotonicMs > MaximumFrameLagMs) throw CaptureCombatValidation.Invalid("frame.stale");
             RecordCombatGaps(report.Frame.Gaps);
             if (report.Carry is { } carry) { GameSession? current; lock (gate) current = game; CombatCarry.Record(current, carry); }
             foreach (var target in targets) target.Publish(report, raw);

@@ -97,6 +97,19 @@ class NativeRuntimeTests(unittest.TestCase):
             backend.close.assert_called_once()
             self.assertFalse(getattr(backend, 'validation_input_enabled', False))
 
+    def test_read_failure_limit_reports_the_last_read_error_as_a_cause(self):
+        # 本局基线连续读取失败时，最后一次错误按准备失败的同一规则归类，供界面与诊断写明原因。
+        failed = lambda message: dict(stop_reason='read_failure_limit', errors=[
+            dict(type='ValueError', message='Window/Unity screen context changed'), dict(type='ValueError', message=message)])
+        cases = (('Unity and physical client extents differ; verified pixel mapping required', 'coordinate_mapping'),
+                 ('Window context changed during geometry observation', 'window_context'),
+                 ('Process changed after arming', 'process_changed'))
+        for message, reason in cases:
+            with self.subTest(reason=reason):
+                self.assertEqual(service.baseline_failure(failed(message)), ('ValueError: ' + message, reason))
+        self.assertEqual(service.baseline_failure(dict(stop_reason='palette_ended', errors=[dict(type='ValueError', message='x')])), (None, None))
+        self.assertEqual(service.baseline_failure(dict(stop_reason='read_failure_limit', error='kept', errors=[])), (None, None))
+
     def test_build_failure_is_independent_and_keeps_domain_reason(self):
         for failure, reason in ((BuildUnsupported(dict(gameassembly='0'*64)), 'gameBuild.incompatible'),
                 (native_provider_backend.ProcessBindingChanged('restarted'), 'input.bindingChanged')):

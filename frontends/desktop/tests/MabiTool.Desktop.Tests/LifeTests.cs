@@ -204,11 +204,14 @@ public sealed class LifeTests
         Assert.False(model.ConfirmOpen);
         Assert.Empty(backend.LifeQueueCommands);
 
-        // 确认并选择本次运行不再询问：请求带上确认框写的整队上限。
+        // 确认并选择本次运行不再询问：请求带上确认框写的整队上限与“槽位满时自动领取”（队列里有加工时显示，缺省勾选）。
         model.StartCommand.Execute(null);
+        Assert.True((model.ShowSlotAutoCollect, model.SlotAutoCollect) == (true, true));
+        model.SlotAutoCollect = false;
         model.ConfirmRemember = true;
         model.ConfirmCommand.Execute(null);
-        Assert.Equal(("start", (int?)25), (backend.LifeQueueCommands.Single().Action, backend.LifeQueueCommands.Single().ExpectedCostCeiling));
+        var start = backend.LifeQueueCommands.Single();
+        Assert.Equal(("start", (int?)25, (bool?)false), (start.Action, start.ExpectedCostCeiling, start.AutoCollect));
 
         // 之后直接发出；换了一次后端运行（代次变化）后恢复询问。
         model.StartCommand.Execute(null);

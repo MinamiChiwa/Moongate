@@ -4,7 +4,7 @@
              xmlns:controls="using:MabiTool.Desktop.Controls"
              x:Class="MabiTool.Desktop.Pages.Settings.GameConnectorCardView"
              x:DataType="shell:GameConnectorModel">
-  <!-- 游戏连接器的内容：设置页卡片与侧栏胶囊的弹出层共用这一份，都绑定同一种模型（GameConnectorModel）。 -->
+  <!-- CLI 工具的内容：设置页卡片与侧栏胶囊的弹出层共用这一份，都绑定同一种模型（GameConnectorModel）。 -->
   <StackPanel Spacing="10">
     <StackPanel Spacing="2">
       <TextBlock x:Name="ConnectorStatusText" Classes="body strong" TextWrapping="Wrap" Text="{Binding StatusLine}"

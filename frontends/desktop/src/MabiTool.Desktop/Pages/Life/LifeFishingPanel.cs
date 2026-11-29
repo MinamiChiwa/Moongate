@@ -71,7 +71,8 @@ public sealed class LifeFishingPanel : ObservableObject
     // ───────────────────────── 文字 ─────────────────────────
 
     public string Title => Pick("专注钓鱼", "專注釣魚");
-    public string Conditions => Pick("需要：台服客户端、游戏客户区 1280×960、窗口未最小化，并已选择游戏窗口。", "需要：台服用戶端、遊戲客戶區 1280×960、視窗未最小化，並已選擇遊戲視窗。");
+    public string Conditions => Pick("需要：台服客户端、游戏客户区 1280×960、游戏内设置为 PC 界面形式且缩放比例 100%、窗口未最小化，并已选择游戏窗口。",
+        "需要：台服用戶端、遊戲客戶區 1280×960、遊戲內設定為 PC 介面形式且縮放比例 100%、視窗未最小化，並已選擇遊戲視窗。");
     public string Hint => Pick("请先将角色停在可钓鱼位置。", "請先將角色停在可釣魚位置。");
     public string DurationLabel => Pick("钓鱼时长", "釣魚時長");
     public string HoursUnit => Pick("小时", "小時");

@@ -20,8 +20,10 @@ internal sealed class DeviceCounters
 /// 全部未确认流的候选缓冲合计至多 <see cref="CandidateBudgetBytes"/>，超出时从占用最多的流丢最早的段（确认后计入 candidateDropped）。
 /// 同一四元组在其他设备上的副本丢弃；主来源 <see cref="FailoverMs"/> 内没有该流的包
 /// 而另一张设备仍有时改由那张接续，重叠部分由重组按序号去重。调用方在捕获上下文的锁内调用。
+/// 给出 <paramref name="diagnostics"/> 时记录连接切换的诊断计数（没收到开头就确认、判为非游戏流、容量让出、换承载设备、预缓冲端口替换）。
 /// </summary>
-internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signature, GameStreamCounters counters, Func<SharedGameStream> create) : IDisposable
+internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signature, GameStreamCounters counters, Func<SharedGameStream> create,
+    CaptureDiagnostics? diagnostics = null) : IDisposable
 {
     internal const double FailoverMs = 1000;
     internal const int MaximumStreams = ConnectionRetention.MaximumChannels;
@@ -32,7 +34,10 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
     internal const int CandidateBytes = 512 * 1024, CandidatePackets = 2048;
     /// <summary>全部未确认流、全部设备的候选缓冲合计上限。</summary>
     internal const long CandidateBudgetBytes = 4L * 1024 * 1024;
-    /// <summary>为接住新连接开头而放进过滤器的已确认游戏流远端端口个数上限。</summary>
+    /// <summary>
+    /// 为接住新连接开头而放进过滤器的已确认游戏流远端端口个数上限。保留最近有游戏流活动的端口：已满时新确认的端口替换最久没有活动的那个
+    /// （原先只登记最先确认的 4 个且捕获结束前不移除，之后换到新端口的服务器时新连接开头一律进不了预缓冲）。
+    /// </summary>
     internal const int MaximumRemotePorts = 4;
 
     private sealed record Pending(uint Sequence, byte Flags, byte[] Payload, double Mono, double Receipt, DateTimeOffset Utc);
@@ -51,6 +56,8 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
 
     private readonly Dictionary<CaptureConnection, Stream> streams = [];
     private readonly HashSet<ushort> remotePorts = [];
+    /// <summary>各预缓冲远端端口最近一次有游戏流活动的时点：确认时记下，读连接表时按该端口游戏流的最后一个包刷新。</summary>
+    private readonly Dictionary<ushort, double> remotePortActivity = [];
     public DeviceCounters[] Devices { get; } = Enumerable.Range(0, devices).Select(_ => new DeviceCounters()).ToArray();
     public long Duplicates { get; private set; }
     public long Failovers { get; private set; }
@@ -58,6 +65,8 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
     public long StreamFaults { get; private set; }
     /// <summary>判为非游戏流的次数。</summary>
     public long RejectedStreams { get; private set; }
+    /// <summary>预缓冲远端端口已满时被新确认的端口替换的次数。</summary>
+    public long RemotePortsReplaced { get; private set; }
     private long candidateTotal;
 
     public IEnumerable<SharedGameStream> Parsers => streams.Values.Where(value => value.Feed is not null).Select(value => value.Feed!.Parser);
@@ -136,7 +145,7 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
             if (device != stream.Primary)
             {
                 if (mono - stream.LastPrimary < FailoverMs) { Duplicates++; return true; }
-                stream.Primary = device; Failovers++;
+                stream.Primary = device; Failovers++; diagnostics?.StreamFailover();
             }
             stream.LastPrimary = mono;
             Deliver(device, feed, packet.Sequence, packet.Flags, packet.Payload, mono, receipt, utc);
@@ -154,7 +163,7 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
     /// <summary>判为非游戏流：释放各设备的候选缓冲，此后不再匹配。</summary>
     private void Reject(Stream stream)
     {
-        Release(stream); stream.Rejected = true; RejectedStreams++;
+        Release(stream); stream.Rejected = true; RejectedStreams++; diagnostics?.StreamRejected();
     }
     private void Release(Stream stream)
     {
@@ -183,10 +192,22 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
         Devices[device].GameStreams++;
         // 开头被裁掉时解析从最早保留的段开始：重组以它为起点，分帧对齐跳过半截帧。
         Devices[device].CandidateDropped += stream.CandidateDropped[device];
-        if (remotePorts.Count < MaximumRemotePorts) remotePorts.Add(key.RemotePort);
+        RememberRemotePort(key.RemotePort, mono);
         var pending = stream.Candidates[device]!;
+        // 交付的第一段不是 SYN：这条连接的开头没有收到（捕获开始前已建立，或新连接在过滤器放行它之前已开始传输）。
+        if (!pending.TryPeek(out var first) || (first.Flags & 2) == 0) diagnostics?.StreamMidJoined();
         Release(stream);
         foreach (var item in pending) Deliver(device, feed, item.Sequence, item.Flags, item.Payload, item.Mono, item.Receipt, item.Utc);
+    }
+
+    /// <summary>登记新确认游戏流的远端端口；已有 <see cref="MaximumRemotePorts"/> 个时替换最久没有游戏流活动的端口。</summary>
+    private void RememberRemotePort(ushort port, double mono)
+    {
+        remotePortActivity[port] = Math.Max(mono, remotePortActivity.GetValueOrDefault(port, double.NegativeInfinity));
+        if (!remotePorts.Add(port) || remotePorts.Count <= MaximumRemotePorts) return;
+        var stalest = remotePortActivity.Where(pair => pair.Key != port).MinBy(pair => pair.Value).Key;
+        remotePorts.Remove(stalest); remotePortActivity.Remove(stalest);
+        RemotePortsReplaced++; diagnostics?.RemotePortReplaced();
     }
 
     private void Deliver(int device, ConnectionFeed feed, uint sequence, byte flags, byte[] payload, double mono, double receipt, DateTimeOffset utc)
@@ -210,12 +231,14 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
         var idle = streams.Where(pair => pair.Value.Feed is null || !pair.Value.Listed).OrderBy(pair => pair.Value.LastPacket).Take(1).ToArray();
         if (idle.Length == 0) return false;
         Remove(idle[0].Key, idle[0].Value, mono, utc);
+        diagnostics?.StreamEvicted();
         return true;
     }
 
     /// <summary>
     /// 每次读连接表后调用：本地端口仍属于游戏进程的流记为在表中；不在表中且 <see cref="ConnectionRetention.GraceMs"/> 内没有包的流释放
     /// （连接表会短暂漏列仍在传输的游戏连接）。<paramref name="now"/> 与包的到达时点同一单调时钟（<see cref="Route"/> 的 mono）。
+    /// 同时按已确认游戏流的最后一个包刷新其远端端口的活动时点。
     /// </summary>
     public void Retain(IReadOnlySet<ushort> gamePorts, double now, DateTimeOffset utc)
     {
@@ -223,6 +246,8 @@ internal sealed class CaptureStreamRouter(int devices, IReadOnlySet<int> signatu
         {
             stream.Listed = gamePorts.Contains(key.LocalPort);
             if (stream.Listed) stream.LastListed = now;
+            if (stream.Feed is not null && remotePortActivity.TryGetValue(key.RemotePort, out var active) && stream.LastPacket > active)
+                remotePortActivity[key.RemotePort] = stream.LastPacket;
         }
         foreach (var (key, stream) in streams.Where(pair => !pair.Value.Listed &&
             ConnectionRetention.Expired(now, pair.Value.LastListed, pair.Value.LastPacket)).ToArray())

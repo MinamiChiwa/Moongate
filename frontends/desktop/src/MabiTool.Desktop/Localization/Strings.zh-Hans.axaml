@@ -72,6 +72,10 @@
   <sys:String x:Key="C.ColEffective">有效治疗</sys:String>
   <sys:String x:Key="C.ColOverheal">溢出</sys:String>
   <sys:String x:Key="C.HealingDetail">治疗明细</sys:String>
+  <sys:String x:Key="C.Uptime">时间占比</sys:String>
+  <sys:String x:Key="C.ColEffect">正面效果</sys:String>
+  <sys:String x:Key="C.ColUptimeShare">时间占比</sys:String>
+  <sys:String x:Key="C.ColUptimeActive">生效时长</sys:String>
   <sys:String x:Key="O.Healing">治疗</sys:String>
   <sys:String x:Key="O.NoHealing">未读取治疗数据</sys:String>
   <sys:String x:Key="C.SelfEffects">自身效果</sys:String>
@@ -231,7 +235,7 @@
   <sys:String x:Key="I.NoItems">没有符合的道具</sys:String>
   <sys:String x:Key="I.SummaryCharacter">角色</sys:String>
   <sys:String x:Key="I.Resources">资源</sys:String>
-  <sys:String x:Key="I.ResourcesHint">货币只在这里显示：主货币为所选角色的金币、银币与魔族贡品；账户资源（M 币、德卡、商城点数、套组点数、公会币、韦卡）同账户各角色共用，跟随上方账号选择；其余为角色资源，每个角色一份。当前登录角色的数值优先取游戏连接器，读不到时取抓包（换频道或进图时随登录数据读取，之后随变化更新）；悬停查看来源、最近变化与说明。</sys:String>
+  <sys:String x:Key="I.ResourcesHint">货币只在这里显示：主货币为所选角色的金币、银币与魔族贡品；账户资源（M 币、德卡、商城点数、套组点数、公会币、韦卡）同账户各角色共用，跟随上方账号选择；其余为角色资源，每个角色一份。当前登录角色的数值优先取 CLI 工具，读不到时取抓包（换频道或进图时随登录数据读取，之后随变化更新）；悬停查看来源、最近变化与说明。</sys:String>
   <sys:String x:Key="I.MainCurrencies">主货币</sys:String>
   <sys:String x:Key="I.AccountResources">账户资源</sys:String>
   <sys:String x:Key="I.CharacterResources">角色资源</sys:String>
@@ -498,7 +502,7 @@
   <sys:String x:Key="G.StartupHint">后端没有启动时也能导出：宿主的启动失败原因、程序文件夹是否可写、磁盘与文件系统、是否以管理员身份运行、Windows 与程序版本；用户名等已替换。保存位置在保存对话框里选择。</sys:String>
   <sys:String x:Key="G.StartupExport">导出启动记录</sys:String>
   <sys:String x:Key="G.Offline">未连接后端，连接后按权限可用</sys:String>
-  <sys:String x:Key="G.ExportHint">导出所选会话的记录与采集信息；保存位置在保存对话框里选择，选定后才写出文件。</sys:String>
+  <sys:String x:Key="G.ExportHint">导出所选会话的记录与采集信息。“全部会话”每次导出最近写入的至多 10 个会话，压缩后超过 16 MiB 时从较早的会话起省略，没有包含的会话写在导出结果里。保存位置在保存对话框里选择，选定后才写出文件。</sys:String>
   <sys:String x:Key="G.ExportLatest">最近一次调试采集</sys:String>
   <sys:String x:Key="G.ExportAll">全部会话</sys:String>
   <sys:String x:Key="G.ExportNoLatest">没有已结束的采集，将导出全部会话</sys:String>
@@ -541,10 +545,10 @@
   <sys:String x:Key="O.WidgetColors">配色</sys:String>
   <sys:String x:Key="O.WidgetColorsHint">只改这个元件的底板与文字；“跟随整体”的项用“配色”卡片里的颜色。</sys:String>
   <sys:String x:Key="C.TraitsHelp">暴击以可暴击次数为分母，强击、连击、追击以直接伤害次数为分母，其余以全部已归属伤害次数为分母。持续伤害（Dot）不计入；间接伤害只计入暴击。悬停图标可看名称。</sys:String>
-  <!-- 游戏连接器（台服游戏自带的命令行工具）：侧栏胶囊、弹出层、设置页卡片与首次启用的风险确认窗口。 -->
-  <sys:String x:Key="GC.Chip">游戏连接器</sys:String>
-  <sys:String x:Key="GC.CardTitle">游戏连接器</sys:String>
-  <sys:String x:Key="GC.CardHint">台服游戏自带命令行工具，开启后乐谱库游戏内演奏、合奏自动换乐器等功能才能使用。默认关闭，首次启用前会说明风险。</sys:String>
+  <!-- CLI 工具（台服游戏自带的命令行工具）：侧栏胶囊、弹出层、设置页卡片与首次启用的风险确认窗口。 -->
+  <sys:String x:Key="GC.Chip">CLI 工具</sys:String>
+  <sys:String x:Key="GC.CardTitle">CLI 工具</sys:String>
+  <sys:String x:Key="GC.CardHint">台服游戏自带命令行工具，开启后乐谱库游戏内演奏、合奏自动换乐器等功能才能使用。默认关闭，首次启用前会说明风险。连续运行 1 小时后，游戏会弹出确认框（台服界面只显示“AI”和数字），在游戏里按“確認”即可继续。</sys:String>
   <sys:String x:Key="GC.Switch">启用</sys:String>
   <sys:String x:Key="GC.Cli">命令行工具</sys:String>
   <sys:String x:Key="GC.Game">台服游戏</sys:String>
@@ -555,15 +559,14 @@
   <sys:String x:Key="GC.DirectoryCancel">取消</sys:String>
   <sys:String x:Key="GC.Restore">恢复原设置</sys:String>
   <sys:String x:Key="GC.RestoreHint">游戏正常退出后，把台服客户端设置恢复到首次启用之前</sys:String>
-  <sys:String x:Key="GC.RiskTitle">启用游戏连接器前请确认</sys:String>
-  <sys:String x:Key="GC.RiskIntro">游戏连接器通过台服游戏自带的命令行工具读取并控制游戏。启用前请了解：</sys:String>
+  <sys:String x:Key="GC.RiskTitle">启用 CLI 工具前请确认</sys:String>
+  <sys:String x:Key="GC.RiskIntro">CLI 工具通过台服游戏自带的命令行工具读取并控制游戏。启用前请了解：</sys:String>
   <sys:String x:Key="GC.RiskItem1">会修改台服客户端的设置文件，并把命令行工具复制到台服游戏目录。</sys:String>
-  <sys:String x:Key="GC.RiskItem2">这是台服没有公开提供的连接器，用的是游戏客户端里自带的命令行工具。</sys:String>
+  <sys:String x:Key="GC.RiskItem2">这是台服没有公开提供的 AI 连接器，用的是游戏客户端里自带的命令行工具。</sys:String>
   <sys:String x:Key="GC.RiskItem3">使用可能带来账号风险，请自行评估后再启用。</sys:String>
-  <sys:String x:Key="GC.RiskItem4">需要恢复时，先正常退出游戏，再在“游戏连接器”卡片里点“恢复原设置”。</sys:String>
+  <sys:String x:Key="GC.RiskItem4">需要恢复时，先正常退出游戏，再在“CLI 工具”卡片里点“恢复原设置”。</sys:String>
   <sys:String x:Key="GC.RiskModules">必须有命令行工具才能实现的功能</sys:String>
-  <sys:String x:Key="GC.RiskModulesNow">已接入：乐谱库游戏内演奏、合奏自动换乐器与开奏、角色信息、附近玩家与环境、交易所查价</sys:String>
-  <sys:String x:Key="GC.RiskModulesLater">之后接入：采集加工制作</sys:String>
+  <sys:String x:Key="GC.RiskModulesNow">已接入：乐谱库游戏内演奏、合奏自动换乐器与开奏、角色信息、附近玩家与环境、交易所查价、生活（采集、加工、制作）</sys:String>
   <sys:String x:Key="GC.RiskCancel">取消</sys:String>
   <sys:String x:Key="GC.RiskConfirm">我已了解，启用</sys:String>
   <!-- 角色信息页（CH）、交易所查价页（MK）与背包估价（I.Valuation）。 -->
@@ -593,6 +596,7 @@
   <sys:String x:Key="CH.EnvWeather">天气</sys:String>
   <sys:String x:Key="CH.EnvTime">游戏内时间</sys:String>
   <sys:String x:Key="CH.EnvHousing">住宅</sys:String>
+  <sys:String x:Key="CH.Equipment">装备</sys:String>
   <sys:String x:Key="MK.Title">交易所</sys:String>
   <sys:String x:Key="MK.ReadOnly">只查价，不能买卖。价格为交易所最低单价，单位德卡。</sys:String>
   <sys:String x:Key="MK.Query">查价</sys:String>

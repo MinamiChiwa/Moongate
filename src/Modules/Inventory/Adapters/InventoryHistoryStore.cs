@@ -124,7 +124,8 @@ public sealed partial class InventoryHistoryStore : IInventoryReadModel
             var characters = new Dictionary<string, InventorySavedCharacter>(account.Characters, StringComparer.Ordinal)
             { [identity.CharacterId] = new(identity, frame.ObservedAt, items.Where(i => i.Container.KnownValue != InventoryContainer.AccountStorage).ToArray(),
                 coverage.Where(c => c.Container.KnownValue != InventoryContainer.AccountStorage).ToArray(), workspace.Gold, frame.Source,
-                account.Characters.GetValueOrDefault(identity.CharacterId)?.Resources) };
+                account.Characters.GetValueOrDefault(identity.CharacterId)?.Resources,
+                MergeEquipment(account.Characters.GetValueOrDefault(identity.CharacterId)?.Equipment, frame)) };
             accounts[identity.AccountId] = account with { Characters = characters, SharedItems = items.Where(i => i.Container.KnownValue == InventoryContainer.AccountStorage).ToArray(),
                 SharedCoverage = coverage.Where(c => c.Container.KnownValue == InventoryContainer.AccountStorage).ToArray(), SharedObservedAt = frame.ObservedAt, SharedSource=frame.Source };
             ApplyResources(accounts, identity, frame.Resources, frame.ObservedAt, frame.Kind.KnownValue == InventoryFrameKind.Full);
@@ -206,6 +207,7 @@ public sealed partial class InventoryHistoryStore : IInventoryReadModel
             r.RefillIntervalSeconds is { } seconds && (!double.IsFinite(seconds) || seconds <= 0 || seconds > 30 * 86400) ||
             r.RefillCap is <= 0 or > 1_000_000)))
             throw Rejected("resourceInvalid", "钱包资源字段无效");
+        ValidateEquipment(frame);
         if (frame.Identity is { } identity && (string.IsNullOrWhiteSpace(identity.AccountId) || string.IsNullOrWhiteSpace(identity.CharacterId) || string.IsNullOrWhiteSpace(identity.RawName) || identity.AccountId.Length>256 || identity.CharacterId.Length>256 || identity.RawName.Length>128 || identity.RawName.Any(char.IsControl)))
             throw Rejected("identityFields", "库存身份字段缺失", "inventory.identityUnresolved");
     }

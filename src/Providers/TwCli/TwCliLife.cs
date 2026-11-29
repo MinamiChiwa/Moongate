@@ -152,7 +152,8 @@ public sealed record TwCliLifeOutcome(TwCliLifeKind Kind, string? Code = null, s
             case TwCliResultKind.Rejected:
             {
                 var fields = Fields(result.Root);
-                return new(TwCliLifeKind.Rejected, TwCliCodes.FromGame(result.Error), result.Message ?? Text(fields, "message"), Text(fields, "kind"),
+                var message = result.Message ?? Text(fields, "message");
+                return new(TwCliLifeKind.Rejected, TwCliCodes.FromGame(result.Error, message), message, Text(fields, "kind"),
                     Whole(fields, "gained"), Whole(fields, "target"), Text(fields, "cost"), CraftCount: Whole(fields, "craftCount"), MaxCount: Whole(fields, "maxCount"));
             }
             case TwCliResultKind.Ok:

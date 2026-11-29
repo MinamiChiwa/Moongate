@@ -56,7 +56,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private ConfirmKind confirm;
     private PendingAdd? pendingAdd;
     private int? pendingFishing;
-    private bool confirmRemember, fishingRunning;
+    private bool confirmRemember, fishingRunning, slotAutoCollect = true;
     private LifePicker? picker;
     private long lastDueRefresh = long.MinValue;
 
@@ -127,6 +127,8 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public string ConfirmOkText => confirm == ConfirmKind.Add ? Pick("确认加入", "確認加入") : Pick("确认执行", "確認執行");
     public string ConfirmCancelText => Pick("取消", "取消");
     public string RememberText => Pick("本次运行期间不再询问", "本次執行期間不再詢問");
+    public string SlotAutoCollectText => Pick("槽位满时等加工完成后自动领取并继续（领取会移动角色，不花费精靈之翼）",
+        "槽位滿時等加工完成後自動領取並繼續（領取會移動角色，不花費精靈之翼）");
     public string PauseText => Pick("暂停", "暫停");
     public string StopCurrentText => Pick("停止当前", "停止目前");
     public string ClearFinishedText => Pick("清空已完成", "清空已完成");
@@ -135,6 +137,9 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public string PickerSearchHint => Pick("搜索配方或材料", "搜尋配方或材料");
     public string CraftNote => Pick("点按设施选择配方；制作执行尚未经实机确认", "點按設施選擇配方；製作執行尚未經實機確認");
     public string GatherCountLabel => Pick("个", "個");
+    // 总队列标题旁的说明：游戏的连续运行上限（CliForAi/ContinuousRunLimit）会让队列暂停。
+    public string QueueTip => Pick("CLI 工具连续运行 1 小时后，游戏会弹出确认框（台服界面只显示“AI”和数字），队列随之暂停；在游戏里按“確認”后点“继续”。",
+        "CLI 工具連續執行 1 小時後，遊戲會跳出確認框（台服介面只顯示「AI」和數字），佇列隨之暫停；在遊戲裡按「確認」後點「繼續」。");
     public string DragTip => Pick("拖动调整顺序", "拖動調整順序");
     public string MinusTip => Pick("减少数量", "減少數量");
     public string PlusTip => Pick("增加数量", "增加數量");
@@ -153,11 +158,11 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             if (!backend.GetGameBinding().Connected) return Pick("未连接后端", "未連接後端");
             if (snapshot is null) return Pick("未读取", "未讀取");
             return snapshot.Connector.KnownValue == GameConnectorStatus.Connected
-                ? Pick("游戏连接器已连接", "遊戲連接器已連接") : CodeText.Reason(snapshot.ConnectorReason);
+                ? Pick("CLI 工具已连接", "CLI 工具已連接") : CodeText.Reason(snapshot.ConnectorReason);
         }
     }
 
-    /// <summary>此刻队列不能开始的原因（连接器、活动锁占用、专注钓鱼、缺少指令）；没有时为空。</summary>
+    /// <summary>此刻队列不能开始的原因（CLI 工具、活动锁占用、专注钓鱼、缺少指令）；没有时为空。</summary>
     public string Blocked
     {
         get
@@ -183,7 +188,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
 
     public string ConnectorHint =>
         snapshot is { } current && current.Connector.KnownValue != GameConnectorStatus.Connected
-            ? Pick("连接器需要在设置页启用并重启游戏后才能使用生活功能。", "連接器需要在設定頁啟用並重啟遊戲後才能使用生活功能。") : string.Empty;
+            ? Pick("CLI 工具需要在设置页启用并重启游戏后才能使用生活功能。", "CLI 工具需要在設定頁啟用並重啟遊戲後才能使用生活功能。") : string.Empty;
 
     public bool HasConnectorHint => ConnectorHint.Length > 0;
 
@@ -196,7 +201,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private bool Connected => snapshot?.Connector.KnownValue == GameConnectorStatus.Connected;
     private bool Executing => LifeQueueLogic.Executing(snapshot);
 
-    /// <summary>队列可以开始或继续：连接器已连接、没有在执行、活动锁没有被其他功能占用、专注钓鱼没有进行、有待执行的任务。</summary>
+    /// <summary>队列可以开始或继续：CLI 工具已连接、没有在执行、活动锁没有被其他功能占用、专注钓鱼没有进行、有待执行的任务。</summary>
     public bool CanStart => Connected && !Executing && !Fishing.IsRunning && (snapshot?.Occupied is null or { Life: true }) && !busy
                             && LifeQueueLogic.Pending(snapshot).Count > 0;
 
@@ -207,7 +212,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public bool IsRunning => Executing;
     public bool CanRead => !busy && !Executing;
 
-    /// <summary>领取会移动角色：连接器已连接、没有其他功能占用、专注钓鱼没有进行时可用（队列执行中排到当前任务之后）。</summary>
+    /// <summary>领取会移动角色：CLI 工具已连接、没有其他功能占用、专注钓鱼没有进行时可用（队列执行中排到当前任务之后）。</summary>
     private bool CanCollect => Connected && !Fishing.IsRunning && (snapshot?.Occupied is null or { Life: true })
                                && snapshot?.Commands.FirstOrDefault(x => x.Command == "complete_altering_work")?.Available == true;
 
@@ -251,6 +256,8 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public bool QueuePaused => snapshot?.Tasks?.State.KnownValue == LifeQueueState.Paused;
     public string QueuePause => LifeQueueLogic.PauseText(snapshot);
     public bool HasQueuePause => QueuePause.Length > 0;
+    public string QueueWait => LifeQueueLogic.WaitText(snapshot);
+    public bool HasQueueWait => QueueWait.Length > 0;
 
     /// <summary>执行中的花费：已确认的上限与按目录单价累计的预计花费。</summary>
     public string CostLine => snapshot?.Tasks is { ApprovedCost: { } approved } queue && Executing
@@ -262,6 +269,9 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
 
     public bool ConfirmOpen => confirm != ConfirmKind.None;
     public bool ConfirmRemember { get => confirmRemember; set => Set(ref confirmRemember, value); }
+    /// <summary>开始确认框的“槽位满时自动领取”（宿主在队列执行中领取，与队列空闲时的“到点自动领取”分开）：缺省勾选，到前端重启前沿用上次的选择（不再询问时也用它）。</summary>
+    public bool SlotAutoCollect { get => slotAutoCollect; set => Set(ref slotAutoCollect, value); }
+    public bool ShowSlotAutoCollect => confirm == ConfirmKind.Start && LifeQueueLogic.Pending(snapshot).Any(x => x.Kind == "alter");
 
     public string ConfirmTitle => confirm switch
     {
@@ -308,6 +318,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     internal void OpenArrange(string facility)
     {
         if (snapshot is null) return;
+        var free = FreeSlots(snapshot, facility);
         var rows = snapshot.AlterRecipes.Where(x => x.Group == facility).Select(recipe =>
         {
             var ok = recipe.Alterable == true;
@@ -319,15 +330,26 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
                 Name = recipe.Name, Target = recipe.Name, Kind = "alter", Facility = facility, Status = status, StatusProblem = !ok,
                 Materials = recipe.Missing.Count == 0 ? string.Empty : Pick("缺：", "缺：") + string.Join("、", recipe.Missing.Select(Material)),
                 MaterialNames = [.. recipe.Missing.Select(x => x.Name)],
-                CanAdd = ok && CanQueue, MaximumCount = MaximumRounds, CountLabel = Pick("项", "項"), AddCommand = new RelayCommand(row => Add(row as LifePickRow))
+                CanAdd = ok && CanQueue, MaximumCount = MaximumRounds, CountLabel = Pick("项", "項"), AddCommand = new RelayCommand(row => Add(row as LifePickRow)),
+                FreeSlots = free
             };
         }).ToList();
         OpenPicker(new()
         {
             Title = facility + Pick(" · 安排加工", " · 安排加工"), All = rows,
-            Note = Pick("选择配方与项数加入总队列，按顺序执行（会移动角色）。", "選擇配方與項數加入總佇列，按順序執行（會移動角色）。"),
+            Note = Pick("选择配方与项数加入总队列，按顺序执行（会移动角色）；槽位满时多出的项等槽位空出后排入。",
+                "選擇配方與項數加入總佇列，按順序執行（會移動角色）；槽位滿時多出的項等槽位空出後排入。"),
             Empty = Pick("这个设施没有读到加工配方", "這個設施沒有讀到加工配方")
         });
+    }
+
+    /// <summary>该设施的空槽数：记下的槽位数减现有加工项目与总队列里该设施待执行的项数；槽位数未知时为空。</summary>
+    internal static int? FreeSlots(LifeSnapshot snapshot, string facility)
+    {
+        if (snapshot.Facilities?.FirstOrDefault(x => x.Name == facility)?.SlotCapacity is not { } capacity) return null;
+        var works = snapshot.Queue?.Works.Count(x => x.Facility == facility) ?? 0;
+        var scheduled = LifeQueueLogic.Pending(snapshot).Where(x => x.Kind == "alter" && x.Facility == facility).Sum(x => Math.Max(0, x.Count - x.Done));
+        return Math.Max(0, capacity - works - scheduled);
     }
 
     /// <summary>制作设施的配方菜单：成功率、大成功率、产出、材料持有/需要与次数框。</summary>
@@ -457,7 +479,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private async Task StartAsync(int ceiling)
     {
         message = string.Empty; messageFailed = false;
-        var reply = await backend.CommandLifeQueueAsync(new("start", ceiling), CancellationToken.None);
+        var reply = await backend.CommandLifeQueueAsync(new("start", ceiling, slotAutoCollect), CancellationToken.None);
         if (!reply.Ok)
         {
             // 花费与确认时不同：恢复每次询问，重读后要求按新的花费确认。
@@ -702,7 +724,9 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             tile.Completed = works.Count(x => x.Completed == true);
             tile.CanCollect = CanCollect;
             tile.CanArrange = CanQueue && !full;
-            tile.FullNote = full ? Pick("槽位已满", "槽位已滿") : string.Empty;
+            var capacity = current?.Facilities?.FirstOrDefault(x => x.Name == name)?.SlotCapacity;
+            tile.FullNote = !full ? string.Empty
+                : capacity is { } slots ? Pick($"槽位已满（共 {slots} 格）", $"槽位已滿（共 {slots} 格）") : Pick("槽位已满", "槽位已滿");
             var states = works.Select(x => x.Completed == true ? 'D' : x.State == "NotStarted" ? 'S' : 'W').ToList();
             var extra = Math.Min(scheduled, ExtraScheduledDots);
             var signature = new string([.. states]) + new string('Q', extra) + (full ? string.Empty : "+") + "|" + scheduled + "|" + (tile.CanArrange ? 1 : 0);
@@ -886,6 +910,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         row.IsFailed = state is LifeTaskState.Failed or LifeTaskState.Stopped;
         row.StateText = current ? Pick("执行中", "執行中")
             : row.IsPausedHere ? Pick("暂停在这一项", "暫停在這一項")
+            : task.WaitingSlot ? Pick("等待槽位", "等待槽位")
             : state switch
             {
                 LifeTaskState.Completed => Pick("已完成", "已完成"),

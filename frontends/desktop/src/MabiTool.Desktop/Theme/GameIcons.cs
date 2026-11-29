@@ -89,6 +89,68 @@ public static class GameIcons
         _ => null
     };
 
+    /// <summary>
+    /// 装备槽对应表：图标键（<c>equipment/</c> 下）、简繁名称（宿主没有给出槽位显示名时用）与可匹配的名称。
+    /// 名称按客户端装备槽占位图标（<c>Icon64_Equipment_*</c>）的文件名与常见写法列出，同时用于槽位的客户端枚举名（<c>SlotKey</c>）
+    /// 与装备的 <c>EquipmentType</c>；比较时不分大小写、去掉下划线与空格，末尾的序号与 Left/Right 忽略（Ring1、Ring_2、EarringLeft 同 Ring、Earring）。
+    /// 台服 2026-11 客户端的 EquipmentSlotType 为 MainHand、Head、Legs、Body、Waist、Hands、Feet、LeftFinger、RightFinger、OtherPart（項鍊）、Emblem，
+    /// EquipmentType 为 Weapon、Hat、Top、Bottom、Belt、Gloves、Shoes、Ring、Accessory（項鍊）、Emblem；腰带没有客户端图标，只显示名称。
+    /// </summary>
+    public static readonly IReadOnlyList<(string Key, string Simplified, string Traditional, string[] Names)> EquipmentSlots =
+    [
+        ("weapon", "武器", "武器", ["Weapon", "MainWeapon", "MainHand", "RightHand", "Sword", "Bow", "Staff", "Wand", "Fist", "Dagger", "Spear"]),
+        ("offhand", "副手", "副手", ["SubWeapon", "OffHand", "LeftHand", "SecondaryWeapon", "Shield"]),
+        ("helmet", "头盔", "頭盔", ["Helmet", "Head", "Hat", "Headgear"]),
+        ("armor", "上衣", "上衣", ["Armor", "Body", "Top", "Shirt", "Upper", "Chest", "Clothes"]),
+        ("pants", "下装", "下裝", ["Pants", "Bottom", "Lower", "Legs"]),
+        ("gloves", "手套", "手套", ["Gloves", "Glove", "Hands", "Gauntlet"]),
+        ("shoes", "鞋子", "鞋子", ["Shoes", "Shoe", "Feet", "Foot", "Boots"]),
+        ("necklace", "项链", "項鍊", ["Necklace", "Neck", "Amulet", "OtherPart", "Accessory"]),
+        ("earring", "耳环", "耳環", ["Earring", "EarDeco", "Ear"]),
+        ("ring", "戒指", "戒指", ["Ring", "Finger", "LeftFinger", "RightFinger"]),
+        ("bracelet", "手镯", "手鐲", ["Bracelet", "Wrist"]),
+        ("cape", "披风", "披風", ["Cape", "Robe", "Cloak", "Back"]),
+        ("emblem", "纹章", "紋章", ["Emblem", "Brooch"]),
+        ("faceAccessory", "脸部饰品", "臉部飾品", ["FaceAccessory", "FaceDeco", "Face", "Glasses"]),
+        ("instrument", "乐器", "樂器", ["Instrument"]),
+        ("fishingRod", "钓竿", "釣竿", ["FishingRod", "Fishing"]),
+        ("pickaxe", "十字镐", "十字鎬", ["Pickaxe", "Mining"]),
+        ("loggingAxe", "伐木斧", "伐木斧", ["LoggingAxe", "Logging", "Axe"]),
+        ("sickle", "镰刀", "鐮刀", ["Sickle", "Sickling"]),
+        ("hoe", "锄头", "鋤頭", ["Hoe", "Hoeing"]),
+        ("herbalistHoe", "药草锄", "藥草鋤", ["HerbalistHoe", "HerbGathering"]),
+        ("insectNet", "捕虫网", "捕蟲網", ["InsectNet", "Insect"]),
+        ("woolCutter", "羊毛剪", "羊毛剪", ["WoolCutter", "SheepShearing", "Shears"])
+    ];
+
+    /// <summary>
+    /// 装备槽在 <see cref="EquipmentSlots"/> 里的一项：先按槽位的客户端枚举名，对应不上再按装备的 <c>EquipmentType</c>；都对应不上时为空
+    /// （界面只显示名称，不显示图标）。
+    /// </summary>
+    public static (string Key, string Simplified, string Traditional)? EquipmentSlot(string? slotKey, string? equipmentType)
+    {
+        foreach (var name in new[] { slotKey, equipmentType })
+        {
+            if (Normalize(name) is not { Length: > 0 } wanted) continue;
+            foreach (var (key, simplified, traditional, names) in EquipmentSlots)
+                if (names.Any(item => Normalize(item) == wanted)) return (key, simplified, traditional);
+        }
+        return null;
+
+        static string? Normalize(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var value = new string(text.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant().TrimEnd("0123456789".ToCharArray());
+            foreach (var side in new[] { "left", "right" })
+                if (value.Length > side.Length && value.EndsWith(side, StringComparison.Ordinal)) value = value[..^side.Length];
+            return value;
+        }
+    }
+
+    /// <summary>装备槽的随包图标（“equipment/键”）；对应不上或图标没有登记时为空。</summary>
+    public static string? EquipmentSlotIcon(string? slotKey, string? equipmentType) =>
+        EquipmentSlot(slotKey, equipmentType) is { } slot ? Find("equipment/" + slot.Key)?.Id : null;
+
     private static string? ByName(string group, string? name)
     {
         if (name is not { Length: > 0 }) return null;

@@ -30,6 +30,11 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
     private readonly Dictionary<(string Category, InventoryContainer Container, string Key), InventoryItem> records = [];
     private DecodedInventoryLogin? pending;
     private InventoryIdentity? identity;
+    // 装备栏：登录数据给出时才有基线（equipmentKnown），之后按装备槽增量更新；已装备标记随装备槽变化同步到装备条目。
+    private readonly Dictionary<int, InventoryEquipmentSlot> slots = [];
+    private readonly Dictionary<int, string> enhancements = [];
+    private string uniqueRunes = string.Empty;
+    private bool equipmentKnown;
     private IReadOnlyList<InventoryCoverage> coverage = [];
     private double pendingAt;
     private ulong sequence;
@@ -96,7 +101,7 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
                 if (identity is not null) ApplyUpdate(code, body, mono, utc);
                 return;
             }
-            // 装备槽、负重与钱包的复制帧（布局登记了协议号但没有逐件方法）不改变条目：跳过，不撤销当前库存。
+            // 负重、工具槽等复制帧（布局登记了协议号但没有逐件方法）不改变条目：跳过，不撤销当前库存；装备槽另有方法，见 ApplyEquipment。
             // 台服 2026-11-15 实采中这类帧每分钟数十次，此前一律按 inventory.updateUnsupported 撤销，完整同步发出后即被作废。
             if (!layout.Methods.ContainsKey((uint)code)) return;
             // 等待身份期间的增量按序暂存（至多 MaximumQueuedUpdates 帧），完整同步发出后依次叠加；超出则撤销并等待下一次完整同步。
@@ -124,6 +129,7 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
         }
         {
             if (!layout.Methods.TryGetValue((uint)code, out var method)) throw new InvalidDataException("inventory.updateUnsupported");
+            if (ClientInventoryDecoder.IsEquipmentMethod(method)) { ApplyEquipment(decoder.DecodeEquipmentMethod(body, method), mono, utc); return; }
             var update = decoder.DecodeMethod(body, method); var next = new Dictionary<(string, InventoryContainer, string), InventoryItem>(records);
             var changes = new List<InventoryDelta>();
             foreach (var change in update.Changes)
@@ -158,6 +164,34 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
             Emit(InventoryFrameKind.Delta, mono, utc, [], changes);
         }
     }
+    /// <summary>
+    /// 装备槽增量：更新本连接记下的装备槽，按装备槽里的实例重算装备条目的已装备标记（变化的条目随同一帧作为增量发出），并转发装备变化。
+    /// 内容与记下的相同的槽位、强化与唯一符文词条集合不转发：台服 2026-11-29 实采中换装时其余槽位成批重发且 96% 与原值相同，
+    /// 每一帧都会让宿主重写库存状态。登录数据里没有装备槽时没有基线，增量只跳过。
+    /// </summary>
+    private void ApplyEquipment(InventoryEquipmentChange change, double mono, DateTimeOffset utc)
+    {
+        if (!equipmentKnown) return;
+        var removedSlots = change.RemovedSlots.Where(slots.Remove).ToArray();
+        var changedSlots = change.Slots.Where(slot => !slots.TryGetValue(slot.SlotType, out var known) || known.Data.GetRawText() != slot.Data.GetRawText()).ToArray();
+        foreach (var slot in changedSlots) slots[slot.SlotType] = slot;
+        if (slots.Count > 64) throw new InvalidDataException("inventory.equipmentSlotInvalid");
+        var changedEnhancements = change.Enhancements.Where(item => enhancements.GetValueOrDefault(item.SlotType) != item.Data.GetRawText()).ToArray();
+        foreach (var item in changedEnhancements) enhancements[item.SlotType] = item.Data.GetRawText();
+        var unique = change.UniqueRuneEnabled is { } set && UniqueKey(set) != uniqueRunes ? set : null;
+        if (unique is not null) uniqueRunes = UniqueKey(unique);
+        var equipped = slots.Values.Where(x => x.InstanceId is not null).Select(x => x.InstanceId!.Value.Value).ToHashSet();
+        var flags = new List<InventoryDelta>();
+        foreach (var (key, item) in records.ToArray())
+            if (item.Category == "Equipment" && item.InstanceId is { } id && item.Equipped != equipped.Contains(id.Value))
+            {
+                var next = item with { Equipped = !item.Equipped };
+                records[key] = next; flags.Add(new(InventoryDeltaKind.Upsert, next));
+            }
+        if (removedSlots.Length == 0 && changedSlots.Length == 0 && changedEnhancements.Length == 0 && unique is null && flags.Count == 0) return;
+        Emit(InventoryFrameKind.Delta, mono, utc, [], flags, equipment: new(false, changedSlots, changedEnhancements, removedSlots, unique));
+    }
+    private static string UniqueKey(IReadOnlyList<UInt64String> set) => string.Join(",", set.Select(id => id.Value).Order());
     public void Tick(double mono, DateTimeOffset utc)
     {
         if (pending is null) return;
@@ -201,7 +235,12 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
         records.Clear(); foreach (var item in pending.Items)
             if (!records.TryAdd((item.Category, item.Container.KnownValue!.Value, item.Key), item)) throw new InvalidDataException("inventory.duplicateItem");
         coverage = pending.Coverage;
-        Emit(InventoryFrameKind.Full, mono, utc, pending.Items, [], gold: pending.Gold, hash: pending.BodySha256, resources: wallet.Login(pending.Wallet, utc));
+        slots.Clear(); enhancements.Clear(); equipmentKnown = pending.Equipment is not null;
+        foreach (var slot in pending.Equipment?.Slots ?? []) slots[slot.SlotType] = slot;
+        foreach (var item in pending.Equipment?.Enhancements ?? []) enhancements[item.SlotType] = item.Data.GetRawText();
+        uniqueRunes = UniqueKey(pending.Equipment?.UniqueRuneEnabled ?? []);
+        Emit(InventoryFrameKind.Full, mono, utc, pending.Items, [], gold: pending.Gold, hash: pending.BodySha256, resources: wallet.Login(pending.Wallet, utc),
+            equipment: pending.Equipment);
         pending = null;
         var updates = queued.ToArray(); queued.Clear();
         foreach (var (code, body, at, atUtc) in updates) ApplyUpdate(code, body, at, atUtc);
@@ -210,12 +249,13 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
     {
         if (Generation != 0 && (identity is not null || pending is not null)) Emit(InventoryFrameKind.Invalidated, mono, utc, [], [], reason);
         records.Clear(); pending = null; identity = null; coverage = []; queued.Clear(); byMaster = false; master = null;
+        slots.Clear(); enhancements.Clear(); uniqueRunes = string.Empty; equipmentKnown = false;
     }
     private void Emit(InventoryFrameKind kind, double mono, DateTimeOffset utc, IReadOnlyList<InventoryItem> items,
         IReadOnlyList<InventoryDelta> changes, string? reason = null, UInt64String? gold = null, string? hash = null,
-        IReadOnlyList<InventoryResourceChange>? resources = null) =>
+        IReadOnlyList<InventoryResourceChange>? resources = null, InventoryEquipmentChange? equipment = null) =>
         publish(new(1, source, session, new(Generation), new(++sequence), utc, mono, kind, identity, items, changes, coverage, gold, reason, hash,
-            Resources: resources));
+            Resources: resources, Equipment: equipment));
 }
 
 /// <summary>

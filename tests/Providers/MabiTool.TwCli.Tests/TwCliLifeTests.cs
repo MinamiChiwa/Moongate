@@ -65,6 +65,9 @@ public sealed class TwCliLifeTests
     [InlineData("{\"status\":\"accepted\",\"body\":{\"error\":\"overweight\",\"gained\":4,\"target\":10}}", TwCliLifeKind.Rejected, "gameCli.overweight", 4L, 10L)]
     [InlineData("{\"status\":\"rejected\",\"body\":{\"error\":\"not_enough_currency\",\"message\":\"m\"}}", TwCliLifeKind.Rejected, "gameCli.notEnoughCurrency", null, null)]
     [InlineData("{\"status\":\"invalid_body\",\"body\":{\"message\":\"displayName missing\"}}", TwCliLifeKind.Rejected, "gameCli.invalidBody", null, null)]
+    // 连续运行 1 小时后的确认框：按原因码或游戏给出的英文说明认出。
+    [InlineData("{\"status\":\"rejected\",\"body\":{\"error\":\"continuous_run_limit\",\"message\":\"m\"}}", TwCliLifeKind.Rejected, "gameCli.continuousRunLimit", null, null)]
+    [InlineData("{\"status\":\"rejected\",\"body\":{\"error\":\"blocked\",\"message\":\"The AI agent has been running for the allowed limit, so a confirmation popup is shown in the game.\"}}", TwCliLifeKind.Rejected, "gameCli.continuousRunLimit", null, null)]
     [InlineData("{\"unknown\":1}", TwCliLifeKind.Failed, "gameCli.unparseable", null, null)]
     public void ExecutionResponsesAreClassifiedWithTheGameReason(string json, TwCliLifeKind kind, string? code, long? gained, long? target)
     {

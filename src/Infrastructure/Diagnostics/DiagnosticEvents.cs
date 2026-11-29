@@ -41,6 +41,14 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition CaptureReassembly = new("observation.capture.reassembly", Observation, "observation.capture", DiagnosticLevel.Info,
         ["elapsedSeconds", "gapSkippedBytes", "connectionSyn", "connectionEnded", "connectionRemoved", "gapTimeout",
             "captureDrops", "conflictingRetransmission", "invalidFrameHeader", "other", "combatGapResets", "inventoryGapInvalidations"]);
+    /// <summary>抓包流量摘要（连接切换分项），与 <see cref="CaptureSummary"/> 同时写出（Worker 不上报时省略），均为累计次数：midJoined 为没收到开头（SYN）就确认的游戏流
+    /// （含捕获开始时已建立的连接），unseenConnections 为捕获开始后新出现的游戏进程连接列出满 5 秒仍没有任何包到达任何已打开的设备，rejectedStreams 为判为
+    /// 非游戏流的流（含游戏进程的 TLS 连接），evictedStreams 为容量满而让出的流，failovers 为同一条流改由另一张设备接续，nonPrimaryDamage 为非战斗主连接上
+    /// 解析出而未发布的伤害事件，remotePortsReplaced 为预缓冲远端端口被替换，handoffFallbacks 为更换过滤器时另开句柄失败而原地更换，prearmDelivered、
+    /// prearmExpired、prearmBudget 为预缓冲按序交付、超时丢弃与超出预算丢弃的包。</summary>
+    public static readonly DiagnosticEventDefinition CaptureConnections = new("observation.capture.connections", Observation, "observation.capture", DiagnosticLevel.Info,
+        ["elapsedSeconds", "midJoined", "unseenConnections", "rejectedStreams", "evictedStreams", "failovers", "nonPrimaryDamage",
+            "remotePortsReplaced", "handoffFallbacks", "prearmDelivered", "prearmExpired", "prearmBudget"]);
     /// <summary>流量摘要的按设备分项：每张设备只在首次摘要、打开结果／链路类型／主来源变化或计数自上次写出后变化时写一条，停止抓包时为计数有变化的设备补写；index 为设备序号，kind 为 physical/wintun/tap/hyperv/virtual/loopback，
     /// linkType 为链路类型值（未打开为 -1），opened 与 issue 为打开结果，primary 为是否主来源，packets、portPackets、gameStreams、frames
     /// 为收包、游戏端口包、确认的游戏流与分帧数，candidateDropped 为确认前超出候选缓冲而丢弃的字节。不含设备名与地址。</summary>
@@ -133,7 +141,7 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition GameCliData = new("gamecli.data.source", Observation, "game.cli", DiagnosticLevel.Info,
         ["topic", "source", "reason"]);
 
-    public static IReadOnlyList<DiagnosticEventDefinition> All { get; } = [BindingChanged, GameBuildChecked, AutomationChanged, ChannelSelected, CaptureSummary, CaptureParse, CaptureReassembly, CaptureDevice, WorkerStarted, WorkerStopped, WorkerFaulted, CaptureStarted,
+    public static IReadOnlyList<DiagnosticEventDefinition> All { get; } = [BindingChanged, GameBuildChecked, AutomationChanged, ChannelSelected, CaptureSummary, CaptureParse, CaptureReassembly, CaptureConnections, CaptureDevice, WorkerStarted, WorkerStopped, WorkerFaulted, CaptureStarted,
         CaptureEnded, InventorySynced, InventoryFrameState, InventoryFrameRejected, SegmentStarted, SegmentEnded, CombatFrameRejected, CombatDisplayLatency, HostLog, ColorRunStarted, ColorRunEnded, RoomConnection, DebugCaptureStarted, DebugCaptureEnded, LegacyDataImported, HostPortFallback,
         FrameRejected, CaptureGap, InterestsChanged, SubscriptionChanged, ConnectionChanged, InventoryFrame,
         ChannelConnected, ChannelRequest, ChannelFault, ChannelClosed,

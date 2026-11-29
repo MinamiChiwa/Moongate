@@ -13,7 +13,7 @@ using Xunit;
 namespace MabiTool.Desktop.Tests;
 
 /// <summary>
-/// 游戏连接器的数据读取（第二批）与交易所查价、背包估价（第三批）在桌面一侧的行为：角色页的任务分组与旧数据、缺省字段“未读取”、
+/// CLI 工具的数据读取（第二批）与交易所查价、背包估价（第三批）在桌面一侧的行为：角色页的任务分组与旧数据、缺省字段“未读取”、
 /// 来源标注、天气与状态文字、附近演奏只提示一次、查价的名称下限与冷却、成本下限、估价状态与合计、读取只在界面可见时进行。
 /// </summary>
 public sealed class GameDataTests
@@ -68,7 +68,7 @@ public sealed class GameDataTests
         var unread = CharacterMapper.MissionTab(new GameMissionList(new(GameDataSource.None, "gameCli.disabled", null, false, []), null));
         Assert.True(unread.Unread);
         Assert.Equal("未读取", unread.Summary);
-        Assert.Contains("游戏连接器未启用", unread.Note.Detail);
+        Assert.Contains("CLI 工具未启用", unread.Note.Detail);
     }
 
     // ---- 缺省字段、昵称与称号、来源标注 ----
@@ -120,16 +120,16 @@ public sealed class GameDataTests
     public void SourceNotesNameTheSourceReadTimeOldDataAndConflicts()
     {
         var connector = CharacterText.Note(Fresh());
-        Assert.Equal("游戏连接器 · " + Local(At), connector.Text);
+        Assert.Equal("CLI 工具 · " + Local(At), connector.Text);
         Assert.Empty(connector.Detail);
         Assert.False(connector.Dim);
 
         var capture = CharacterText.Note(Fresh(GameDataSource.Capture, "gameCli.disabled"));
         Assert.Equal("抓包 · " + Local(At), capture.Text);
-        Assert.Contains("游戏连接器未启用", capture.Detail);
+        Assert.Contains("CLI 工具未启用", capture.Detail);
 
         var stale = CharacterText.Note(Fresh(reason: "gameCli.busy", stale: true));
-        Assert.StartsWith("旧数据 · 游戏连接器", stale.Text);
+        Assert.StartsWith("旧数据 · CLI 工具", stale.Text);
         Assert.True(stale.Dim);
         Assert.Contains("指令通道正忙", stale.Detail);
 
@@ -333,6 +333,51 @@ public sealed class GameDataTests
         Assert.False(model.CanRefresh);
     }
 
+    [AvaloniaFact]
+    public void EquipmentRowsShowEmptySlotsEnhancementAndEffectIdsAndOldOrMissingDataExplainsItself()
+    {
+        var weapon = new EquippedItemView(new(9001), new(1101), "晨星長劍", "Sword", "稀有", new("AttackPower", "攻擊力", 1286, 1050), 21, 25, 2, false, 3,
+            [new(1, new(2101), "赤焰寶石", "jewel", null, [new(new(31), "暴擊 +3.5%"), new(new(32), null)], [])],
+            new(new(3001), "武器符文：晨星", "傳說", 6, 15, false, []), null, null, 14, []);
+        var view = new InventoryEquipmentView("account-1", "c1", "琉特", true, At, new(1), null,
+            [new(1, "Weapon", "武器", weapon, new(2, [new(new(41), "技巧・幸運 +28")], null, "藍月印章")), new(6, "Ring", null, null, null)]);
+        var card = EquipmentMapper.Map(view);
+        Assert.Equal("抓包 · " + Local(At), card.Note.Text);
+        Assert.False(card.Unread);
+        Assert.Equal("琉特 · 已装备 1 件 · 空槽 1 个", card.Summary);
+
+        var row = card.Rows[0];
+        // 装备名后的“+N”取刻印强化等级；栏位印章单独成一枚标签与一块详情。
+        Assert.Equal(("武器", "equipment/weapon", "晨星長劍", "+15", "1,286", "21 / 25"),
+            (row.SlotName, row.SlotIcon, row.Name, row.Enhance, row.StatValue, row.Durability));
+        Assert.Contains(row.Tags, tag => tag.Text == "藍月印章");
+        Assert.Contains(row.Details, detail => detail.Title == "栏位印章 · 藍月印章" && detail.Lines.Single().Text == "技巧・幸運 +28");
+        Assert.Contains("基础值 1,050", row.StatTip);
+        // 词条文字为空时写编号（次要色）；宝石孔多于宝石时有“空孔”标签。
+        var gem = Assert.Single(row.Details, detail => detail.Title.StartsWith("宝石孔 1", StringComparison.Ordinal));
+        Assert.Equal(["暴擊 +3.5%", "词条编号 32"], gem.Lines.Select(line => line.Text));
+        Assert.True(gem.Lines[1].Muted);
+        Assert.Contains(row.Tags, tag => tag.Text == "空孔 2" && tag.Muted);
+        // 空槽：宿主没给显示名时按槽位表取名称与图标，名称写“空”，没有详情可展开。
+        var ring = card.Rows[1];
+        Assert.Equal((true, "戒指", "equipment/ring", "空", false), (ring.Empty, ring.SlotName, ring.SlotIcon, ring.Name, ring.CanExpand));
+
+        var old = EquipmentMapper.Map(view with { Current = false });
+        Assert.StartsWith("旧数据 · 抓包", old.Note.Text);
+        Assert.True(old.Note.Dim);
+        Assert.Contains("之前抓包记下的装备", old.Note.Detail);
+        var failed = EquipmentMapper.Map(view, EquipmentMapper.ReadFailed);
+        Assert.StartsWith("旧数据", failed.Note.Text);
+        Assert.Equal(2, failed.Rows.Count);
+
+        var missing = EquipmentMapper.Map(view with { Reason = "inventory.equipmentNotObserved", Slots = [] });
+        Assert.True(missing.Unread);
+        Assert.Equal("未读取", missing.Note.Text);
+        Assert.Contains("需要在抓包开着时登录游戏才会读到装备", missing.Note.Detail);
+        Assert.Contains("后端没有提供装备数据", EquipmentMapper.Map(null, EquipmentMapper.Unsupported).Note.Detail);
+        Assert.Contains("名称与词条只显示编号", EquipmentMapper.Map(view with { TextsReason = "inventory.catalogNotLoaded" }).TextsNote);
+    }
+
     // ---- 浮窗元件 ----
 
     [AvaloniaFact]
@@ -503,12 +548,12 @@ public sealed class GameDataTests
     {
         var backend = new SampleBackend
         {
-            CapabilityNotices = id => id == CapabilityIds.MarketPrices ? "暂不可用：游戏连接器未启用" : null
+            CapabilityNotices = id => id == CapabilityIds.MarketPrices ? "暂不可用：CLI 工具未启用" : null
         };
         using var model = new MarketPageModel(backend);
         Assert.True(model.HasBlocked);
         Assert.False(model.CanQuery);
-        Assert.Contains("游戏连接器未启用", model.Blocked);
+        Assert.Contains("CLI 工具未启用", model.Blocked);
         backend.Offline = true;
         backend.RaiseChanged();
         Assert.Equal("未连接后端", model.Blocked);
@@ -549,7 +594,7 @@ public sealed class GameDataTests
     public void WhenNothingWasReadTheValuationShowsUnreadWithTheReasonAndNeverZero()
     {
         var view = ValuationMapper.Map(["原木", "豎琴"], new Dictionary<string, GameMarketValuationRow>(), null, "gameCli.disabled");
-        Assert.Equal("估价：未读取：游戏连接器未启用（点左上角“游戏连接器”查看）", view.Status);
+        Assert.Equal("估价：未读取：CLI 工具未启用（点左上角“CLI 工具”查看）", view.Status);
         Assert.Equal("未读取", view.Total);
         Assert.All(new[] { "原木", "豎琴" }, name => { Assert.Equal("未读取", view.CellFor(name).Text); Assert.True(view.CellFor(name).Dim); });
         Assert.DoesNotContain("0", view.Total);
@@ -598,7 +643,7 @@ public sealed class GameDataTests
     {
         var backend = new SampleBackend
         {
-            CapabilityNotices = id => id == CapabilityIds.MarketPrices ? "暂不可用：游戏连接器未启用" : null
+            CapabilityNotices = id => id == CapabilityIds.MarketPrices ? "暂不可用：CLI 工具未启用" : null
         };
         InventoryPreference.SetValuationShown(false);
         try
@@ -606,7 +651,7 @@ public sealed class GameDataTests
             using var model = new InventoryPageModel(backend, new InventoryNoteStore());
             Assert.False(model.ToggleGroupCommand.CanExecute(InventoryPreference.ValuationGroup));
             Assert.True(model.ToggleGroupCommand.CanExecute(InventoryPreference.StorageGroup));
-            Assert.Equal("估价：暂不可用：游戏连接器未启用", model.ValuationLine);
+            Assert.Equal("估价：暂不可用：CLI 工具未启用", model.ValuationLine);
             Assert.True(model.HasValuationLine);
         }
         finally { InventoryPreference.SetValuationShown(false); }

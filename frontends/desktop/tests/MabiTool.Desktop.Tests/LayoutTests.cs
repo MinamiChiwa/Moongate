@@ -575,7 +575,7 @@ public sealed class LayoutTests
         new("shell.game-picker.empty", null, "no-windows", window => Do(OpenPicker, window),
             PickerInsideWindow),
         new("shell.game-picker.long", null, "long", window => Do(OpenPicker, window), PickerInsideWindow),
-        // 游戏连接器弹出层（游戏运行中：开关与恢复停用并写明原因；命令行文件缺失）与首次启用的风险确认窗口。
+        // CLI 工具弹出层（游戏运行中：开关与恢复停用并写明原因；命令行文件缺失）与首次启用的风险确认窗口。
         new("shell.connector", null, "connector-running", window => Do(OpenConnector, window), InsideWindow("ConnectorPanel"), Shot.Full),
         new("shell.connector.missing", null, "connector-missing", window => Do(OpenConnector, window), InsideWindow("ConnectorPanel")),
         new("shell.connector.long", null, "long", window => Do(OpenConnector, window), InsideWindow("ConnectorPanel")),

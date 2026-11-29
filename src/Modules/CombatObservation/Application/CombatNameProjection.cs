@@ -43,7 +43,15 @@ public static partial class CombatNameProjection
     {
         Summary = LegacyRate(value.Summary),
         Skills = value.Skills.Select(group => SkillGroup(group, names)).ToArray(),
-        Targets = value.Targets.Select(group => TargetGroup(group, names)).ToArray()
+        Targets = value.Targets.Select(group => TargetGroup(group, names)).ToArray(),
+        EffectUptime = value.EffectUptime is { } uptime ? uptime with
+        {
+            Effects = uptime.Effects.Select(effect => effect with
+            {
+                ResolvedName = Effect(effect.EffectId, names),
+                Polarity = effect.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectPolarity((uint)effect.EffectId.Value) : null
+            }).ToArray()
+        } : null
     };
     public static CombatEntity Project(CombatEntity value, ICombatNameResolver names) =>
         CombatNames.MonsterLabel(value) is { } label ? value with { ResolvedName = Resolve(label, names) } : value with { ResolvedName = null };

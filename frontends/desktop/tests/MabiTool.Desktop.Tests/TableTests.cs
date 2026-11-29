@@ -187,6 +187,45 @@ public sealed class TableTests
     }
 
     [AvaloniaFact]
+    public async Task CsvExportRefusedByWindowsShowsWhyAboveTheTableAndKeepsTheExistingFile()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "moongate-table-export-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var target = Path.Combine(directory, "items.csv");
+        File.WriteAllText(target, "earlier");
+        File.SetAttributes(target, FileAttributes.ReadOnly);
+        var (window, table) = Host("test." + Guid.NewGuid().ToString("N"), Rows, setup => setup.ExportFileName = "items");
+        try
+        {
+            Assert.Null(await table.SaveExportAsync(async (name, content) =>
+            {
+                await ExportFileWriter.WriteAsync(Path.Combine(directory, name), content);
+                return name;
+            }));
+            Assert.True(table.ExportFailed);
+            Assert.StartsWith("导出失败：Windows 拒绝写入所选位置（0x80070005）", table.ExportMessage);
+            Assert.Equal("earlier", File.ReadAllText(target));
+            Assert.Equal([target], Directory.GetFiles(directory));
+
+            File.SetAttributes(target, FileAttributes.Normal);
+            Assert.Equal("items.csv", await table.SaveExportAsync(async (name, content) =>
+            {
+                await ExportFileWriter.WriteAsync(Path.Combine(directory, name), content);
+                return name;
+            }));
+            Assert.False(table.ExportFailed);
+            Assert.Equal("已导出：items.csv", table.ExportMessage);
+            Assert.Equal(table.ExportBytes(), File.ReadAllBytes(target));
+        }
+        finally
+        {
+            window.Close();
+            File.SetAttributes(target, FileAttributes.Normal);
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [AvaloniaFact]
     public void KeyboardSelectsCopiesAndSearches()
     {
         var (window, table) = Host("test." + Guid.NewGuid().ToString("N"), Rows);

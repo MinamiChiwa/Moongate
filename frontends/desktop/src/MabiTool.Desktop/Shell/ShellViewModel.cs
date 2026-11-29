@@ -283,7 +283,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     /// <summary>侧栏绑定卡打开的选择游戏窗口弹出层。</summary>
     public GamePickerModel GamePicker { get; }
 
-    /// <summary>侧栏“游戏连接器”状态胶囊、点开的弹出层与首次启用的风险确认窗口；设置页卡片另有同一模型的独立实例。</summary>
+    /// <summary>侧栏“CLI 工具”状态胶囊、点开的弹出层与首次启用的风险确认窗口；设置页卡片另有同一模型的独立实例。</summary>
     public GameConnectorModel Connector { get; }
     /// <summary>设置页点“下载更新”后的确认窗口（版本、下载方式与大小、当前语言的更新说明）。</summary>
     public UpdateConfirmModel UpdateConfirm { get; }

@@ -365,7 +365,7 @@ public sealed class InventoryTests
         var silver = model.MainCurrencies[1];
         Assert.Equal(("64", GameDataSource.Connector), (silver.Value, silver.Source));
         Assert.Equal(new InventoryRefill(last, 1800), silver.Refill);
-        Assert.Contains("来源：游戏连接器", silver.Tip);
+        Assert.Contains("来源：CLI 工具", silver.Tip);
         Assert.Contains("抓包：63", silver.Tip);
         // 金币命令行没给：照抓包合计，并写明来源。
         Assert.Equal(("1,020", GameDataSource.Capture), (model.MainCurrencies[0].Value, model.MainCurrencies[0].Source));

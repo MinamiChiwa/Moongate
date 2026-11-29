@@ -5,7 +5,7 @@ namespace MabiTool.Modules.CombatObservation.Domain;
 
 internal sealed class EncounterState(string id, string owner, string observation, EntityKey local, string displayName,
     DateTimeOffset startedAt, double startedMs, bool manual, bool includeOwned, CombatLimits limits, CombatSegment? segment = null,
-    bool healing = false, bool trackRolling = true, bool useCompleteWindowDps = false)
+    bool healing = false, bool trackRolling = true, bool useCompleteWindowDps = false, bool effectUptime = false)
 {
     public string Id { get; } = id;
     public readonly DamageAccumulator Attributed = new(), Direct = new(), Owned = new(), Unknown = new();
@@ -31,7 +31,9 @@ internal sealed class EncounterState(string id, string owner, string observation
     public bool Partial => partial;
     /// <summary>来源支持治疗时的分段治疗统计；不支持时为空，快照不返回治疗块。</summary>
     public HealingAccumulator? Healing { get; } = healing ? new(limits) : null;
-    public long GroupBytes => skills.Count * 512L + targets.Count * 1024L + rolling.Count * 128L + (Healing?.Bytes ?? 0);
+    /// <summary>统计自身效果时本段的本机效果生效区间；未统计自身效果或范围重放时为空，快照不返回生效时长。</summary>
+    public EffectUptime? Uptime { get; } = effectUptime ? new() : null;
+    public long GroupBytes => skills.Count * 512L + targets.Count * 1024L + rolling.Count * 128L + (Healing?.Bytes ?? 0) + (Uptime?.Bytes ?? 0);
     public bool Final => EndedMs is not null;
     /// <summary>摘要中的本机显示名；本机昵称晚于分段开始才识别时由会话替换实体 ID 占位。</summary>
     public string DisplayName { get; set; } = displayName;
@@ -112,7 +114,7 @@ internal sealed class EncounterState(string id, string owner, string observation
             skills.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value.Value.Group(x.Key, x.Value.Name) is var group &&
                 x.Key.EndsWith(TeammateSuffix, StringComparison.Ordinal) ? group with { Teammate = true } : group).ToArray(),
             targets.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value.Value.Group(x.Key, x.Value.Name) with { ResolvedName = x.Value.Label }).ToArray(),
-            Gaps.ToArray(), resources, false, BoundaryRevision, Segment, healing, Record, BreakSummary(end));
+            Gaps.ToArray(), resources, false, BoundaryRevision, Segment, healing, Record, BreakSummary(end), Uptime?.Snapshot(duration, Gaps));
     }
     // 进行中的区间截止到当前时点；本段结束后截止到最后一次无防备命中（估计终点）。
     private CombatBreakSummary BreakSummary(double end)

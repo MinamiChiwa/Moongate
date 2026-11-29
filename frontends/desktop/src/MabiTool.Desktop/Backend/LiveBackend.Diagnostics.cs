@@ -62,10 +62,15 @@ public sealed partial class LiveBackend
         }
     }
 
-    private sealed class DiagnosticFailure(string code) : Exception(code);
+    /// <summary>带原因码的失败（Operation 的问题码或前端判定的导出阶段码），原样交给页面。</summary>
+    private sealed class DiagnosticFailure(string code) : Exception(code)
+    {
+        public string Code { get; } = code;
+    }
 
     private static string ErrorCode(Exception error) =>
-        error is MabiToolApiException api ? api.Problem?.Code ?? $"http.{api.Status}"
+        error is DiagnosticFailure failure ? failure.Code
+        : error is MabiToolApiException api ? api.Problem?.Code ?? $"http.{api.Status}"
         : error is HttpRequestException or IOException ? "frontend.notConnected"
         : error is TimeoutException or OperationCanceledException ? "frontend.timeout" : "frontend.requestFailed";
 
@@ -105,58 +110,121 @@ public sealed partial class LiveBackend
         return value is null ? new(false, message, null) : new(true, string.Empty, MapCapture(value));
     }
 
+    /// <summary>后端单次导出最多接受的会话数（`POST /api/v1/diagnostics/exports` 的 1–10 个）。</summary>
+    internal const int MaximumExportSessions = 10;
+
+    private sealed record ExportResult(byte[] Content, int NotRequested);
+
     // 导出：先取会话与修订，提交后轮询 Operation，完成后读取导出资产的全部分段。文档只在内存里，写盘由页面完成。
+    // 失败按阶段给出原因码：提交时会话版本变化重取后重试，2 分钟未完成时取消导出，读取阶段区分到期与连接中断。
     public async Task<DiagnosticExportReply> ExportDiagnosticsAsync(DiagnosticExportScope scope, string? captureSessionId,
         IProgress<double>? progress, CancellationToken cancellationToken)
     {
-        var (bytes, message) = await DiagnosticCallAsync(async api =>
+        var (exported, message) = await DiagnosticCallAsync(async api =>
         {
-            var summary = await api.GetDiagnosticsAsync(cancellationToken);
-            var sessions = summary.Sessions
-                .Where(session => scope == DiagnosticExportScope.AllSessions || session.Id == captureSessionId)
-                .Select(session => new DiagnosticSessionVersion(session.Id, session.Revision)).ToList();
-            if (sessions.Count == 0) throw new DiagnosticFailure("resource.notFound");
-            var operation = await WithStorageRetryAsync(
-                () => api.ExportDiagnosticsAsync(new(sessions), IdempotencyKey(), cancellationToken), cancellationToken);
+            OperationSnapshot operation;
+            var notRequested = 0;
+            for (var attempt = 1; ; attempt++)
+            {
+                var summary = await api.GetDiagnosticsAsync(cancellationToken);
+                var (sessions, older) = ExportSessions(summary.Sessions, scope, captureSessionId);
+                if (sessions.Count == 0) throw new DiagnosticFailure("resource.notFound");
+                try
+                {
+                    operation = await WithStorageRetryAsync(
+                        () => api.ExportDiagnosticsAsync(new(sessions), IdempotencyKey(), cancellationToken), cancellationToken);
+                    notRequested = older;
+                    break;
+                }
+                // 宿主在读取会话列表之后又写入了正在记录的会话，修订随之变化：重新读取后再提交。
+                catch (MabiToolApiException error) when (error.Problem?.Code == "revision.stale" && attempt < 3) { }
+            }
             progress?.Report(0.02);
             var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
-            while (operation.State.KnownValue is OperationState.Queued or OperationState.Running or OperationState.CancelRequested or OperationState.WaitingUser)
+            try
             {
-                if (DateTimeOffset.UtcNow > deadline) throw new DiagnosticFailure("diagnostics.exportTimeout");
-                await Task.Delay(500, cancellationToken);
-                operation = await api.GetOperationAsync(operation.Id, cancellationToken);
-                progress?.Report(0.02 + 0.38 * Math.Clamp(operation.Progress ?? 0, 0, 1));
+                while (operation.State.KnownValue is OperationState.Queued or OperationState.Running or OperationState.CancelRequested or OperationState.WaitingUser)
+                {
+                    if (DateTimeOffset.UtcNow > deadline)
+                    {
+                        try { await api.CancelOperationAsync(operation.Id, new("timeout"), cancellationToken); }
+                        catch (Exception error) when (error is MabiToolApiException or HttpRequestException or IOException or OperationCanceledException) { }
+                        throw new DiagnosticFailure("diagnostics.exportTimeout");
+                    }
+                    await Task.Delay(500, cancellationToken);
+                    operation = await api.GetOperationAsync(operation.Id, cancellationToken);
+                    progress?.Report(0.02 + 0.38 * Math.Clamp(operation.Progress ?? 0, 0, 1));
+                }
             }
+            // 等待期间连接断开：宿主退出或重启，重启后这次导出标为中断。
+            catch (Exception error) when (error is HttpRequestException or IOException)
+            { throw new DiagnosticFailure("diagnostics.exportInterrupted"); }
+            if (operation.State.KnownValue == OperationState.Interrupted) throw new DiagnosticFailure("diagnostics.exportInterrupted");
+            if (operation.State.KnownValue == OperationState.Cancelled) throw new DiagnosticFailure("diagnostics.exportCancelled");
             if (operation.State.KnownValue != OperationState.Succeeded || operation.Result is not { } result)
                 throw new DiagnosticFailure(operation.Problem?.Code ?? "system.unexpectedError");
             var artifact = result.Deserialize<DiagnosticExportArtifact>(ContractJson.Options)
                 ?? throw new DiagnosticFailure("diagnostics.exportInvalid");
-            var export = await api.GetDiagnosticExportAsync(artifact.Id, cancellationToken);
-            var total = (long)export.Asset.SizeBytes.Value;
-            using var content = new MemoryStream();
-            while (content.Length < total)
+            try
             {
-                var chunk = await api.ReadDiagnosticExportAsync(export.Id, new((int)content.Length, CaptureChunkBytes), cancellationToken);
-                var part = Convert.FromBase64String(chunk.ContentBase64);
-                if (part.Length == 0) throw new DiagnosticFailure("diagnostics.exportTruncated");
-                content.Write(part);
-                progress?.Report(0.4 + 0.6 * content.Length / Math.Max(1, total));
+                var export = await api.GetDiagnosticExportAsync(artifact.Id, cancellationToken);
+                var total = (long)export.Asset.SizeBytes.Value;
+                using var content = new MemoryStream();
+                while (content.Length < total)
+                {
+                    var chunk = await api.ReadDiagnosticExportAsync(export.Id, new((int)content.Length, CaptureChunkBytes), cancellationToken);
+                    var part = Convert.FromBase64String(chunk.ContentBase64);
+                    if (part.Length == 0) throw new DiagnosticFailure("diagnostics.exportTruncated");
+                    content.Write(part);
+                    progress?.Report(0.4 + 0.6 * content.Length / Math.Max(1, total));
+                }
+                return new ExportResult(content.ToArray(), notRequested);
             }
-            return content.ToArray();
+            catch (MabiToolApiException error) when (error.Problem?.Code == "resource.notFound")
+            { throw new DiagnosticFailure("diagnostics.exportExpired"); }
+            catch (Exception error) when (error is HttpRequestException or IOException)
+            { throw new DiagnosticFailure("diagnostics.downloadInterrupted"); }
         });
-        if (bytes is null) return new(false, message, null, false, string.Empty);
-        return new(true, string.Empty, bytes, ContainsDetail(bytes),
-            $"moongate-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.json");
+        if (exported is null) return new(false, message, null, false, string.Empty);
+        var header = ExportHeader(exported.Content);
+        return new(true, string.Empty, exported.Content, header.ContainsDetail,
+            $"moongate-diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.json.gz", exported.NotRequested, header.Omitted);
     }
 
-    private static bool ContainsDetail(byte[] document)
+    /// <summary>
+    /// 本次提交的会话：最近一次采集为该采集会话；全部会话为可导出的会话（正在清理的不提交）里最近写入的至多 10 个。
+    /// 返回提交的版本与因单次上限没有提交的较早会话数。
+    /// </summary>
+    internal static (List<DiagnosticSessionVersion> Sessions, int NotRequested) ExportSessions(
+        IReadOnlyList<DiagnosticSessionSnapshot> sessions, DiagnosticExportScope scope, string? captureSessionId)
+    {
+        var exportable = sessions.Where(session => session.State is not ("deleting" or "damaged") &&
+                                                   (scope == DiagnosticExportScope.AllSessions || session.Id == captureSessionId))
+            .OrderByDescending(session => session.LastWrittenAt).ThenByDescending(session => session.StartedAt)
+            .ThenBy(session => session.Id, StringComparer.Ordinal).ToList();
+        var chosen = exportable.Take(MaximumExportSessions).Select(session => new DiagnosticSessionVersion(session.Id, session.Revision)).ToList();
+        return (chosen, exportable.Count - chosen.Count);
+    }
+
+    private sealed record DocumentHeader(bool? ContainsDetail = null, IReadOnlyList<DiagnosticExportOmission>? OmittedSessions = null);
+
+    /// <summary>
+    /// 导出资产是 gzip 压缩的 JSON：解压后读取 containsDetail 与 omittedSessions（其余字段跳过）。
+    /// 读不出时按含文字详情处理，保存前仍会先确认。
+    /// </summary>
+    internal static (bool ContainsDetail, IReadOnlyList<DiagnosticExportOmissionView> Omitted) ExportHeader(byte[] document)
     {
         try
         {
-            using var parsed = JsonDocument.Parse(document);
-            return parsed.RootElement.TryGetProperty("containsDetail", out var flag) && flag.ValueKind == JsonValueKind.True;
+            using var input = new MemoryStream(document);
+            using var gzip = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress);
+            using var plain = new MemoryStream();
+            gzip.CopyTo(plain);
+            var header = JsonSerializer.Deserialize<DocumentHeader>(plain.GetBuffer().AsSpan(0, (int)plain.Length), ContractJson.Options);
+            return (header?.ContainsDetail == true,
+                [.. (header?.OmittedSessions ?? []).Select(item => new DiagnosticExportOmissionView(item.Module, item.LastWrittenAt, item.Reason))]);
         }
-        catch (JsonException) { return false; }
+        catch (Exception error) when (error is JsonException or InvalidDataException or NotSupportedException) { return (true, []); }
     }
 
     internal static RuntimeView MapRuntime(DiagnosticRuntimeSnapshot snapshot) => new(snapshot.CapturedAt, snapshot.BackendEpoch,

@@ -46,7 +46,8 @@ public sealed class ClientLayoutReader
     private readonly ulong typeTable, typeCount;
     private readonly CancellationToken cancellation;
     /// <summary>布局读取规则版本；读取规则或缓存格式变化后旧的布局缓存失效。</summary>
-    public const int LayoutRulesVersion = 1;
+    /// 2：登记装备槽、槽位强化与唯一符文词条的增量方法（装备栏）。
+    public const int LayoutRulesVersion = 2;
     private (int Offset, int Size) Pair(int at, int stride = 1)
     {
         var offset = metadata.I32(at); var size = metadata.I32(at + 4);
@@ -311,18 +312,23 @@ public sealed class ClientLayoutReader
             var name = Text(metadata.I32(fields + (range.Start + i) * 12));
             if (name.Contains("Inventory", StringComparison.Ordinal) || name.Contains("Wallet", StringComparison.Ordinal) ||
                 name.Contains("EquipmentSlots", StringComparison.Ordinal) || name.Contains("EquipmentToolSlots", StringComparison.Ordinal) ||
+                name.StartsWith("REPLICATION_EquipmentSlotEnhance_", StringComparison.Ordinal) ||
+                name.StartsWith("REPLICATION_UniqueRuneOptionEnabledEquipment_", StringComparison.Ordinal) ||
                 name.Contains("EquippedCostumes", StringComparison.Ordinal) || name == "CHANNEL_MyCharacterPersonalData_NTF" ||
                 name == "REPLICATION_GuildMembers_UpdateGuildMemberInfo_REPL" || WalletProtocol.ExtraProtocolNames.Contains(name)) result.Add(name, Opcode(name));
         }
         if (result.Values.Distinct().Count() != result.Count) throw new InvalidDataException("库存协议号冲突");
         return result;
     }
+    // 装备栏的复制组：装备槽、槽位强化与开启唯一符文词条的装备。
+    private static readonly string[] EquipmentGroups = ["IEquipmentSlotsReplicated", "IEquipmentSlotEnhanceReplicated", "IUniqueRuneOptionEnabledEquipmentReplicated"];
     private IReadOnlyDictionary<uint, InventoryProtocolMethod> InventoryMethods(IReadOnlyDictionary<string, uint> opcodes)
     {
         var methods = Pair(48, 36); var parameters = Pair(88, 12);
         var result = new Dictionary<uint, InventoryProtocolMethod>();
         foreach (var pair in indices.Where(p => p.Value >= 0 && p.Key.Contains(".IReplicatedGroups.I", StringComparison.Ordinal) &&
-            (p.Key.EndsWith("InventoryReplicated", StringComparison.Ordinal) || p.Key.EndsWith("IGuildMembersReplicated", StringComparison.Ordinal))))
+            (p.Key.EndsWith("InventoryReplicated", StringComparison.Ordinal) || p.Key.EndsWith("IGuildMembersReplicated", StringComparison.Ordinal) ||
+             EquipmentGroups.Contains(p.Key.Split('.').Last(), StringComparer.Ordinal))))
         {
             cancellation.ThrowIfCancellationRequested();
             var simple = pair.Key.Split('.').Last(); var group = simple[1..^"Replicated".Length];

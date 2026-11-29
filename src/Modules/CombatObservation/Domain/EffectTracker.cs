@@ -149,6 +149,16 @@ internal sealed class EffectTracker(CombatLimits limits, Func<long> otherCacheBy
             owner, observation, CombatSession.EntityId(key), revision);
         return new(snapshot.EntityId!, owner, observation, revision, snapshot, views);
     }
+    /// <summary>
+    /// 生效时长的基线：实体当前仍在生效（未确认移除、未预计到期）的实例，时长按 <paramref name="mono"/> 改写为剩余时长；
+    /// 与 <see cref="Baseline"/> 不同，最后一次观测早于抓包缺口的实例也列出并标为 Stale。
+    /// </summary>
+    public IReadOnlyList<(CombatEffectObservation Value, bool Stale)> Active(EntityKey key, DateTimeOffset at, double mono) =>
+        entities.TryGetValue(key, out var entity) && entity.InScope
+            ? entity.Instances.Values.Where(x => x.Presence == EffectPresence.Observed && (x.ExpiresMs is not { } end || end > mono))
+                .Select(x => (x.Value with { Kind = CombatEffectChangeKind.Apply, ObservedAt = at, MonotonicMs = mono,
+                    DurationKind = x.Duration, DurationMs = x.ExpiresMs is { } expiry ? Math.Max(0, expiry - mono) : null }, x.Stale)).ToArray()
+            : [];
     public IReadOnlyList<CombatEffectObservation> Baseline(DateTimeOffset at, double mono) => entities.SelectMany(pair => pair.Value.Instances.Values
         .Where(x => pair.Value.InScope && !x.Stale && x.Presence == EffectPresence.Observed)
         .Select(x => x.Value with { Kind = CombatEffectChangeKind.Apply, ObservedAt = at, MonotonicMs = mono,

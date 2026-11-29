@@ -26,7 +26,7 @@ public sealed record InventoryFrame(int SchemaVersion, ObservationSource Source,
     OpenEnum<InventoryFrameKind> Kind, InventoryIdentity? Identity, IReadOnlyList<InventoryItem> Items,
     IReadOnlyList<InventoryDelta> Changes, IReadOnlyList<InventoryCoverage> Coverage, UInt64String? Gold = null,
     string? Reason = null, string? BodySha256 = null, UInt64String? BindingRevision = null,
-    IReadOnlyList<InventoryResourceChange>? Resources = null);
+    IReadOnlyList<InventoryResourceChange>? Resources = null, InventoryEquipmentChange? Equipment = null);
 /// <summary>
 /// 钱包资源的一次观察，随库存帧附带（<see cref="InventoryFrame.Resources"/>；完整同步帧带登录数据里读到的全部钱包数值，增量帧带变化消息）。<see cref="Key"/> 是钱包字段名（如 goldFree、silverCoin、passDeep），
 /// 深渊副本货币为 <c>abyssRaid:</c> 加 AbyssRaidMoneyType 名称。<see cref="Value"/> 是登录数据或变化消息给出的当前值；

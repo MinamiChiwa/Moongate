@@ -86,6 +86,7 @@ public static class ApiErrors
         new("combat.measurementActive", 409, false),
         new("combat.measurementInactive", 409, false), new("combat.observationInactive", 409, false),
         new("diagnostics.captureActive", 409, false),
+        new("diagnostics.exportTooLarge", 422, false), new("diagnostics.exportWriteDenied", 503, true),
         new("inventory.sourceUnavailable", 422, false), new("inventory.buildUnsupported", 422, false),
         new("inventory.identityUnresolved", 422, false), new("inventory.observationGap", 409, false),
         new("inventory.cursorStale", 409, false), new("inventory.catalogInvalid", 422, false),

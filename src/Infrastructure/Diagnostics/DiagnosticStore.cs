@@ -42,6 +42,8 @@ public sealed partial class DiagnosticStore(SqliteStore database, PathService pa
     // 进行中的采集会话保留增量哈希，追加时不再整文件重读；其余会话沿用每批整文件复验。
     private readonly Dictionary<string, (IncrementalHash Hash, ulong Length)> liveHashes = new(StringComparer.Ordinal);
     public const int MaximumExportBytes = 16 * 1024 * 1024;
+    /// <summary>压缩后导出文档的字节上限；超出时按最近写入从新到旧保留会话。测试可调小。</summary>
+    internal int ExportBudgetBytes { get; init; } = MaximumExportBytes;
     public static readonly TimeSpan ExportLifetime = TimeSpan.FromMinutes(15);
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -258,21 +260,54 @@ public sealed partial class DiagnosticStore(SqliteStore database, PathService pa
     internal Task ReleaseSourcesAsync(string operationId, CancellationToken ct = default) => database.WriteAsync(tx =>
         tx.Execute("DELETE FROM platform_diagnostic_sources WHERE operation_id=$op", ("$op", operationId)), ct);
 
-    internal async Task<DiagnosticExportArtifact> ExportAsync(string principal, DiagnosticExportPlan plan, CancellationToken ct)
+    /// <param name="progress">每读完一个会话报告一次进度：按已读会话数从 0 增至 0.9，其余留给生成与写入导出文件。</param>
+    internal async Task<DiagnosticExportArtifact> ExportAsync(string principal, DiagnosticExportPlan plan, CancellationToken ct,
+        Func<double, Task>? progress = null)
     {
         using var activity = database.Activities.EnterActivity("diagnostics", "diagnostic.export");
-        var contents = new List<DiagnosticExportSession>();
-        var captures = new List<DiagnosticCaptureExport>();
+        // 个别会话无法复验时不写入文档、列入省略清单；全部无法读取才整份失败（沿用首个错误码）。
+        var readable = new List<(DiagnosticExportSession Content, DiagnosticCaptureExport? Capture)>();
+        var omitted = new Dictionary<string, string>(StringComparer.Ordinal);
+        StorageException? failure = null;
+        var read = 0;
         foreach (var session in plan.Sessions)
         {
-            contents.Add(new(session, await ReadRecordsAsync(session, ct)));
-            if (IsCapture(session) && CaptureForSession(session.Id) is { } capture) captures.Add(capture);
+            try
+            {
+                var records = await ReadRecordsAsync(session, ct);
+                DiagnosticCaptureExport? capture;
+                try { capture = IsCapture(session) ? CaptureForSession(session.Id) : null; }
+                catch (JsonException) { throw new StorageException("storage.assetDamaged", "调试采集登记无法读取"); }
+                readable.Add((new(session, records), capture));
+            }
+            catch (StorageException error) when (error.Code is "storage.assetDamaged" or "storage.unavailable")
+            {
+                omitted[session.Id] = error.Code == "storage.unavailable" ? "unreadable" : "damaged";
+                failure ??= error;
+            }
+            if (progress is not null) await progress(0.9 * ++read / plan.Sessions.Count);
         }
-        using var payload = new MemoryStream();
-        await using (var gzip = new GZipStream(payload, CompressionLevel.Fastest, true))
-            await JsonSerializer.SerializeAsync(gzip, new DiagnosticExportDocument(2, plan.CreatedAt, contents, captures,
-                captures.Any(x => x.Capture.IncludeDetail)), ContractJson.Options, ct);
-        if (payload.Length > MaximumExportBytes) throw new StorageException("storage.assetInvalid", "诊断导出超过资产预算");
+        if (readable.Count == 0) throw failure!;
+        // 压缩后超过导出上限时按最近写入时间从新到旧保留能放下的会话，文档内仍按所选顺序排列。
+        var priority = readable.Select(x => x.Content.Session).OrderByDescending(x => x.LastWrittenAt).ThenByDescending(x => x.StartedAt)
+            .ThenBy(x => x.Id, StringComparer.Ordinal).ToList();
+        MemoryStream? payload = null;
+        for (var kept = priority.Count; kept > 0 && payload is null; kept--)
+        {
+            foreach (var dropped in priority.Skip(kept)) omitted[dropped.Id] = "exportBudget";
+            var chosen = readable.Where(x => !omitted.ContainsKey(x.Content.Session.Id)).ToList();
+            var captures = chosen.Where(x => x.Capture is not null).Select(x => x.Capture!).ToList();
+            var omissions = plan.Sessions.Where(x => omitted.ContainsKey(x.Id))
+                .Select(x => new DiagnosticExportOmission(x.Id, x.Module, x.StartedAt, x.LastWrittenAt, omitted[x.Id])).ToList();
+            var candidate = new MemoryStream();
+            await using (var gzip = new GZipStream(candidate, CompressionLevel.Fastest, true))
+                await JsonSerializer.SerializeAsync(gzip, new DiagnosticExportDocument(2, plan.CreatedAt, chosen.Select(x => x.Content).ToList(), captures,
+                    captures.Any(x => x.Capture.IncludeDetail), omissions.Count == 0 ? null : omissions), ContractJson.Options, ct);
+            if (candidate.Length <= ExportBudgetBytes) payload = candidate;
+            else await candidate.DisposeAsync();
+        }
+        if (payload is null) throw new OperationException("diagnostics.exportTooLarge", "最近写入的诊断会话压缩后仍超过导出上限");
+        await using var owned = payload;
         await gate.WaitAsync(ct);
         AssetSnapshot? asset = null; string? pin = null;
         try
@@ -360,8 +395,12 @@ public sealed partial class DiagnosticStore(SqliteStore database, PathService pa
             if ((ulong)result.Count != session.Records.Value) throw new JsonException("诊断记录数量与固定水位不匹配");
             return result;
         }
-        catch (Exception error) when (error is JsonException or DecoderFallbackException or IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is JsonException or DecoderFallbackException or StorageException or FileNotFoundException
+                                          or DirectoryNotFoundException or EndOfStreamException)
         { throw new StorageException("storage.assetDamaged", "诊断源文件无法按固定记录水位校验"); }
+        // 文件在但被其他程序占用或拒绝读取：内容未必损坏，按暂时不可读报告。
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        { throw new StorageException("storage.unavailable", "诊断源文件被占用或拒绝读取"); }
     }
 
     public async Task<int> CleanupAsync(CancellationToken ct = default)

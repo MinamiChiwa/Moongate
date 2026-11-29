@@ -62,7 +62,7 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
     public ClientIconCatalog? IconCatalog { get { lock (gate) return iconCatalog; } set { lock (gate) iconCatalog = value; } }
     private ClientIconCatalog? iconCatalog;
 
-    /// <summary>游戏连接器快照；为空时三个连接器接口回 404（旧宿主）。写操作的回应就是当前快照。</summary>
+    /// <summary>CLI 工具快照；为空时三个 CLI 工具接口回 404（旧宿主）。写操作的回应就是当前快照。</summary>
     public GameConnectorSnapshot? Connector { get { lock (gate) return connector; } set { lock (gate) connector = value; } }
     private GameConnectorSnapshot? connector;
 
@@ -80,7 +80,7 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
     /// <summary>可演奏性查询的答案；没有列出的乐谱回“未知”。</summary>
     public Dictionary<string, GameScoreSupportState> ScoreSupport { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>收到的连接器写操作与可演奏性查询（乐谱编号），按先后记录（取值时的副本，记录与读取都在锁内）。</summary>
+    /// <summary>收到的 CLI 工具写操作与可演奏性查询（乐谱编号），按先后记录（取值时的副本，记录与读取都在锁内）。</summary>
     public IReadOnlyList<GameConnectorCommand> ConnectorCommands { get { lock (gate) return [.. connectorCommands]; } }
     public IReadOnlyList<IReadOnlyList<string>> ScoreSupportQueries { get { lock (gate) return [.. scoreSupportQueries]; } }
     private readonly List<GameConnectorCommand> connectorCommands = [];

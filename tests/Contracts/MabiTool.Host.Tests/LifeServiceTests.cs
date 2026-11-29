@@ -577,6 +577,24 @@ public sealed class LifeServiceTests
     }
 
     [Fact]
+    public async Task GatheringCountsItemsGainedBeforeARejectionAndPausesWhenACallGainsNothing()
+    {
+        // 超重拒绝时已采到的 4 个计入已采集数量，队列暂停；继续后一次“完成”却获得 0 个，不再继续调用，以 life.noProgress 暂停。
+        using var rig = new Rig { Tables = FixtureTables() };
+        await rig.AddAsync("gather", "原木", 20);
+        Enqueue(rig, "execute_gathering", "{\"status\":\"accepted\",\"body\":{\"error\":\"overweight\",\"gained\":4,\"target\":10}}");
+        await rig.RunQueueAsync(10);
+        var paused = (await rig.IdleAsync()).Tasks!;
+        Assert.Equal(("gameCli.overweight", 4), (paused.PauseCode, paused.Tasks[0].Done));
+
+        Enqueue(rig, "execute_gathering", "{\"status\":\"accepted\",\"body\":{\"result\":\"completed\",\"gained\":0,\"target\":10}}", Completed);
+        await rig.RunQueueAsync(10);
+        var stalled = (await rig.IdleAsync()).Tasks!;
+        Assert.Equal((LifeQueueState.Paused, "life.noProgress", 4), (stalled.State.KnownValue, stalled.PauseCode, stalled.Tasks[0].Done));
+        Assert.Equal(2, rig.Cli.Executed.Length);
+    }
+
+    [Fact]
     public async Task AFailureOrBlockPausesTheWholeQueueAndContinuingResumesThatTaskWithoutSkipping()
     {
         using var rig = new Rig { Tables = FixtureTables() };
@@ -766,14 +784,17 @@ public sealed class LifeServiceTests
         using var rig = new Rig { Tables = FixtureTables() };
         rig.Cli.Defaults["get_altering_works"] = Works;
         await rig.Life.RefreshAsync(new("works"));
-        await rig.AddAsync("alter", "壯壯蘑菇粉末");
+        await rig.AddAsync("gather", "原木", 10);
+        await rig.Life.CommandAsync(new("pause"));
+        // 立即执行的加工被 queue_full 拒绝：这一项记为失败，设施标为槽位已满，队列保持原来的暂停状态。
         Enqueue(rig, "execute_altering", "{\"status\":\"rejected\",\"body\":{\"error\":\"queue_full\",\"message\":\"m\"}}");
-        await rig.RunQueueAsync(5);
+        await rig.StartAsync("alter", "壯壯蘑菇粉末");
         var full = await rig.IdleAsync();
-        Assert.Equal((LifeQueueState.Paused, "gameCli.queueFull"), (full.Tasks!.State.KnownValue, full.Tasks.PauseCode));
+        Assert.Equal((LifeQueueState.Paused, "life.pausedByUser"), (full.Tasks!.State.KnownValue, full.Tasks.PauseCode));
+        Assert.Contains(full.Tasks.Tasks, x => x is { Kind: "alter", Immediate: true, LastCode: "gameCli.queueFull" } && x.State.KnownValue == LifeTaskState.Failed);
         var facility = full.Facilities!.Single(x => x.Name == "藥品加工設備");
         Assert.Equal((true, "execute"), (facility.QueueFull, facility.QueueFullSource));
-        // 暂停后的重读（队列与配方）完成后，标记仍在：这次配方读取没有得到结果。
+        // 结束后的重读（队列与配方）完成后，标记仍在：这次配方读取没有得到结果。
         for (var i = 0; i < 200 && !rig.Cli.Commands.Contains("get_alterable_items"); i++) await Task.Delay(10);
         Assert.True(rig.Life.Current().Facilities!.Single(x => x.Name == "藥品加工設備").QueueFull);
 
@@ -782,11 +803,63 @@ public sealed class LifeServiceTests
         Enqueue(rig, "complete_altering_work", "{\"collected\":1,\"rewards\":[],\"criticalRewards\":[],\"message\":\"ok\"}");
         await rig.StartAsync("collect", null, facility: "皮革加工設備", cost: null);
         var after = await rig.IdleAsync();
-        Assert.Equal((LifeQueueState.Paused, "gameCli.queueFull"), (after.Tasks!.State.KnownValue, after.Tasks.PauseCode));
+        Assert.Equal((LifeQueueState.Paused, "life.pausedByUser"), (after.Tasks!.State.KnownValue, after.Tasks.PauseCode));
         Assert.Contains(after.Tasks.Tasks, x => x is { Kind: "collect", Immediate: true } && x.State.KnownValue == LifeTaskState.Completed);
         Assert.Equal(("complete_altering_work", "{\"displayName\":\"皮革+\"}"), rig.Cli.Executed[^1]);
         // 领取后重读队列与配方：配方不再报告 queue_full，设施的槽位已满标记清除（“＋”空槽重新出现）。
         Assert.Equal(2, rig.Cli.Commands.Count(x => x == "get_alterable_items"));
         Assert.Equal((false, (string?)null), (after.Facilities!.Single(x => x.Name == "藥品加工設備").QueueFull, after.Facilities!.Single(x => x.Name == "藥品加工設備").QueueFullSource));
+    }
+
+    private const string MedicineInProgress = "{\"DisplayName\":\"壯壯蘑菇粉末\",\"FacilityName\":\"藥品加工設備\",\"State\":\"InProgress\",\"IsCompleted\":false,\"RemainingSeconds\":600}";
+
+    [Fact]
+    public async Task AFullFacilityWaitsWhileLaterTasksRunCollectsWhenAWorkIsDoneAndReleasesTheLockWhileOnlyWaiting()
+    {
+        using var rig = new Rig { Tables = FixtureTables() };
+        await rig.ReadyAsync();
+        rig.Cli.Defaults["get_alterable_items"] = "{\"items\":[{\"DisplayName\":\"壯壯蘑菇粉末\",\"Alterable\":true,\"ProducedPerWork\":5}]}";
+        await rig.AddAsync("alter", "壯壯蘑菇粉末", 3);
+        await rig.AddAsync("gather", "原木", 10);
+        // 第 2 项被 queue_full 拒绝时设施有 2 项（1 项已完成）：记下槽位数 2，插入领取；领取后排第 2 项，再次排满后先做采集，最后只剩等待。
+        Enqueue(rig, "execute_altering", Queued, "{\"status\":\"rejected\",\"body\":{\"error\":\"queue_full\",\"message\":\"m\"}}", Queued);
+        Enqueue(rig, "get_altering_works",
+            "{\"completedCount\":0,\"works\":[" + MedicineInProgress + "]}",
+            "{\"completedCount\":1,\"works\":[{\"DisplayName\":\"壯壯蘑菇粉末\",\"FacilityName\":\"藥品加工設備\",\"State\":\"Completed\",\"IsCompleted\":true,\"RemainingSeconds\":0}," + MedicineInProgress + "]}",
+            "{\"completedCount\":0,\"works\":[" + MedicineInProgress + "]}");
+        rig.Cli.Defaults["get_altering_works"] = "{\"completedCount\":0,\"works\":[" + MedicineInProgress + "," +
+            "{\"DisplayName\":\"壯壯蘑菇粉末\",\"FacilityName\":\"藥品加工設備\",\"State\":\"NotStarted\",\"IsCompleted\":false,\"RemainingSeconds\":600}]}";
+        Enqueue(rig, "complete_altering_work", "{\"collected\":1,\"rewards\":[],\"criticalRewards\":[],\"message\":\"ok\"}");
+        Enqueue(rig, "execute_gathering", Completed);
+        await rig.RunQueueAsync(20);
+
+        LifeSnapshot waiting = rig.Life.Current();
+        for (var i = 0; i < 1000 && waiting.Tasks!.Waiting is null; i++) { await Task.Delay(10); waiting = rig.Life.Current(); }
+        var queue = waiting.Tasks!;
+        Assert.Equal(["execute_altering", "execute_altering", "complete_altering_work", "execute_altering", "execute_gathering"], rig.Cli.Executed.Select(x => x.Command));
+        Assert.Equal("{\"displayName\":\"壯壯蘑菇粉末\"}", rig.Cli.Executed[2].Body);
+        Assert.Equal(("life.waitingSlot", "藥品加工設備", LifeQueueState.Running), (queue.Waiting!.Code, queue.Waiting.Facilities.Single(), queue.State.KnownValue));
+        Assert.NotNull(queue.Waiting.Until);
+        Assert.Null(queue.CurrentTaskId);
+        // 拒绝的那次不计入预计花费：加工 2 项与采集 1 次。
+        Assert.Equal((15, true), (queue.EstimatedSpent, queue.AutoCollect));
+        var alter = queue.Tasks.Single(x => x.Kind == "alter");
+        Assert.Equal((true, 2, LifeTaskState.Pending), (alter.WaitingSlot, alter.Done, alter.State.KnownValue));
+        Assert.Contains(queue.Tasks, x => x is { Kind: "collect", Immediate: false, Facility: "藥品加工設備" } && x.State.KnownValue == LifeTaskState.Completed);
+        var facility = waiting.Facilities!.Single(x => x.Name == "藥品加工設備");
+        Assert.Equal((true, "capacity", (int?)2), (facility.QueueFull, facility.QueueFullSource, facility.SlotCapacity));
+        // 等待期间不持有活动锁。
+        Assert.Null(waiting.Occupied);
+        Assert.Empty(rig.Controls.Leases.Snapshot());
+
+        // 等待中紧急停止：队列暂停并写明原因，等待标记清除，不再发出命令。
+        rig.Connector.EmergencyStop();
+        var stopped = await rig.IdleAsync();
+        for (var i = 0; i < 500 && stopped.Tasks!.State.KnownValue != LifeQueueState.Paused; i++) { await Task.Delay(10); stopped = rig.Life.Current(); }
+        Assert.Equal((LifeQueueState.Paused, "input.activityLeaseRequired"), (stopped.Tasks!.State.KnownValue, stopped.Tasks.PauseCode));
+        Assert.Null(stopped.Tasks.Waiting);
+        Assert.False(stopped.Tasks.Tasks.Single(x => x.Kind == "alter").WaitingSlot);
+        Assert.Equal(5, rig.Cli.Executed.Length);
+        await Task.Delay(700);
     }
 }

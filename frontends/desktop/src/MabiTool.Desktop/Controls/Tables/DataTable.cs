@@ -17,6 +17,7 @@ using Avalonia.Metadata;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using MabiTool.Desktop.Infrastructure;
 
 namespace MabiTool.Desktop.Controls.Tables;
 
@@ -62,6 +63,8 @@ public sealed class DataTable : Border
     private readonly TextBox searchBox;
     private readonly TextBlock searchCount;
     private readonly TextBlock empty;
+    // 导出 CSV 的结果：成功写文件名，失败写原因与做法；在检索框上方。
+    private readonly TextBlock exportNote = new() { Name = "TableExportNote", IsVisible = false, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
     private readonly Dictionary<string, ColumnFilter> filters = new(StringComparer.Ordinal);
     private readonly List<TableHeaderCell> headerCells = [];
     private ScrollViewer? body;
@@ -154,11 +157,14 @@ public sealed class DataTable : Border
         empty = new TextBlock { Margin = new Thickness(10), IsVisible = false };
         empty.Classes.Add("note");
 
-        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*") };
-        Grid.SetRow(groupRow, 1);
-        Grid.SetRow(headerScroller, 2);
-        Grid.SetRow(list, 3);
-        Grid.SetRow(empty, 3);
+        exportNote.Classes.Add("note");
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*") };
+        Grid.SetRow(searchBar, 1);
+        Grid.SetRow(groupRow, 2);
+        Grid.SetRow(headerScroller, 3);
+        Grid.SetRow(list, 4);
+        Grid.SetRow(empty, 4);
+        grid.Children.Add(exportNote);
         grid.Children.Add(searchBar);
         grid.Children.Add(groupRow);
         grid.Children.Add(headerScroller);
@@ -674,23 +680,37 @@ public sealed class DataTable : Border
     /// <summary>当前看到的内容：列顺序、可见列、筛选、排序与自定义列，UTF-8 带 BOM 的 CSV。</summary>
     public byte[] ExportBytes() => TableQuery.CsvBytes(view, visible, HeaderText);
 
-    /// <summary>用系统保存对话框选位置后写出 CSV；取消时返回空。</summary>
-    public async Task<string?> ExportCsvAsync()
+    /// <summary>
+    /// 用系统保存对话框选位置后写出 CSV（经 <see cref="ExportFileWriter"/>，失败不留半个文件）；返回保存的文件名，取消或失败时为空。
+    /// 结果写在表格上方：保存成功写文件名，失败写原因与做法。调用方不必等待，异常不会漏出。
+    /// </summary>
+    public Task<string?> ExportCsvAsync() =>
+        SaveExportAsync((name, bytes) => ExportFileWriter.SaveWithPickerAsync(TopLevel.GetTopLevel(this)?.StorageProvider, name, bytes));
+
+    /// <summary>导出结果的说明文字；没有导出过或用户取消时为空。</summary>
+    internal string ExportMessage => exportNote.Text ?? string.Empty;
+    internal bool ExportFailed => exportNote.Classes.Contains("unconfirmed");
+
+    internal async Task<string?> SaveExportAsync(Func<string, byte[], Task<string?>> save)
     {
-        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) return null;
         var name = TableQuery.SafeFileName(ExportFileName ?? TableId ?? "table");
-        var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        string? saved = null;
+        string message;
+        var failed = false;
+        try
         {
-            SuggestedFileName = name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? name : name + ".csv",
-            DefaultExtension = "csv",
-            FileTypeChoices = [new FilePickerFileType("CSV") { Patterns = ["*.csv"] }]
-        });
-        if (file is null) return null;
-        var bytes = ExportBytes();
-        await using var stream = await file.OpenWriteAsync();
-        stream.SetLength(0);
-        await stream.WriteAsync(bytes);
-        return file.Name;
+            saved = await save(name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) ? name : name + ".csv", ExportBytes());
+            message = saved is null ? string.Empty : Localization.UiText.Pick($"已导出：{saved}", $"已匯出：{saved}");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            message = Localization.UiText.Pick("导出失败：", "匯出失敗：") + Localization.CodeText.SaveError(error);
+            failed = true;
+        }
+        exportNote.Text = message;
+        exportNote.IsVisible = message.Length > 0;
+        exportNote.Classes.Set("unconfirmed", failed);
+        return saved;
     }
 
     // ---------- 检索 ----------

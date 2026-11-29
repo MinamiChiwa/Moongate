@@ -70,7 +70,16 @@ def write_manifest(path, manifest):
         output.write("\n")
         output.flush()
         os.fsync(output.fileno())
-    os.replace(temporary, path)
+    # 刚写出的临时文件可能正被杀毒软件扫描（打开时不允许改名），改名以 WinError 5 失败；2026-11-29 打包时四次里出现两次。
+    # 短暂重试，约 3 秒内仍失败才抛出。
+    for attempt in range(8):
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.05 * (2 ** attempt) if attempt < 6 else 1.0)
 
 
 def handoff(root, rules, selected, apply=False):

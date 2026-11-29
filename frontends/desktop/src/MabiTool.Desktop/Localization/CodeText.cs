@@ -302,6 +302,9 @@ public static class CodeText
         ("worker.writeFailed", "组件写入失败", "元件寫入失敗"),
         // 游戏窗口与输入
         ("game.bindingRequired", "未绑定游戏窗口", "未綁定遊戲視窗"),
+        // 装备栏的客户端文字表
+        ("inventory.equipmentTextsLoading", "正在读取客户端文字表", "正在讀取用戶端文字表"),
+        ("inventory.equipmentTextsUnavailable", "客户端文字表读取失败", "用戶端文字表讀取失敗"),
         ("game.selectionExpired", "窗口选择已过期", "視窗選擇已過期"),
         ("game.controlEpochChanged", "游戏控制已变化", "遊戲控制已變化"),
         ("game.stopRequestExpired", "停止请求已过期", "停止請求已過期"),
@@ -421,6 +424,8 @@ public static class CodeText
         ("combat.healthMaximumUnknown", "最大血量未知", "最大血量未知"),
         ("combat.healthShared", "血量由同场首领体现", "血量由同場首領體現"),
         ("diagnostics.captureActive", "调试采集进行中", "調試採集進行中"),
+        ("diagnostics.exportTooLarge", "导出内容超过上限", "匯出內容超過上限"),
+        ("diagnostics.exportWriteDenied", "无法写入导出文件", "無法寫入匯出檔案"),
         // 背包
         ("inventory.sourceUnavailable", "背包来源不可用", "背包來源不可用"),
         ("inventory.buildUnsupported", "客户端版本不支持", "用戶端版本不支援"),
@@ -575,17 +580,17 @@ public static class CodeText
         ("room.preparationCapacityExceeded", "准备数量已达上限", "準備數量已達上限"),
         ("room.instrumentNotOwned", "分配的乐器不在背包里", "分配的樂器不在背包裡"),
         ("room.instrumentAmbiguous", "分配的乐器名称有歧义", "分配的樂器名稱有歧義"),
-        // 游戏连接器（台服游戏自带的命令行工具）：状态与能力不可用的原因
-        ("gameCli.disabled", "游戏连接器未启用", "遊戲連接器未啟用"),
+        // CLI 工具（台服游戏自带的命令行工具）：状态与能力不可用的原因
+        ("gameCli.disabled", "CLI 工具未启用", "CLI 工具未啟用"),
         ("gameCli.gameNotRunning", "游戏未运行", "遊戲未執行"),
-        ("gameCli.expired", "连接器已失效，需重新启用并重启游戏", "連接器已失效，需重新啟用並重啟遊戲"),
+        ("gameCli.expired", "CLI 工具已失效，需重新启用并重启游戏", "CLI 工具已失效，需重新啟用並重啟遊戲"),
         ("gameCli.cliMissing", "找不到命令行工具文件", "找不到命令列工具檔案"),
         ("gameCli.cliHashMismatch", "命令行工具版本不符", "命令列工具版本不符"),
-        ("gameCli.checking", "正在检测连接器", "正在檢測連接器"),
+        ("gameCli.checking", "正在检测 CLI 工具", "正在檢測 CLI 工具"),
         ("gameCli.gameStarting", "游戏启动中，进入游戏后连接", "遊戲啟動中，進入遊戲後連線"),
         ("gameCli.catalogLoading", "游戏指令目录读取中", "遊戲指令目錄讀取中"),
         ("gameCli.commandMissing", "游戏不支持所需指令", "遊戲不支援所需指令"),
-        // 连接器写操作的拒绝原因
+        // CLI 工具写操作的拒绝原因
         ("gameCli.gameRunning", "游戏运行中，请先正常退出游戏", "遊戲執行中，請先正常退出遊戲"),
         ("gameCli.directoryUnknown", "未找到台服游戏目录", "未找到台服遊戲目錄"),
         ("gameCli.cliUnavailable", "命令行工具文件不可用", "命令列工具檔案不可用"),
@@ -600,8 +605,9 @@ public static class CodeText
         ("gameCli.verifyFailed", "写入后校验失败", "寫入後校驗失敗"),
         ("gameCli.writeFailed", "写入失败", "寫入失敗"),
         ("gameCli.processUnverifiable", "无法确认游戏进程，请先退出游戏", "無法確認遊戲處理程序，請先退出遊戲"),
+        ("gameCli.continuousRunLimit", "CLI 工具已连续运行 1 小时，请在游戏里按“確認”后重试", "CLI 工具已連續執行 1 小時，請在遊戲裡按「確認」後重試"),
         // 游戏内演奏队列的最近错误
-        ("gameCli.userComposedNotAllowed", "台服连接器不支持播放玩家自制乐谱", "台服連接器不支援播放玩家自製樂譜"),
+        ("gameCli.userComposedNotAllowed", "CLI 工具不支持播放玩家自制乐谱", "CLI 工具不支援播放玩家自製樂譜"),
         ("gameCli.instrumentNotOwned", "乐器不在背包", "樂器不在背包"),
         ("gameCli.instrumentAmbiguous", "乐器名称有歧义", "樂器名稱有歧義"),
         ("gameCli.noInstrument", "没有装备乐器", "沒有裝備樂器"),
@@ -611,13 +617,13 @@ public static class CodeText
         ("gameCli.notFound", "游戏里找不到这张乐谱", "遊戲裡找不到這張樂譜"),
         ("gameCli.isPlayingInstrument", "演奏中不能换乐器", "演奏中不能換樂器"),
         ("gameCli.levelRequirement", "等级不足", "等級不足"),
-        ("gameCli.notConnected", "连接器未连接", "連接器未連接"),
+        ("gameCli.notConnected", "CLI 工具未连接", "CLI 工具未連接"),
         ("gameCli.observationLost", "读不到游戏演奏状态", "讀不到遊戲演奏狀態"),
         ("gameCli.interrupted", "命令被中断，游戏状态未知", "命令被中斷，遊戲狀態未知"),
         ("gameCli.directoryInvalid", "所选目录里没有台服游戏程序", "所選目錄裡沒有台服遊戲程式"),
         ("gameCli.hostRestarted", "宿主重新启动，上次的演奏已取消", "宿主重新啟動，上次的演奏已取消"),
         ("gameCli.invalidState", "游戏里没有可停止的动作", "遊戲裡沒有可停止的動作"),
-        ("gameCli.pipeUnavailable", "游戏还没有响应连接器", "遊戲還沒有回應連接器"),
+        ("gameCli.pipeUnavailable", "游戏还没有响应 CLI 工具", "遊戲還沒有回應 CLI 工具"),
         ("gameCli.cliError", "命令行工具返回了错误", "命令列工具回傳了錯誤"),
         ("gameCli.notDeployed", "台服目录里还没有命令行工具", "台服目錄裡還沒有命令列工具"),
         ("gameCli.unknownCommand", "游戏不认识这条指令", "遊戲不認識這條指令"),
@@ -639,7 +645,7 @@ public static class CodeText
         // 生活
         ("life.actionRunning", "正在执行生活动作，请等待结束或先停止", "正在執行生活動作，請等待結束或先停止"),
         ("life.costChanged", "指令花费与确认时不同，请按当前花费重新确认", "指令花費與確認時不同，請依目前花費重新確認"),
-        ("life.connectorUnavailable", "游戏连接器未连接", "遊戲連接器未連接"),
+        ("life.connectorUnavailable", "CLI 工具未连接", "CLI 工具未連接"),
         ("life.fishingNotSupported", "钓鱼请使用专注钓鱼", "釣魚請使用專注釣魚"),
         ("life.queueFull", "生活队列已满，请先清理", "生活佇列已滿，請先清理"),
         ("life.taskRunning", "这项任务正在执行，请先停止当前", "這項任務正在執行，請先停止目前"),
@@ -907,6 +913,33 @@ public static class CodeText
         IOException => Readable(error.Message) ?? UiText.Pick("读写文件失败", "讀寫檔案失敗"),
         _ => Readable(error.Message) ?? UiText.Pick("请求未完成", "請求未完成")
     };
+
+    /// <summary>
+    /// 保存文件或生成内容失败时的原因与做法，括注 Windows 错误码（诊断页、表格导出 CSV 共用）；保存对话框不可用时写明，其余写“出错”并括注错误码，不显示英文异常文字。
+    /// </summary>
+    public static string SaveError(Exception error)
+    {
+        var hresult = $"0x{error.HResult:X8}";
+        return error switch
+        {
+            UnauthorizedAccessException => UiText.Pick(
+                $@"Windows 拒绝写入所选位置（{hresult}）：可能是“受控文件夹访问”阻止了 Moongate，或当前账户没有这个文件夹的写入权限。请换到“下载”等其他文件夹再保存，或在“Windows 安全中心 → 病毒和威胁防护 → 勒索软件防护 → 允许应用通过受控文件夹访问”中添加 components\desktop\MabiTool.Desktop.exe",
+                $@"Windows 拒絕寫入所選位置（{hresult}）：可能是「受控資料夾存取」阻止了 Moongate，或目前帳戶沒有這個資料夾的寫入權限。請換到「下載」等其他資料夾再儲存，或在「Windows 安全性 → 病毒與威脅防護 → 勒索軟體防護 → 允許應用程式通過受控資料夾存取」中新增 components\desktop\MabiTool.Desktop.exe"),
+            PathTooLongException => UiText.Pick($"所选路径过长（{hresult}），请换一个较短的文件夹或文件名", $"所選路徑過長（{hresult}），請換一個較短的資料夾或檔名"),
+            FileNotFoundException or DirectoryNotFoundException => UiText.Pick($"所选文件夹不存在或已不可用（{hresult}），请重新选择保存位置",
+                $"所選資料夾不存在或已無法使用（{hresult}），請重新選擇儲存位置"),
+            IOException when (error.HResult & 0xFFFF) is 32 or 33 => UiText.Pick($"所选文件正被其他程序占用（{hresult}），请关闭打开它的程序或换一个文件名",
+                $"所選檔案正被其他程式佔用（{hresult}），請關閉開啟它的程式或換一個檔名"),
+            IOException when (error.HResult & 0xFFFF) is 39 or 112 => UiText.Pick($"所选位置所在磁盘空间不足（{hresult}），请清理空间或换到其他磁盘",
+                $"所選位置所在磁碟空間不足（{hresult}），請清理空間或換到其他磁碟"),
+            IOException when (error.HResult & 0xFFFF) is 19 => UiText.Pick($"所选位置处于写保护状态（{hresult}），请换个位置", $"所選位置處於防寫狀態（{hresult}），請換個位置"),
+            IOException when (error.HResult & 0xFFFF) is 21 or 53 or 55 or 64 or 67 => UiText.Pick($"所选磁盘或网络位置当前不可用（{hresult}），请换个位置",
+                $"所選磁碟或網路位置目前無法使用（{hresult}），請換個位置"),
+            IOException => UiText.Pick($"写入文件失败（{hresult}），请换个位置再试", $"寫入檔案失敗（{hresult}），請換個位置再試"),
+            InvalidOperationException => UiText.Pick("没有可用的系统保存对话框", "沒有可用的系統儲存對話方塊"),
+            _ => UiText.Pick($"出错（{hresult}）", $"出錯（{hresult}）")
+        };
+    }
 
     /// <summary>
     /// 后端或系统给出的说明能否直接显示：含中文且不夹带英文标识（点号连接的码、异常类型名）时原样返回，否则为空，由调用方改用原因码的文案。

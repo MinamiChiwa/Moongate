@@ -143,7 +143,7 @@ public sealed partial class LiveBackend
             appeared = count == 0 && next > 0;
             if (appeared && surface == "inventory") inventoryDue = true;
             if (appeared && surface is "main" or "mini" or "overlay" or "music" or "color" or "settings") pagesDue = true;
-            // 状态胶囊在主窗口里：窗口重新可见时补读连接器状态。
+            // 状态胶囊在主窗口里：窗口重新可见时补读 CLI 工具状态。
             if (appeared && surface is "main" or "settings") due |= Due.Connector;
             // 钓鱼区在生活页里：页面出现时补读钓鱼状态。
             if (appeared && surface == "life") due |= Due.Fishing;
@@ -195,8 +195,10 @@ public sealed partial class LiveBackend
         }
     }
 
-    // 调用方持有 gate。用户操作立即执行；事件与上一轮至少隔一帧（FrameInterval）。
-    private long CombatReadyAt() => urgent ? Now : Math.Max(Now, lastCombatRound + Span(FrameInterval));
+    // 调用方持有 gate。用户操作立即执行；事件与上一轮至少隔一帧（FrameInterval）。<paramref name="now"/> 必须是调用方用来比较的同一时刻：
+    // 此前这里另取当前时刻，结果总比调用方的时刻晚几个计时单位，“到期”判断几乎总不成立，战斗循环以亚毫秒的等待空转，
+    // 直到两次取时刻碰巧相同才读（实时事件偶尔晚 200–450 ms 显示，空转期间占用 CPU）。
+    private long CombatReadyAt(long now) => urgent ? now : Math.Max(now, lastCombatRound + Span(FrameInterval));
 
     /// <summary>距下一项到期的战斗读取的时间；为零表示现在就读。没有战斗视图可见时不读。</summary>
     private TimeSpan NextCombatWork()
@@ -207,7 +209,7 @@ public sealed partial class LiveBackend
             var now = Now;
             var next = long.MaxValue;
             void At(long when) => next = Math.Min(next, when);
-            if ((due & Due.Combat) != 0) At(CombatReadyAt());
+            if ((due & Due.Combat) != 0) At(CombatReadyAt(now));
             At(lastSnapshotRead + Span(SnapshotInterval));
             if (followUpAt != 0) At(followUpAt);
             var wait = next - now;

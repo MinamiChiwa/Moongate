@@ -48,7 +48,7 @@ public sealed class ShellModulesTests
         Assert.Equal("环境信息", environment.Name);
         Assert.Equal("提供游戏内时间、天气、频道与区域等环境信息", environment.Description);
         Assert.Equal("后端模块，没有前端页面", environment.Source);
-        // 环境信息已由游戏连接器提供（宿主登记为已实现），样本后端报告为可用。
+        // 环境信息已由 CLI 工具提供（宿主登记为已实现），样本后端报告为可用。
         Assert.StartsWith("可用", environment.State);
         Assert.DoesNotContain("未实", environment.State);
         Assert.Contains(VisibleTexts(page), text => text == "提供游戏内时间、天气、频道与区域等环境信息");

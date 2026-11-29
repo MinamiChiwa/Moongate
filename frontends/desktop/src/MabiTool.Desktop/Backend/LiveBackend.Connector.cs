@@ -3,9 +3,9 @@ using MabiTool.Contracts;
 
 namespace MabiTool.Desktop.Backend;
 
-// 游戏连接器：快照随五秒级例行刷新读取（界面有可见处时），写操作的回应直接作为最新快照，后端没有这个接口（旧宿主）时本次连接不再探测。
-// 乐谱可演奏性只在连接器已连接时向后端查询：页面登记当前显示的乐谱，队列里的乐谱由适配层自己登记；
-// 连接器快照修订、乐谱来源与演奏会话的最近错误都没变时，已查到的结果不重复查询，“未知”的结果每五秒再查一次。
+// CLI 工具：快照随五秒级例行刷新读取（界面有可见处时），写操作的回应直接作为最新快照，后端没有这个接口（旧宿主）时本次连接不再探测。
+// 乐谱可演奏性只在 CLI 工具已连接时向后端查询：页面登记当前显示的乐谱，队列里的乐谱由适配层自己登记；
+// CLI 工具快照修订、乐谱来源与演奏会话的最近错误都没变时，已查到的结果不重复查询，“未知”的结果每五秒再查一次。
 public sealed partial class LiveBackend
 {
     private GameConnectorView? connector;
@@ -36,7 +36,7 @@ public sealed partial class LiveBackend
         lock (gate) return connector ?? GameConnectorView.NotRead;
     }
 
-    /// <summary>新连接：连接器与可演奏性的缓存作废，下一轮重新读取。</summary>
+    /// <summary>新连接：CLI 工具与可演奏性的缓存作废，下一轮重新读取。</summary>
     private void ResetConnector()
     {
         lock (gate)
@@ -119,7 +119,7 @@ public sealed partial class LiveBackend
                 ? entry.View : ScoreSupportView.Unknown;
     }
 
-    // 调用方持有 gate。失效键：连接器快照修订、乐谱来源与演奏会话的最近错误（拒绝记入否定缓存后，后端的答案会变）。
+    // 调用方持有 gate。失效键：CLI 工具快照修订、乐谱来源与演奏会话的最近错误（拒绝记入否定缓存后，后端的答案会变）。
     private string SupportKey() =>
         string.Join('|', connectorStamp, MusicSourceStamp(), pages.Session?.LastError);
 

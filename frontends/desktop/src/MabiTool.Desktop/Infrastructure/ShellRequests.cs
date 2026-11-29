@@ -9,7 +9,7 @@ public static class ShellRequests
     public static event Action? NpcapGuideRequested;
 
     /// <summary>
-    /// 设置页的游戏连接器卡片首次启用时请求弹出风险确认窗口；窗口只在主窗口里有一个，由外壳模型订阅并显示。
+    /// 设置页的 CLI 工具卡片首次启用时请求弹出风险确认窗口；窗口只在主窗口里有一个，由外壳模型订阅并显示。
     /// 参数是用户确认后由请求方执行的动作（发送启用请求），取消时不执行。
     /// </summary>
     public static event Action<Action>? ConnectorRiskRequested;

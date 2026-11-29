@@ -62,7 +62,7 @@ public sealed class LiveBackendTests
 
             // 能力表随页面状态读取：未实现的能力给出说明，可用或能力表没有的编号没有说明。
             await Until(() => backend.GetCapabilityNotice(CapabilityIds.PerformancePlay) is not null, "读取后端能力表");
-            // 模拟宿主没有游戏连接器环境：原因为 platform.unsupported；指向“游戏连接器”胶囊的说明只跟在 gameCli.* 原因后面。
+            // 模拟宿主没有 CLI 工具环境：原因为 platform.unsupported；指向“CLI 工具”胶囊的说明只跟在 gameCli.* 原因后面。
             Assert.Equal("暂不可用：系统不受支持", backend.GetCapabilityNotice(CapabilityIds.PerformancePlay));
             Assert.Equal("后端未实现，暂不可用", backend.GetCapabilityNotice(CapabilityIds.RoomsCoordinate));
             Assert.StartsWith("暂不可用：", backend.GetCapabilityNotice(CapabilityIds.ColorSearch));
@@ -78,7 +78,7 @@ public sealed class LiveBackendTests
                 Assert.False(music.CanNext);
             }
 
-            // 展示接口的 nearby、environment 主题随游戏连接器：模拟宿主没有连接器环境，主题缺失并带连接器的原因（platform.unsupported），
+            // 展示接口的 nearby、environment 主题随 CLI 工具：模拟宿主没有 CLI 工具环境，主题缺失并带 CLI 工具的原因（platform.unsupported），
             // 不再固定为 provider.unavailable；浮窗元件照常显示外框并写“暂不可用：原因”，其他主题没有说明。
             await Until(() => backend.GetPresentationNotice(PresentationTopics.Nearby) is not null, "读取展示接口主题状态");
             foreach (var topic in PresentationTopics.Watched)
@@ -139,7 +139,7 @@ public sealed class LiveBackendTests
                 LayoutProbe.SaveScreenshot(window, $"{module}-live-mock-1280x860");
             }
 
-            // 乐谱库在没有游戏连接器的宿主上照常打开：状态行写明游戏乐谱来源不可用的原因（连接器的原因码），本机整理不受影响。
+            // 乐谱库在没有 CLI 工具的宿主上照常打开：状态行写明游戏乐谱来源不可用的原因（CLI 工具的原因码），本机整理不受影响。
             LayoutProbe.Select(window, "music-library");
             await Until(() => backend.GetMusic().Status.Contains("游戏乐谱来源暂不可用：系统不受支持"), "乐谱库状态行写明来源不可用的原因");
             Assert.DoesNotContain("尚未从游戏同步", backend.GetMusic().Status);

@@ -1,16 +1,22 @@
+using System.Text.Json;
 using MabiTool.Contracts;
 using MabiTool.Infrastructure;
 using MabiTool.ModuleSdk;
 using MabiTool.Modules.MusicLibrary.Application;
 using MabiTool.Providers.TwCli;
+using MabiTool.Providers.TwObservation.ItemCatalog;
 
 namespace MabiTool.Host.Life;
 
-// 总队列的执行：一个后台循环按顺序取第一项待执行任务，每次发出一轮；每轮之前核对暂停请求、已确认的花费上限与租约，
+// 总队列的执行：一个后台循环按顺序取第一项可执行的任务，每次发出一轮；每轮之前核对暂停请求、已确认的花费上限与租约，
 // 任一轮被拒绝、阻塞、不足或中断即暂停整队（立即执行的单项只记该项失败），不自动重发。循环持有活动锁并每 10 秒续租。
+// 例外是加工槽位已满：该项等待槽位，先执行后面的任务；自动领取开启时在它前面插入领取；只剩等待项时释放活动锁，按加工剩余时间重读。
 public sealed partial class LifeService
 {
     private static readonly TimeSpan RenewInterval = TimeSpan.FromSeconds(10);
+    // 等待加工完成：没有加工中的项目时隔多久重读；到点后再等的余量；两次重读的最短与最长间隔；活动锁被占用时隔多久再试。
+    private static readonly TimeSpan WaitPoll = TimeSpan.FromMinutes(2), WaitMargin = TimeSpan.FromSeconds(2),
+        WaitMinimum = TimeSpan.FromSeconds(10), WaitMaximum = TimeSpan.FromMinutes(10), OccupiedRetry = TimeSpan.FromSeconds(15);
 
     private sealed class Runner
     {
@@ -21,6 +27,14 @@ public sealed partial class LifeService
         public bool Immediate => Only is not null;
         public volatile bool PauseRequested, UserStopped, LeaseLost;
         public QueueTask? Current;
+        /// <summary>开始时的游戏会话；等待后重新取活动锁时会话变了就停下。</summary>
+        public required string SessionId { get; init; }
+        /// <summary>槽位满时等加工完成后自动领取并继续（开始确认框的选项）。</summary>
+        public bool AutoCollect { get; init; } = true;
+        /// <summary>等待加工完成时的说明；为空表示没有在等。以下三项由 gate 保护。</summary>
+        public LifeQueueWait? Wait;
+        public bool WakeRequested;
+        public TaskCompletionSource? WakeSignal;
         /// <summary>立即执行结束后恢复的队列状态。</summary>
         public (LifeQueueState State, string? Code, string? Detail, string? TaskId, int? Approved, string? Currency)? Restore;
         public Task? Task;
@@ -32,7 +46,7 @@ public sealed partial class LifeService
     private Runner? runner;
 
     /// <summary>取得活动锁并开始后台循环；<paramref name="only"/> 不为空时只执行这一项（插到最前），结束后队列回到原状态。</summary>
-    private void Launch(QueueTask? only, int approved, string? currency)
+    private void Launch(QueueTask? only, int approved, string? currency, bool autoCollect = true)
     {
         var session = controls.Bindings.Current?.Session.Id ?? throw new OperationException("input.bindingChanged", "没有绑定的游戏会话");
         var lease = leases.Acquire(OwnerId, "life-" + Guid.NewGuid().ToString("N"), session);
@@ -40,7 +54,7 @@ public sealed partial class LifeService
         lock (gate)
         {
             if (runner is not null || disposed) { lease.Dispose(); throw new OperationException("life.actionRunning", "生活队列正在执行"); }
-            created = new Runner { Lease = lease, Only = only };
+            created = new Runner { Lease = lease, Only = only, SessionId = session, AutoCollect = autoCollect };
             if (only is not null)
             {
                 created.Restore = (queueState, pauseCode, pauseDetail, pauseTaskId, approvedCost, costCurrency);
@@ -69,10 +83,26 @@ public sealed partial class LifeService
                 QueueTask? task;
                 long unit;
                 var catalog = life.CachedCatalog();
+                var tables = client.Current();
+                var waitAll = false;
                 lock (gate)
                 {
-                    task = run.Only is { } only ? (only.State is LifeTaskState.Pending or LifeTaskState.Running ? only : null)
-                        : active.FirstOrDefault(x => !x.Immediate && x.State is LifeTaskState.Pending or LifeTaskState.Running);
+                    if (run.Only is { } only) task = only.State is LifeTaskState.Pending or LifeTaskState.Running ? only : null;
+                    else
+                    {
+                        MarkWaiting(run, tables);
+                        task = active.FirstOrDefault(x => !x.Immediate && !x.WaitingSlot && x.State is LifeTaskState.Pending or LifeTaskState.Running);
+                        waitAll = task is null && active.Any(x => !x.Immediate && x.WaitingSlot);
+                    }
+                }
+                if (waitAll)
+                {
+                    halt = await WaitForSlotsAsync(run, ct).ConfigureAwait(false);
+                    if (halt is not null) break;
+                    continue;
+                }
+                lock (gate)
+                {
                     if (task is null) break;
                     var unitCost = UnitCost(catalog, task.Kind);
                     unit = unitCost?.Amount ?? 0;
@@ -97,6 +127,7 @@ public sealed partial class LifeService
                 }
                 var outcome = await ExecuteRoundAsync(task, workName, lease.Proof, ct).ConfigureAwait(false);
                 var finished = false;
+                string? slotFull = null;
                 lock (gate)
                 {
                     var result = Map(++task.RoundNumber, outcome);
@@ -105,7 +136,10 @@ public sealed partial class LifeService
                         task.Results.Add(result);
                         if (task.Results.Count > ResultsPerTask) task.Results.RemoveAt(0);
                     }
-                    if (!outcome.NotSent) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
+                    // 加工槽位已满：游戏在排队前拒绝，不计入预计花费；队列执行时该项等待槽位，不暂停整队（设施未知或立即执行的单项照常停下）。
+                    var queueFull = task.Kind == "alter" && outcome.Kind != TwCliLifeKind.Interrupted && Code(outcome) == "gameCli.queueFull";
+                    if (queueFull && task.Facility is { } full && !run.Immediate) slotFull = full;
+                    if (!outcome.NotSent && !queueFull) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
                     var success = outcome.Kind switch
                     {
                         TwCliLifeKind.Completed => task.Kind is "gather" or "craft",
@@ -113,7 +147,10 @@ public sealed partial class LifeService
                         TwCliLifeKind.Collected => task.Kind == "collect",
                         _ => false
                     };
-                    if (success)
+                    // 采集完成却明确没有获得任何物品：继续调用不会有进展（目录没写花费时也不受花费上限约束），暂停整队。
+                    if (success && task.Kind == "gather" && outcome.Gained == 0)
+                        halt = new(task, "life.noProgress", outcome.Message, false);
+                    else if (success)
                     {
                         task.Done = task.Kind switch
                         {
@@ -129,6 +166,14 @@ public sealed partial class LifeService
                         else task.State = LifeTaskState.Pending;
                         Changed();
                     }
+                    else if (slotFull is not null)
+                    {
+                        fullFacilities.Add(slotFull);
+                        task.WaitingSlot = true;
+                        task.State = LifeTaskState.Pending;
+                        run.Current = null;
+                        Changed();
+                    }
                     else if (outcome.Kind == TwCliLifeKind.Started && task.Kind == "gather")
                     {
                         // 目录把钓鱼类采集物也列在采集里；命令行只会开启悠闲钓鱼，立即关掉并记住该物品。
@@ -138,6 +183,13 @@ public sealed partial class LifeService
                     else
                     {
                         var interrupted = outcome.Kind == TwCliLifeKind.Interrupted;
+                        // 被拒绝或在游戏里提前结束的采集也可能已经获得物品（例如超重时已采到 4 个）：计入已采集数量，继续时不多采。
+                        if (task.Kind == "gather" && outcome.Gained is > 0 and var partial)
+                        {
+                            task.Done = (int)Math.Min(int.MaxValue, task.Done + partial);
+                            if (task.Done >= task.Count) { Finish(task, LifeTaskState.Completed); finished = true; }
+                            Changed();
+                        }
                         var code = interrupted ? CancelCode(run) : Code(outcome);
                         if (task.Kind == "alter" && code == "gameCli.queueFull" && task.Facility is { } facility) fullFacilities.Add(facility);
                         halt = new(task, code, outcome.BlockedKind ?? outcome.Message, interrupted || outcome.Kind == TwCliLifeKind.Failed);
@@ -145,7 +197,19 @@ public sealed partial class LifeService
                 }
                 if (halt is { Code: "life.fishingStarted" }) { await life.StopActionAsync(lease.Proof, CancellationToken.None).ConfigureAwait(false); break; }
                 if (halt is not null) break;
-                if (finished) await ReReadAsync(task.Kind, CancellationToken.None).ConfigureAwait(false);
+                if (slotFull is not null)
+                {
+                    // 读一次加工队列：拒绝时该设施的项目数就是槽位数。
+                    await ReReadAsync("works", CancellationToken.None).ConfigureAwait(false);
+                    lock (gate)
+                    {
+                        if (worksStatus.State.KnownValue == LifeReadState.Loaded && WorksAt(slotFull) > 0) SlotCapacity()[slotFull] = WorksAt(slotFull);
+                        revision = checked(revision + 1);
+                    }
+                }
+                else if (finished) await ReReadAsync(task.Kind, CancellationToken.None).ConfigureAwait(false);
+                // 加工排了一项：读加工队列，项目数随之更新，槽位数已知时据此判断下一项是否要等。
+                else if (task.Kind == "alter") await ReReadAsync("works", CancellationToken.None).ConfigureAwait(false);
                 else if (WorksDue()) await ReReadAsync("works", CancellationToken.None).ConfigureAwait(false);
             }
         }
@@ -187,6 +251,8 @@ public sealed partial class LifeService
                 if (active.Count > 0) { pauseCode = "life.pausedByUser"; pauseDetail = null; pauseTaskId = active[0].Id; }
             }
             if (run.Only is { } only && active.Contains(only)) Finish(only, LifeTaskState.Stopped);
+            foreach (var task in active) task.WaitingSlot = false;
+            run.Wait = null;
             if (run.Restore is { } restore)
                 (queueState, pauseCode, pauseDetail, pauseTaskId, approvedCost, costCurrency) = restore;
             else { approvedCost = null; estimatedSpent = 0; }
@@ -256,15 +322,175 @@ public sealed partial class LifeService
             Int(outcome.Collected), (outcome.Rewards ?? []).Select(x => new LifeReward(x.Name, Int(x.Amount))).ToArray(), Int(outcome.CraftCount), Int(outcome.MaxCount));
     }
 
+    // 续租：等待加工完成时活动锁已释放，不续；续租失败且这份租约仍是当前租约（没有被等待释放）时视为被撤销。
     private async Task RenewAsync(Runner run, CancellationToken ct)
     {
         using var timer = new PeriodicTimer(RenewInterval, clock);
         try
         {
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-                if (run.Lease is not { } lease || !lease.Renew()) { run.LeaseLost = true; run.Cancellation.Cancel(); return; }
+                if (run.Lease is { } lease && !lease.Renew() && ReferenceEquals(run.Lease, lease)) { run.LeaseLost = true; run.Cancellation.Cancel(); return; }
         }
         catch (OperationCanceledException) { }
+    }
+
+    // ───────────────────────── 加工槽位已满时等待 ─────────────────────────
+
+    /// <summary>
+    /// 标出等待槽位的加工（设施已知且槽位已满）；自动领取开启时，等待中的设施有已完成的加工就在该任务前插入一项领取（已有待执行的同设施领取时不重复）。
+    /// 调用方持有 gate。
+    /// </summary>
+    private void MarkWaiting(Runner run, (OpenEnum<LifeClientState> State, string? Reason, LifeClientTables? Tables) tables)
+    {
+        var changed = false;
+        var full = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool Full(string facility) => full.TryGetValue(facility, out var value) ? value : full[facility] = FullSource(facility, RecipesFull(facility, tables)) is not null;
+        foreach (var task in active.Where(x => !x.Immediate && x.State is LifeTaskState.Pending or LifeTaskState.Running).ToArray())
+        {
+            if (task.Kind == "alter" && task.Facility is null && LifeClassifier.Alter(tables.State, tables.Reason, tables.Tables, task.Target).Group is { } place)
+            { task.Facility = place; changed = true; }
+            var waiting = task.Kind == "alter" && task.Facility is { } facility && Full(facility);
+            if (waiting && run.AutoCollect && WorkToCollect(task.Facility!) is not null &&
+                !active.Any(x => x.Kind == "collect" && !x.Immediate && x.Facility == task.Facility && x.State is LifeTaskState.Pending or LifeTaskState.Running))
+            {
+                active.Insert(active.IndexOf(task), Create("collect", null, task.Facility, 1, null, immediate: false));
+                changed = true;
+            }
+            if (task.WaitingSlot != waiting) { task.WaitingSlot = waiting; changed = true; }
+        }
+        if (changed) Changed();
+    }
+
+    /// <summary>
+    /// 只剩等待槽位的加工：释放活动锁，按等待设施里加工中项目的剩余时间（没有时约 2 分钟）重读加工队列与配方；
+    /// 有可执行的任务（槽位空出、插入了领取或用户加了任务）时重新取得活动锁返回，被占用时写明占用者继续等。
+    /// 暂停、停止当前与紧急停止立即结束等待并返回暂停原因；队列没有待执行任务时返回空。
+    /// </summary>
+    private async Task<Halt?> WaitForSlotsAsync(Runner run, CancellationToken ct)
+    {
+        run.ReleaseLease();
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var tables = client.Current();
+                bool ready;
+                QueueTask first;
+                string[] facilities;
+                lock (gate)
+                {
+                    var pending = active.Where(x => !x.Immediate && x.State is LifeTaskState.Pending or LifeTaskState.Running).ToArray();
+                    if (pending.Length == 0) { SetWait(run, null); return null; }
+                    first = pending[0];
+                    if (run.PauseRequested) { SetWait(run, null); return new(first, "life.pausedByUser", null, false); }
+                    MarkWaiting(run, tables);
+                    ready = active.Any(x => !x.Immediate && !x.WaitingSlot && x.State is LifeTaskState.Pending or LifeTaskState.Running);
+                    facilities = [.. active.Where(x => x.WaitingSlot).Select(x => x.Facility!).Distinct(StringComparer.Ordinal)];
+                    if (!ready) SetWait(run, new("life.waitingSlot", null, NextWorksCheck(facilities), facilities));
+                }
+                if (ready)
+                {
+                    if (!string.Equals(controls.Bindings.Current?.Session.Id, run.SessionId, StringComparison.Ordinal))
+                    {
+                        lock (gate) SetWait(run, null);
+                        return new(first, "input.bindingChanged", null, false);
+                    }
+                    try
+                    {
+                        run.Lease = leases.Acquire(OwnerId, "life-" + Guid.NewGuid().ToString("N"), run.SessionId);
+                        lock (gate) SetWait(run, null);
+                        return null;
+                    }
+                    catch (OperationException error) when (error.Code == "input.bindingChanged")
+                    {
+                        lock (gate) SetWait(run, null);
+                        return new(first, error.Code, null, false);
+                    }
+                    catch (OperationException error)
+                    {
+                        var owner = error.Details is { } details && details.TryGetValue("occupiedBy", out var value) && value.ValueKind == JsonValueKind.String
+                            ? value.GetString() : Occupancy()?.OwnerId;
+                        lock (gate) SetWait(run, new("life.waitingActivity", owner, clock.GetUtcNow() + OccupiedRetry, facilities));
+                        await SleepAsync(run, OccupiedRetry, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                }
+                TimeSpan delay;
+                lock (gate) delay = run.Wait?.Until is { } until ? until - clock.GetUtcNow() : WaitPoll;
+                await SleepAsync(run, delay, ct).ConfigureAwait(false);
+                await ReReadAsync("alter", ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            lock (gate)
+            {
+                SetWait(run, null);
+                var first = active.FirstOrDefault(x => !x.Immediate && x.State is LifeTaskState.Pending or LifeTaskState.Running);
+                return first is null ? null : new(first, CancelCode(run), null, false);
+            }
+        }
+    }
+
+    // 调用方持有 gate：更新等待说明并通知页面（不改队列内容，不保存）。
+    private void SetWait(Runner run, LifeQueueWait? wait)
+    {
+        run.Wait = wait;
+        revision = checked(revision + 1);
+    }
+
+    /// <summary>下一次重读加工队列的时刻：等待设施里加工中项目最早到点之后再等 2 秒；没有加工中项目时约 2 分钟。调用方持有 gate。</summary>
+    private DateTimeOffset NextWorksCheck(IReadOnlyCollection<string> facilities)
+    {
+        var now = clock.GetUtcNow();
+        TimeSpan? soonest = null;
+        if (queue is not null && worksStatus.ReadAt is { } readAt)
+            foreach (var work in queue.Works)
+                if (facilities.Contains(work.Facility, StringComparer.Ordinal) && work.Completed != true && work.State != "NotStarted" && work.RemainingSeconds is { } seconds)
+                {
+                    var due = readAt + TimeSpan.FromSeconds(seconds) + WaitMargin - now;
+                    if (soonest is null || due < soonest) soonest = due;
+                }
+        var wait = soonest ?? WaitPoll;
+        return now + (wait < WaitMinimum ? WaitMinimum : wait > WaitMaximum ? WaitMaximum : wait);
+    }
+
+    // 等到时间到、被唤醒（队列编辑、暂停）或取消（停止当前、紧急停止）。唤醒信号的后续在线程池上运行，不在唤醒方持有 gate 时执行。
+    private async Task SleepAsync(Runner run, TimeSpan delay, CancellationToken ct)
+    {
+        var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (gate)
+        {
+            if (run.WakeRequested) { run.WakeRequested = false; return; }
+            run.WakeSignal = signal;
+        }
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try { await Task.WhenAny(Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, clock, timer.Token), signal.Task).ConfigureAwait(false); }
+        finally
+        {
+            timer.Cancel();
+            lock (gate) { run.WakeSignal = null; run.WakeRequested = false; }
+        }
+        ct.ThrowIfCancellationRequested();
+    }
+
+    // 调用方持有 gate：队列编辑或暂停后让等待中的循环重新判断。
+    private void WakeLocked()
+    {
+        if (runner is not { } run) return;
+        run.WakeRequested = true;
+        run.WakeSignal?.TrySetResult();
+    }
+
+    // 紧急停止：等待加工完成时没有活动锁可撤销，这里直接取消执行；正在执行的一轮同样以活动锁被撤销的原因停下。
+    private void OnEmergencyStop()
+    {
+        Runner? current;
+        lock (gate) current = runner;
+        if (current is null) return;
+        current.LeaseLost = true;
+        current.Cancellation.Cancel();
     }
 
     // 任务结束或暂停后重读受影响的块：加工排队与领取重读队列与配方（领取腾出槽位后配方不再报告 queue_full，“＋”空槽随之出现），

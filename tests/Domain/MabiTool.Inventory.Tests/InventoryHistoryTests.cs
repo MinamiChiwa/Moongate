@@ -11,6 +11,26 @@ public sealed class InventoryHistoryTests
     private static readonly ObservationSource Source=new("test","offline","TW",null);
     private static InventoryFrame Frame(ulong sequence,InventoryFrameKind kind=InventoryFrameKind.Full,InventoryItem[]? items=null,InventoryDelta[]? changes=null,string account="a",string character="one")=>new(1,Source,"game",new(1),new(sequence),DateTimeOffset.UtcNow,sequence,kind,new(account,character,character,character),items??[Item()],changes??[],(items??[Item()]).Select(i=>i.Category).Append("Consumable").Distinct().SelectMany(c=>Enum.GetValues<InventoryContainer>().Select(container=>new InventoryCoverage(c,container,true))).ToArray());
     private static InventoryResourceView Item(InventoryResourcesView view,string key,string? character=null)=>view.Items.Single(item=>item.Key==key && item.CharacterId==character && item.Reason!="inventory.resourceOwnerUnknown");
+    /// <summary>装备栏：完整同步给出基线，同一代次的卸装增量移除槽位、更新强化，宿主重启后为非当前；名称按道具名称目录查。</summary>
+    [Fact] public async Task EquipmentFollowsTheLoginBaselineAndSlotChangesAndIsNotCurrentAfterRestart()
+    {
+        using var area=new Area();using var lease=area.Lease();await using var db=SqliteStore.Open(lease,[InventoryHistoryStore.Migration]);var store=new InventoryHistoryStore(db,"epoch");
+        Assert.Null(store.EquipmentState());
+        InventoryEquipmentSlot Slot(int type,ulong sheet,ulong gem=0)=>new(type,new((ulong)type*10),new(sheet),JsonSerializer.SerializeToElement(new{SheetId=new{Id=sheet},Socket_Slot1=new{sheetId=new{Id=gem}}}));
+        InventorySlotEnhance Enhance(int type,int count)=>new(type,JsonSerializer.SerializeToElement(new{EquipmentSlotType=type,EnhanceCount=count}));
+        await store.ApplyFrameAsync(Frame(1) with {Equipment=new(true,[Slot(102,7,9),Slot(101,5)],[Enhance(101,2),Enhance(105,1)],[],[new(1010)])});
+        var login=store.EquipmentState()!;
+        Assert.Equal([101,102],login.Slots.Select(x=>x.SlotType));Assert.Equal([101,105],login.Enhancements.Select(x=>x.SlotType));Assert.True(login.Current);
+        Assert.Equal("one",login.Identity.CharacterId);
+        // 卸下 102、槽位 101 的强化更新；另一代次的增量不叠加。
+        await store.ApplyFrameAsync(Frame(2,InventoryFrameKind.Delta,[],[]) with {Equipment=new(false,[],[Enhance(101,3)],[102])});
+        var removed=store.EquipmentState()!;
+        Assert.Equal([101],removed.Slots.Select(x=>x.SlotType));Assert.Equal(3,removed.Enhancements.Single(x=>x.SlotType==101).Data.GetProperty("EnhanceCount").GetInt32());
+        Assert.Equal([new UInt64String(1010)],removed.UniqueRuneEnabled);
+        // 重启后读回同一份装备栏，标为非当前。
+        var restart=new InventoryHistoryStore(db,"next");var stale=restart.EquipmentState()!;
+        Assert.Equal([101],stale.Slots.Select(x=>x.SlotType));Assert.False(stale.Current);
+    }
     /// <summary>补充上限随完整同步给出：持有量达到或超过上限时不再给出下次补充时刻（超过上限的数值照实返回），低于上限时恢复；增量帧保留上限，下一次完整同步未能判定时清空。</summary>
     [Fact] public async Task RefillStopsAtOrAboveTheCapFromTheLatestFullSync()
     {

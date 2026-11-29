@@ -50,6 +50,22 @@ internal static class DrawnIcons
         }
     }
 
+    /// <summary>多边形（顶点按 x, y 依次排列），按奇偶规则判断内外。</summary>
+    private sealed record Polygon(double[] Points, bool Cut = false) : Shape(Cut)
+    {
+        public override bool Contains(double x, double y)
+        {
+            var inside = false;
+            var count = Points.Length / 2;
+            for (int i = 0, j = count - 1; i < count; j = i++)
+            {
+                var (xi, yi, xj, yj) = (Points[2 * i], Points[2 * i + 1], Points[2 * j], Points[2 * j + 1]);
+                if (yi > y != yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+            }
+            return inside;
+        }
+    }
+
     /// <summary>自绘图标的键 → 形状。</summary>
     private static readonly Dictionary<string, Shape[]> Shapes = new(StringComparer.Ordinal)
     {
@@ -72,6 +88,20 @@ internal static class DrawnIcons
         ["weather/cloudy"] =
         [
             new Circle(23, 36, 12), new Circle(37, 27, 15), new Circle(48, 38, 10), new Box(11, 34, 47, 16, 8)
+        ],
+        // 戒指：与客户端项链、手镯同样的粗线环，顶上一颗切面宝石，宝石与环之间留一道缝。
+        ["equipment/ring"] =
+        [
+            new Ring(32, 41, 14.5, 7),
+            new Polygon([19, 2, 45, 2, 54, 14, 32, 36, 10, 14], Cut: true),
+            new Polygon([22, 5.5, 42, 5.5, 49, 14, 32, 31, 15, 14]),
+            new Capsule(21, 14, 43, 14, 2.5, Cut: true)
+        ],
+        // 超越：实心菱形宝石，中间挖空一个向上的箭头。
+        ["equipment/transcend"] =
+        [
+            new Polygon([32, 4, 57, 32, 32, 60, 7, 32]),
+            new Capsule(21, 33, 32, 22, 6, Cut: true), new Capsule(32, 22, 43, 33, 6, Cut: true), new Capsule(32, 23, 32, 45, 6, Cut: true)
         ],
         // 雾：小一号的云加两道雾带。
         ["weather/fog"] =

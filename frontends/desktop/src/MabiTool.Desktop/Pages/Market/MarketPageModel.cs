@@ -8,7 +8,7 @@ using static MabiTool.Desktop.Localization.UiText;
 
 namespace MabiTool.Desktop.Pages.Market;
 
-/// <summary>查价入口能否使用：桌面没连上后端，或能力 <c>market.prices</c> 不可用时 <see cref="Blocked"/> 写明原因（指向“游戏连接器”胶囊）。</summary>
+/// <summary>查价入口能否使用：桌面没连上后端，或能力 <c>market.prices</c> 不可用时 <see cref="Blocked"/> 写明原因（指向“CLI 工具”胶囊）。</summary>
 public sealed record MarketAvailability(bool Connected, string? Blocked)
 {
     private static readonly ConditionalWeakTable<IDesktopBackend, StrongBox<MarketAvailability>> Last = new();

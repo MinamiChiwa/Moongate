@@ -40,9 +40,9 @@ public sealed partial class LiveBackend
     private string? inventoryAccount;
     private long pagesReadAt;
     private bool pagesDue = true;
-    // 页面状态（能力表、模块等）需要提前重读，但不涉及背包快照：游戏连接器状态变化时置位。pagesDue 还代表用户操作，会连带重读背包快照。
+    // 页面状态（能力表、模块等）需要提前重读，但不涉及背包快照：CLI 工具状态变化时置位。pagesDue 还代表用户操作，会连带重读背包快照。
     private bool pageStateDue;
-    // 乐谱库的游戏乐谱同步：打开乐谱页、点“重新同步”、连接器状态变化与每分钟各同步一次；旧宿主没有该接口（404）时不再尝试。
+    // 乐谱库的游戏乐谱同步：打开乐谱页、点“重新同步”、CLI 工具状态变化与每分钟各同步一次；旧宿主没有该接口（404）时不再尝试。
     private static readonly TimeSpan MusicSyncInterval = TimeSpan.FromSeconds(60);
     private bool musicSyncForced, musicShown, musicSyncUnsupported;
     private long musicSyncAt;
@@ -498,7 +498,7 @@ public sealed partial class LiveBackend
         GameListSource(library)?.RefreshStatus, page.MusicSync, page.OwnedSync);
 
     /// <summary>
-    /// 在游戏列表部分之后补充抓包来源：背包里有被跳过的游戏提供的乐谱而曲库还没有游戏列表来源时，说明它们要经游戏连接器同步后显示；
+    /// 在游戏列表部分之后补充抓包来源：背包里有被跳过的游戏提供的乐谱而曲库还没有游戏列表来源时，说明它们要经 CLI 工具同步后显示；
     /// 抓包同步不可用或失败时写明原因（来源保持上次内容）。
     /// </summary>
     internal static string MusicSourceLine(int itemCount, string? notice, string? sourceStatus, GameMusicLibrarySync? sync, MusicOwnedSync? owned)
@@ -508,8 +508,8 @@ public sealed partial class LiveBackend
         if (owned.Status.KnownValue != MusicOwnedSyncStatus.Synced)
             return line + Pick("；背包乐谱来源暂不可用：", "；背包樂譜來源暫不可用：") + Localization.CodeText.Reason(owned.Reason ?? "inventory.sourceUnavailable");
         return owned.GameProvidedSkipped > 0 && sourceStatus is null
-            ? line + Pick($"；背包里另有 {owned.GameProvidedSkipped} 张游戏提供的乐谱，经游戏连接器同步后显示",
-                $"；背包裡另有 {owned.GameProvidedSkipped} 張遊戲提供的樂譜，經遊戲連接器同步後顯示")
+            ? line + Pick($"；背包里另有 {owned.GameProvidedSkipped} 张游戏提供的乐谱，经 CLI 工具同步后显示",
+                $"；背包裡另有 {owned.GameProvidedSkipped} 張遊戲提供的樂譜，經 CLI 工具同步後顯示")
             : line;
     }
 
@@ -611,12 +611,12 @@ public sealed partial class LiveBackend
             // 各页专用的读取只在对应页面（或用到它的浮窗元件、迷你窗）显示时进行；不显示时沿用上次结果。
             previous = pages;
             readMusic = Showing("music");
-            // 进入乐谱页与点“重新同步”立即同步；连接器状态变化（启用、换游戏会话）后与每分钟再同步；连接器不可用时不调用。
+            // 进入乐谱页与点“重新同步”立即同步；CLI 工具状态变化（启用、换游戏会话）后与每分钟再同步；CLI 工具不可用时不调用。
             var enteredMusic = readMusic && !musicShown;
             musicShown = readMusic;
             syncMusic = readMusic && !musicSyncUnsupported && connector is { State: ConnectorState.Connected, Read: ConnectorRead.Loaded }
                 && (musicSyncForced || enteredMusic || musicSyncAt == 0 || musicSyncStamp != connectorStamp || Now - musicSyncAt >= Span(MusicSyncInterval));
-            // 抓包来源不需要连接器：打开乐谱页、点“重新同步”与每分钟各同步一次。
+            // 抓包来源不需要 CLI 工具：打开乐谱页、点“重新同步”与每分钟各同步一次。
             syncOwned = readMusic && !ownedSyncUnsupported && (musicSyncForced || enteredMusic || ownedSyncAt == 0 || Now - ownedSyncAt >= Span(OwnedSyncInterval));
             if (readMusic) musicSyncForced = false;
             readColor = Showing("color");

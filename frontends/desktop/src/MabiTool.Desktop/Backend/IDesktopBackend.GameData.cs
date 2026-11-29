@@ -5,12 +5,18 @@ using static MabiTool.Desktop.Localization.UiText;
 
 namespace MabiTool.Desktop.Backend;
 
-// 游戏连接器的数据读取（第二批）与交易所查价、背包估价（第三批）。数据读取由界面可见性驱动：角色页、环境信息与附近演奏浮窗元件
+// CLI 工具的数据读取（第二批）与交易所查价、背包估价（第三批）。数据读取由界面可见性驱动：角色页、环境信息与附近演奏浮窗元件
 // 显示时才向后端发数据查询，切走即停；成员都带默认实现，只提供部分接口的后端（测试替身）不必逐个实现。
 public partial interface IDesktopBackend
 {
     /// <summary>角色信息页的数据；桌面没连上后端、还没读到或后端没有数据接口时由 <see cref="CharacterPageData.Read"/> 标明，值为“未读取”。</summary>
     CharacterPageData GetCharacter() => CharacterPageData.Offline;
+
+    /// <summary>
+    /// 角色页“装备”卡的数据：宿主 <c>GET /api/v1/inventory/equipment</c> 的抓包装备栏（只读宿主内存，不调用 CLI），与角色页其他卡同一可见处
+    /// <c>character</c>：进入页面读一次、之后每 30 秒、点“刷新”时读。没连上、还没读到或读取失败时为未读取并写明原因。
+    /// </summary>
+    EquipmentCardData GetEquipment() => EquipmentCardData.Offline;
 
     /// <summary>“环境信息”浮窗元件与角色页环境卡的数据；没读到时 <see cref="EnvironmentView.Unread"/> 为真。</summary>
     EnvironmentView GetEnvironment() => EnvironmentView.NotRead;

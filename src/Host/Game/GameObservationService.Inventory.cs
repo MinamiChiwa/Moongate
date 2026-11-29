@@ -130,7 +130,7 @@ public sealed partial class GameObservationService
         if (report is null || report.SchemaVersion != 1 || !WorkerProtocol.IsId(report.InterestId) || report.Frame is not { } data ||
             data.SchemaVersion != 1 || data.Generation.Value == 0 || data.Sequence.Value == 0 || data.Source is null ||
             data.Kind.KnownValue is null || data.Items is null || data.Changes is null || data.Coverage is null || data.Items.Count > 10000 || data.Changes.Count > 10000 ||
-            !double.IsFinite(data.MonotonicMs) || data.MonotonicMs < 0 || data.MonotonicMs > Mono() + 200 || Mono() - data.MonotonicMs > 2000 ||
+            !double.IsFinite(data.MonotonicMs) || data.MonotonicMs < 0 || data.MonotonicMs > Mono() + 200 || Mono() - data.MonotonicMs > MaximumFrameLagMs ||
             data.ObservedAt == default || data.ObservedAt.Offset != TimeSpan.Zero)
             throw new WorkerException("worker.frameInvalid");
         CaptureInventorySubscription[] targets;

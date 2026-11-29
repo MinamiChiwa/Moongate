@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using MabiTool.Desktop.Infrastructure;
 
 namespace MabiTool.Desktop.Pages.Diagnostics;
 
@@ -44,21 +45,9 @@ public sealed partial class DiagnosticsPage : UserControl
     private Task WriteClipboardAsync(string text) =>
         TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard ? clipboard.SetTextAsync(text) : Task.CompletedTask;
 
-    // 系统保存对话框由用户主动的“导出”触发；选定位置后才写出文件。
-    private async Task<string?> SaveFileAsync(string suggestedName, byte[] content)
-    {
-        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanSave: true } storage) throw new InvalidOperationException("没有可用的保存对话框");
-        var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            SuggestedFileName = suggestedName,
-            DefaultExtension = "json",
-            FileTypeChoices = [new FilePickerFileType("JSON") { Patterns = ["*.json"] }]
-        });
-        if (file is null) return null;
-        await using var stream = await file.OpenWriteAsync();
-        await stream.WriteAsync(content);
-        return file.Name;
-    }
+    // 系统保存对话框由用户主动的“导出”触发；选定位置后才写出文件（排查包 .json.gz、启动记录 .txt），写入方式见 ExportFileWriter。
+    private Task<string?> SaveFileAsync(string suggestedName, byte[] content) =>
+        ExportFileWriter.SaveWithPickerAsync(TopLevel.GetTopLevel(this)?.StorageProvider, suggestedName, content);
 
     // 已经停在底部时，新记录到来后继续跟随。
     private void OnLiveChanged(object? sender, NotifyCollectionChangedEventArgs e)

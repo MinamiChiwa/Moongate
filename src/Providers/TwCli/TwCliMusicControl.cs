@@ -109,7 +109,7 @@ public sealed class TwCliMusicControl(TwCliService cli, Func<GameMusicAvailabili
         return result.Kind switch
         {
             TwCliResultKind.Ok => new(GameMusicOutcome.Accepted),
-            TwCliResultKind.Rejected => new(GameMusicOutcome.Rejected, TwCliCodes.FromGame(result.Error), result.Message),
+            TwCliResultKind.Rejected => new(GameMusicOutcome.Rejected, TwCliCodes.FromGame(result.Error, result.Message), result.Message),
             TwCliResultKind.NotConnected or TwCliResultKind.Unavailable or TwCliResultKind.UnknownCommand =>
                 new(GameMusicOutcome.Unavailable, result.Kind == TwCliResultKind.NotConnected ? "gameCli.notConnected" : result.Error, result.Reason),
             TwCliResultKind.Interrupted => new(GameMusicOutcome.Interrupted, "gameCli.interrupted"),

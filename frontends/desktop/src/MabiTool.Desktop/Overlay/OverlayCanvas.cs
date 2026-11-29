@@ -20,7 +20,8 @@ namespace MabiTool.Desktop.Overlay;
 /// 编辑状态（<see cref="OverlayLayoutStore.IsEditing"/>，版面页的“编辑位置”）下全部元件显示并可拖动、改尺寸与缩放，不受锁状态限制，
 /// 元件内容不接收输入；显示器顶部有编辑提示条与“完成编辑”。
 /// 手柄改变的是元件外框的宽高（缩放前的逻辑像素，<see cref="WidgetPlacement.Width"/>、<see cref="WidgetPlacement.Height"/>），
-/// 内容按新的尺寸重新排版；缩放倍率只由“－／＋”与版面页的缩放控件改变。拖动按光标位置跨显示器（<see cref="DragTo"/>）。
+/// 内容按新的尺寸重新排版；拖手柄时外框左上角留在原处（比例位置随新尺寸重新换算，<see cref="AnchoredRatio"/>）。
+/// 缩放倍率只由“－／＋”与版面页的缩放控件改变。拖动按光标位置跨显示器（<see cref="DragTo"/>）。
 /// 元件的内容由模块声明的 <see cref="WidgetDescriptor.CreateView"/> 提供。
 /// 外框分三层：底板（底色或自定图像、玻璃边缘与投影，按背景不透明度显示）、内容（按内容不透明度显示，内边距不变）、编辑高亮边。
 /// 浮窗配色（整体配色与元件对底板、文字的覆盖）写进外框的资源字典（<see cref="OverlayColors.Apply"/>），改色时就地替换画刷，不重建元件。
@@ -99,6 +100,10 @@ public sealed class OverlayCanvas : Panel
     private Point dragOrigin;
     // 按下点在外框里的位置（占外框宽高的比例）：拖动时这一点留在光标下，跨缩放比例不同的显示器也一样。
     private Point grab;
+    // 改尺寸时按下那一刻外框左上角离所在显示器工作区左上角的距离（本画布逻辑像素）：改尺寸期间左上角留在这里。
+    private Point anchor;
+    // 拖动或改尺寸开始时捕获的指针：结束（含光标轮询发现松开与空闲超时）时一并释放，下一次按下才会落到实际按下的部件上。
+    private IPointer? captured;
     private Size sizeStart;
     private Slot? pressedZoom;
     private Slot? pressedClose;
@@ -440,6 +445,18 @@ public sealed class OverlayCanvas : Panel
         new(frame.Right - (HandleInset + HandleSize) * factor, frame.Bottom - (HandleInset + HandleSize) * factor,
             HandleSize * factor, HandleSize * factor);
 
+    /// <summary>
+    /// 外框在一个方向上的比例位置，使外框起点落在离工作区起点 <paramref name="offset"/> 处：外框长 <paramref name="size"/>、
+    /// 工作区长 <paramref name="extent"/>、两侧边距各 <paramref name="inset"/>（都是本画布逻辑像素）。
+    /// 比例是外框在剩余空间（工作区减外框、减两侧边距）里的位置，与排版同一换算；剩余空间不为正时为 0，结果限制在 0–1。
+    /// 改尺寸时按新尺寸重新换算比例，外框左上角留在原处。
+    /// </summary>
+    private static double AnchoredRatio(double offset, double size, double extent, double inset)
+    {
+        var free = extent - size - inset * 2;
+        return free <= 0 ? 0 : Math.Clamp((offset - inset) / free, 0, 1);
+    }
+
     protected override Size ArrangeOverride(Size finalSize)
     {
         foreach (var slot in slots)
@@ -777,8 +794,15 @@ public sealed class OverlayCanvas : Panel
         // 尺寸按缩放前的逻辑像素计：当前外框尺寸除以显示倍率。
         var factor = Factor(slot);
         sizeStart = EffectiveSize(slot) ?? new Size(frame.Width / factor, frame.Height / factor);
+        // 改尺寸期间左上角的位置按排版同一公式从比例位置算出，不取布局取整后的外框位置：
+        // 取整的半像素误差会让贴着右边或下边的元件一按手柄就因可用宽高向下取整而缩小一格。
+        var (region, dpi) = RegionOf(placement, Bounds.Size);
+        var (inset, desired) = (Inset * dpi, slot.Frame.DesiredSize);
+        anchor = new Point(inset + Math.Max(0, region.Width - desired.Width - inset * 2) * placement.X,
+            inset + Math.Max(0, region.Height - desired.Height - inset * 2) * placement.Y);
         // 指针交给按下的部件：拖出元件或窗口区域时仍收到移动与松开。
         e.Pointer.Capture(captureTarget);
+        captured = e.Pointer;
         e.Handled = true;
         ManipulationChanged?.Invoke(this, EventArgs.Empty);
         OverlayDragTrace.Begin(this, slot.Placement, resize, dragOrigin);
@@ -905,20 +929,26 @@ public sealed class OverlayCanvas : Panel
         var placement = slot.Placement;
         if (resizing)
         {
-            // 手柄改变外框在缩放前的宽高：拖动距离除以显示倍率，对齐 8 px，不小于元件的最小尺寸，也不超出所在显示器的工作区。
+            // 手柄改变外框在缩放前的宽高：拖动距离除以显示倍率，对齐 8 px，不小于元件的最小尺寸。
+            // 外框左上角留在按下时的位置，右边与下边最多到所在显示器工作区的边距为止（按 8 px 向下取整）。
             var delta = point - dragOrigin;
             var factor = Factor(slot);
             if (!double.IsFinite(factor) || factor <= 0) return false;
             var (area, dpi) = RegionOf(placement, Bounds.Size);
-            var room = new Size(Math.Max(0, area.Width - Inset * dpi * 2) / factor, Math.Max(0, area.Height - Inset * dpi * 2) / factor);
+            var margin = Inset * dpi;
+            var room = new Size(Math.Max(0, area.Width - margin - anchor.X) / factor, Math.Max(0, area.Height - margin - anchor.Y) / factor);
             double Side(double start, double moved, double minimum, double limit) =>
-                Math.Max(minimum, Math.Min(Math.Round((start + moved / factor) / Grid) * Grid, Math.Max(minimum, limit)));
+                Math.Max(minimum, Math.Min(Math.Round((start + moved / factor) / Grid) * Grid, Math.Max(minimum, Math.Floor(limit / Grid) * Grid)));
             var width = Math.Min(Side(sizeStart.Width, delta.X, slot.MinimumSize.Width, room.Width), WidgetPlacement.MaximumSide);
             var height = Math.Min(Side(sizeStart.Height, delta.Y, slot.MinimumSize.Height, room.Height), WidgetPlacement.MaximumSide);
             if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 0 || height <= 0) return false;
             // 尺寸没变时不改外框、不要求重新排版：排版后的光标轮询不会再引起一次排版。
             if (width.Equals(placement.Width) && height.Equals(placement.Height)) return true;
-            (placement.Width, placement.Height) = (width, height);
+            // 比例位置是外框在工作区剩余空间里的位置，剩余空间随尺寸变化：按新尺寸重新换算，左上角才不跟着移动。
+            var across = AnchoredRatio(anchor.X, width * factor, area.Width, margin);
+            var down = AnchoredRatio(anchor.Y, height * factor, area.Height, margin);
+            if (!double.IsFinite(across) || !double.IsFinite(down)) return false;
+            (placement.Width, placement.Height, placement.X, placement.Y) = (width, height, across, down);
             ApplySize(slot);
             InvalidateMeasure();
             return true;
@@ -991,6 +1021,8 @@ public sealed class OverlayCanvas : Panel
     {
         var placement = dragging?.Placement;
         dragging = null;
+        // 松开消息没有送到窗口（远程桌面等）时由轮询结束，捕获仍留在手柄或外框上，这里释放。
+        if (captured is { } pointer) { captured = null; if (pointer.Captured is not null) pointer.Capture(null); }
         OverlayDragTrace.End(reason, placement);
         ManipulationChanged?.Invoke(this, EventArgs.Empty);
         if (store is not null) store.Commit();

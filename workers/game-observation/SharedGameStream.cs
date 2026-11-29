@@ -162,6 +162,8 @@ public sealed class SharedGameStream : IDisposable
                     if (selected(this)) context.Publish(LocalName(new CombatCaptureReport(1, interestId!, combat!.LocalEntity,
                         frame with { Sequence = new(++delivered) }, Carry()),
                         LocalIdentity(Music.Current.Identity, identities.Last, combat.LocalEntity, combat.LocalCharacterId)));
+                    // 只有战斗主连接发布：新连接没有个人数据、也还没有补足身份时，它解析出的伤害记在诊断里，供判断进图后为何不统计。
+                    else if (frame.Damage.Count > 0) context.Diagnostics.NonPrimaryDamage(frame.Damage.Count);
                 }, NextGeneration);
                 carrySeeded = false; carriedRevision = ulong.MaxValue;
                 SeedCombatIdentity();

@@ -54,13 +54,23 @@ public sealed partial class OperationStore
             Timestamps = previous.Timestamps with { StartedAt = clock.GetUtcNow() } };
         Save(tx, next); return next;
     }, ct);
+    /// <summary>执行中的导出按已读会话数报告进度；不在执行中或进度未变时不写入。</summary>
+    internal Task<bool> ProgressDiagnosticExportAsync(string id, double progress, CancellationToken ct = default) => store.WriteAsync(tx =>
+    {
+        var previous = Read(tx, id);
+        if (previous.Kind != "diagnostics.export" || previous.State.KnownValue != OperationState.Running || previous.Progress == progress) return false;
+        Save(tx, previous with { Progress = progress, Revision = Next(previous) });
+        return true;
+    }, ct);
     internal Task<bool> FinishDiagnosticExportAsync(string id, DiagnosticExportArtifact? artifact, ApiProblem? problem = null,
         bool interrupted = false, bool cancelled = false, CancellationToken ct = default) => store.WriteAsync(tx =>
     {
         var previous = Read(tx, id);
         if (SqliteStore.IsTerminal(previous.State.KnownValue)) return false;
+        var succeeded = !interrupted && !cancelled && problem is null;
         var next = previous with { State = interrupted ? OperationState.Interrupted : cancelled ? OperationState.Cancelled : problem is null ? OperationState.Succeeded : OperationState.Failed,
             Phase = interrupted ? "interrupted" : cancelled ? "cancelled" : problem is null ? "succeeded" : "failed", Revision = Next(previous), Problem = problem,
+            Progress = succeeded ? 1 : null,
             Result = artifact is null ? null : JsonSerializer.SerializeToElement(artifact, ContractJson.Options),
             Timestamps = previous.Timestamps with { CompletedAt = clock.GetUtcNow() }, EffectStatus = EffectStatus.None,
             Cancellation = cancelled ? new(CancellationState.Completed, "cancelled") : previous.Cancellation };

@@ -14,6 +14,42 @@
       <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Padding" Value="10,8" />
     </Style>
+    <!-- 装备卡的槽位行：整行是展开按钮，底色同磁贴；悬停只换底色、不缩放（整行很宽，缩放会明显挤出卡片边缘）。 -->
+    <Style Selector="Button.equiprow">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Window.motion Button.equiprow /template/ Border#PART_Face">
+      <Setter Property="RenderTransform" Value="{x:Null}" />
+    </Style>
+    <!-- 宝石、符文、附魔的小标签。 -->
+    <Style Selector="Border.equiptag">
+      <Setter Property="Background" Value="{DynamicResource PanelBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource InsetEdgeBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="6,2,8,2" />
+      <Setter Property="Margin" Value="0,0,6,4" />
+    </Style>
+    <Style Selector="Path.chevron">
+      <Setter Property="RenderTransform" Value="rotate(0deg)" />
+    </Style>
+    <Style Selector="Path.chevron.open">
+      <Setter Property="RenderTransform" Value="rotate(90deg)" />
+    </Style>
+    <Style Selector="Window.motion Path.chevron">
+      <Setter Property="Transitions">
+        <Transitions>
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.2" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
   </UserControl.Styles>
   <UserControl.Resources>
     <!-- 每张卡片顶部的来源说明：回落抓包、旧数据或未读取的原因，以及来源冲突时双方的值。 -->
@@ -333,6 +369,123 @@
                 </DockPanel>
               </Border>
             </controls:ReflowPanel>
+          </StackPanel>
+        </controls:Card>
+
+        <!--
+          装备：抓包记下的装备栏，每个槽位一行：槽位图标与名称，装备名、槽位强化 +N 与品阶，宝石、符文、附魔标签；右侧主属性（基础值在悬停）与耐久。
+          点行展开词条等详情（每颗宝石、符文、附魔与增幅、槽位强化、超越、神秘抗性、可交易次数、染色）。旧版面没有这张卡时排在末尾。
+        -->
+        <controls:Card x:Name="EquipmentCard" CardId="equipment" Title="{DynamicResource CH.Equipment}" Size="FullWidth" AllowedSizes="HalfByAuto">
+          <controls:Card.Icon><controls:GameIcon Icon="equipment/equipment" Size="18" /></controls:Card.Icon>
+          <controls:Card.Status>
+            <TextBlock Classes="name muted" Text="{Binding Equipment.Note.Text}" />
+          </controls:Card.Status>
+          <StackPanel Spacing="8">
+            <ContentControl Content="{Binding Equipment.Note}" ContentTemplate="{StaticResource NoteLines}" />
+            <TextBlock x:Name="EquipmentTexts" Classes="note unconfirmed" Text="{Binding Equipment.TextsNote}" IsVisible="{Binding Equipment.HasTextsNote}" />
+            <TextBlock x:Name="EquipmentUnread" Classes="body muted" Text="{Binding UnreadText}" IsVisible="{Binding Equipment.Unread}" />
+            <TextBlock x:Name="EquipmentSummary" Classes="note" Text="{Binding Equipment.Summary}" IsVisible="{Binding Equipment.HasSummary}" />
+            <ItemsControl x:Name="EquipmentList" controls:StableItems.Source="{Binding EquipmentSlots}" IsVisible="{Binding Equipment.HasRows}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="character:EquipmentSlotItem">
+                  <Border Classes="tile" Padding="0">
+                    <StackPanel>
+                      <!-- 槽位行：没有详情的槽位（空槽且没有槽位强化）不接收指针，也没有悬停底色。 -->
+                      <Button Classes="equiprow" Command="{Binding ToggleCommand}" IsHitTestVisible="{Binding Line.CanExpand}"
+                              Focusable="{Binding Line.CanExpand}" AutomationProperties.Name="{Binding Line.SlotName}">
+                        <DockPanel>
+                          <Path DockPanel.Dock="Right" Classes="chevron" Classes.open="{Binding Expanded}" IsVisible="{Binding Line.CanExpand}"
+                                Width="10" Height="10" Margin="14,0,2,0" Stretch="Uniform" Stroke="{DynamicResource MutedBrush}" StrokeThickness="1.6"
+                                StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" Data="M3,1 L8,6 L3,11" />
+                          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="16,0,0,0" VerticalAlignment="Center"
+                                      Background="Transparent" IsVisible="{Binding Line.HasItem}" ToolTip.Tip="{Binding Line.DurabilityTip}">
+                            <controls:GameIcon Icon="equipment/durability" Size="16" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" />
+                            <TextBlock Classes="body" VerticalAlignment="Center" TextWrapping="NoWrap" Text="{Binding Line.Durability}" />
+                          </StackPanel>
+                          <DockPanel DockPanel.Dock="Right" Margin="16,0,0,0" VerticalAlignment="Center" Background="Transparent"
+                                     IsVisible="{Binding Line.HasItem}" ToolTip.Tip="{Binding Line.StatTip}">
+                            <controls:GameIcon DockPanel.Dock="Left" Icon="{Binding Line.StatIcon}" Size="22" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock FontSize="15" FontWeight="Bold" TextWrapping="NoWrap" Text="{Binding Line.StatValue}" Classes.muted="{Binding Line.StatUnread}" />
+                              <TextBlock Classes="note" TextWrapping="NoWrap" Text="{Binding Line.StatLabel}" />
+                            </StackPanel>
+                          </DockPanel>
+                          <controls:GameIcon DockPanel.Dock="Left" Icon="{Binding Line.SlotIcon}" Size="28" Margin="0,0,12,0" VerticalAlignment="Center" />
+                          <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Classes="note name" TextWrapping="NoWrap" Text="{Binding Line.SlotName}" />
+                            <TextBlock Classes="name" FontSize="14" FontWeight="Bold" Classes.muted="{Binding Line.NameUnread}" ToolTip.Tip="{Binding Line.Name}"><Run Text="{Binding Line.Name}" /><Run Text="{Binding Line.EnhanceSuffix}" Foreground="{DynamicResource ConfirmedBrush}" /><Run Text="{Binding Line.TierSuffix}" FontSize="12" FontWeight="Normal" Foreground="{DynamicResource MutedBrush}" /></TextBlock>
+                            <ItemsControl Margin="0,4,0,0" controls:StableItems.Source="{Binding Line.Tags}" IsVisible="{Binding Line.HasTags}">
+                              <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="character:EquipmentTag">
+                                  <Border Classes="equiptag" ToolTip.Tip="{Binding Tip}">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                      <controls:GameIcon Icon="{Binding Icon}" Size="14" VerticalAlignment="Center" />
+                                      <TextBlock Classes="name" FontSize="12" MaxWidth="220" VerticalAlignment="Center" Text="{Binding Text}" Classes.muted="{Binding Muted}" />
+                                    </StackPanel>
+                                  </Border>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </StackPanel>
+                        </DockPanel>
+                      </Button>
+                      <!-- 详情：每块一个小框，按宽度多栏排列。 -->
+                      <controls:ExpandPanel IsExpanded="{Binding Expanded, Mode=OneWay}">
+                        <ItemsControl Margin="10,0,10,10" controls:StableItems.Source="{Binding Line.Details}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><controls:ReflowPanel MinItemWidth="240" Spacing="8" /></ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="character:EquipmentDetail">
+                              <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource InsetEdgeBrush}" BorderThickness="1"
+                                      CornerRadius="10" Padding="10,8">
+                                <StackPanel Spacing="3">
+                                  <DockPanel>
+                                    <controls:GameIcon DockPanel.Dock="Left" Icon="{Binding Icon}" Size="16" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock DockPanel.Dock="Right" Classes="note name" TextWrapping="NoWrap" MaxWidth="140" Margin="8,0,0,0"
+                                               VerticalAlignment="Center" Text="{Binding Note}" IsVisible="{Binding HasNote}" />
+                                    <TextBlock Classes="name strong" VerticalAlignment="Center" Text="{Binding Title}" ToolTip.Tip="{Binding Title}" />
+                                  </DockPanel>
+                                  <ItemsControl controls:StableItems.Source="{Binding Lines}" IsVisible="{Binding HasLines}">
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate DataType="character:EquipmentLine">
+                                        <DockPanel Margin="0,1">
+                                          <controls:GameIcon DockPanel.Dock="Left" Icon="{Binding Icon}" Size="14" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                             Foreground="{DynamicResource MutedBrush}" />
+                                          <TextBlock Classes="body" FontSize="12" Text="{Binding Text}" Classes.muted="{Binding Muted}" />
+                                        </DockPanel>
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                  <ItemsControl Margin="20,0,0,0" controls:StableItems.Source="{Binding Colors}" IsVisible="{Binding HasColors}">
+                                    <ItemsControl.ItemsPanel>
+                                      <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                      <DataTemplate DataType="character:EquipmentColor">
+                                        <Border Width="22" Height="22" CornerRadius="6" Margin="0,2,6,0" Background="{Binding Brush}"
+                                                BorderBrush="{DynamicResource InsetEdgeBrush}" BorderThickness="1" ToolTip.Tip="{Binding Hex}" />
+                                      </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                                </StackPanel>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </controls:ExpandPanel>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </StackPanel>
         </controls:Card>
       </controls:CardGrid>

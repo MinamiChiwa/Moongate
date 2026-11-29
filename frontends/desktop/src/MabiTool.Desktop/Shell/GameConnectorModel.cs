@@ -6,7 +6,7 @@ using MabiTool.Desktop.Localization;
 namespace MabiTool.Desktop.Shell;
 
 /// <summary>
-/// 游戏连接器的界面状态：侧栏状态胶囊、点开的弹出层与设置页卡片各持一个实例，都读后端同一份连接器状态，所以内容一致。
+/// CLI 工具的界面状态：侧栏状态胶囊、点开的弹出层与设置页卡片各持一个实例，都读后端同一份 CLI 工具状态，所以内容一致。
 /// 所有判定取自后端返回的状态（<see cref="GameConnectorView"/>）：开关能否点、恢复能否点、被拒原因；这里只负责把它们排成文字与命令。
 /// 首次启用（后端 <c>riskAcknowledged</c> 为假）先弹出风险确认窗口，确认后才发送带确认的 <c>enable</c>，取消不发送任何请求；
 /// 后端记住确认后不再弹出。风险确认窗口只在主窗口里有一个：<paramref name="ownsRiskLayer"/> 为真的实例（外壳）自己显示它，
@@ -57,7 +57,7 @@ public sealed class GameConnectorModel : ObservableObject, IDisposable
     public ICommand ApplyDirectoryCommand { get; }
     public ICommand CancelDirectoryCommand { get; }
 
-    /// <summary>当前连接器状态（来自后端的最近一次读取）。</summary>
+    /// <summary>当前 CLI 工具状态（来自后端的最近一次读取）。</summary>
     public GameConnectorView View => view;
 
     // ---- 状态胶囊 ----
@@ -66,7 +66,7 @@ public sealed class GameConnectorModel : ObservableObject, IDisposable
     public string ChipText => ConnectorText.Status(view);
 
     /// <summary>胶囊的悬停提示与读屏名称：状态说明与提示。</summary>
-    public string ChipTip => UiText.Pick("游戏连接器：", "遊戲連接器：") + ConnectorText.Line(view)
+    public string ChipTip => UiText.Pick("CLI 工具：", "CLI 工具：") + ConnectorText.Line(view)
         + (ConnectorText.Hint(view) is { Length: > 0 } hint ? UiText.Pick("，", "，") + hint : string.Empty);
 
     /// <summary>胶囊前的圆点：已连接为绿色；已失效、不可用为警示色；其余为灰色。</summary>
@@ -230,7 +230,7 @@ public sealed class GameConnectorModel : ObservableObject, IDisposable
 
     // ---- 后端状态 ----
 
-    /// <summary>重新读取后端的连接器状态；状态与上次相同时不通知界面。后端通知时自动调用。</summary>
+    /// <summary>重新读取后端的 CLI 工具状态；状态与上次相同时不通知界面。后端通知时自动调用。</summary>
     public void Refresh()
     {
         var next = backend.GetGameConnector();

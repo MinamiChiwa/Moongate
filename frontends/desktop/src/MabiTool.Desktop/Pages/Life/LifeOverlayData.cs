@@ -130,7 +130,10 @@ public sealed class LifeOverlayData : ObservableObject, IDisposable
             [
                 Pick($"继续执行剩余 {pending} 项，整队花费上限 {LifeQueueLogic.Ceiling(snapshot)} {LifeQueueLogic.Currency(snapshot)}",
                     $"繼續執行剩餘 {pending} 項，整隊花費上限 {LifeQueueLogic.Ceiling(snapshot)} {LifeQueueLogic.Currency(snapshot)}"),
-                Pick("执行会自动移动角色；失败时整队暂停。", "執行會自動移動角色；失敗時整隊暫停。")
+                Pick("执行会自动移动角色；失败时整队暂停。", "執行會自動移動角色；失敗時整隊暫停。"),
+                .. LifeQueueLogic.Pending(snapshot).Any(x => x.Kind == "alter")
+                    ? new[] { Pick("加工槽位满时先执行后面的任务，加工完成后自动领取并接着排队。", "加工槽位滿時先執行後面的任務，加工完成後自動領取並接著排隊。") }
+                    : Array.Empty<string>()
             ];
         }
     }

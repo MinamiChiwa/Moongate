@@ -320,7 +320,7 @@ public sealed class InventoryPageModel : BackendPageModel<InventoryPageData>
 
     public bool ValuationOn => InventoryPreference.ValuationShown;
 
-    /// <summary>估价入口不可用的原因（桌面没连上后端，或能力 <c>market.prices</c> 不可用，指向“游戏连接器”胶囊）；可用时为空。</summary>
+    /// <summary>估价入口不可用的原因（桌面没连上后端，或能力 <c>market.prices</c> 不可用，指向“CLI 工具”胶囊）；可用时为空。</summary>
     public string? ValuationBlocked => MarketAvailability.Of(Backend).Blocked;
 
     /// <summary>同步状态行下方的一行：估价打开时是取价时刻与单位或读不到的原因，已有合计时接着写已估价项的合计；关闭而入口不可用时写明原因。</summary>

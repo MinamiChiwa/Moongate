@@ -344,7 +344,7 @@ public sealed class CombatSession
             {
                 if (!EffectAllowed(reconciliation.EntityKey)) continue;
                 if (reconciliation.Effects.Any(value => !EffectValid(value))) { MarkGap("effect-invalid", mono, mono, 1); continue; }
-                foreach (var value in effects.Reconcile(reconciliation, frame.ObservedAt, mono)) Timeline("effect", null, value, null, null);
+                foreach (var value in effects.Reconcile(reconciliation, frame.ObservedAt, mono)) { Timeline("effect", null, value, null, null); TrackUptime(value); }
                 MarkEffect(reconciliation.EntityKey);
             }
             // 同帧伤害与效果先归入旧分段，再处理切图边界。
@@ -584,7 +584,7 @@ public sealed class CombatSession
         if (!EffectAllowed(value.EntityKey)) return;
         if (!EffectValid(value)) { MarkGap("effect-invalid-or-late", mono, mono, 1); return; }
         if (!effects.Apply(value)) return;
-        MarkEffect(value.EntityKey); Timeline("effect", null, value, null, null);
+        MarkEffect(value.EntityKey); Timeline("effect", null, value, null, null); TrackUptime(value);
     }
     private void Begin(DateTimeOffset at, double time, bool manual, string startReason)
     {
@@ -598,11 +598,26 @@ public sealed class CombatSession
         mapChanged = false; splitPending = false; combatLeft = false; resetPending = false; combatLeftAt = null;
         encounter = new(encounterIdFactory(), owner, observationId, local,
             entities.GetValueOrDefault(local)?.DisplayName ?? local.RawInstanceId.ToString(), at, time, manual, settings.IncludeOwnedEntities, limits, segment,
-            healing);
+            healing, effectUptime: settings.SelfEffectsEnabled);
         encounter.BoundaryRevision = new(checked(++boundaryRevision));
         foreach (var gap in gaps.Where(x => x.ToMs is null)) encounter.Gap(gap with { FromMs = 0 });
         foreach (var entity in entities.Values) Timeline("entity-baseline", null, null, null, null, TimelineEntity(entity));
         foreach (var value in effects.Baseline(at, time)) Timeline("effect-baseline", null, value, null, null);
+        UptimeBaseline(encounter, at, time);
+    }
+    /// <summary>记录开始时本机仍在生效的效果以起点开始计时；最后一次观测早于抓包缺口的实例待记录内再次观测到才确认。</summary>
+    private void UptimeBaseline(EncounterState target, DateTimeOffset at, double time)
+    {
+        if (target.Uptime is not { } uptime) return;
+        foreach (var (value, stale) in effects.Active(local, at, time)) uptime.Apply(value, 0, stale);
+    }
+    /// <summary>本机效果变化计入进行中的分段与定时测量的生效时长（测量只计窗口内的变化）。</summary>
+    private void TrackUptime(CombatEffectObservation value)
+    {
+        if (value.EntityKey != local) return;
+        if (encounter is { Final: false, Uptime: { } uptime } current) uptime.Apply(value, value.MonotonicMs - current.StartedMs);
+        if (measurement is { Final: false, Uptime: { } measured } window && value.MonotonicMs <= measurementEndMs)
+            measured.Apply(value, value.MonotonicMs - window.StartedMs);
     }
     private void CloseCore(string reason, DateTimeOffset at, double time)
     {
@@ -863,11 +878,12 @@ public sealed class CombatSession
     {
         var window = new EncounterState(id, owner, observationId, local,
             entities.GetValueOrDefault(local)?.DisplayName ?? local.RawInstanceId.ToString(), at, startMs, true,
-            settings.IncludeOwnedEntities, limits, null, healing, trackRolling: false, useCompleteWindowDps: true)
+            settings.IncludeOwnedEntities, limits, null, healing, trackRolling: false, useCompleteWindowDps: true, effectUptime: settings.SelfEffectsEnabled)
         { Record = new("timed-measurement", null, null, null), Boundary = "measurement-running" };
         window.BoundaryRevision = new(checked(++boundaryRevision));
         measurement = window; measurementPending = null; measurementEndMs = startMs + measurementDurationMs;
         foreach (var gap in gaps.Where(x => x.ToMs is null)) window.Gap(gap with { FromMs = 0 });
+        UptimeBaseline(window, at, startMs);
     }
     /// <summary>尚未公开的测量候选；宿主在任务锁内持久提交开始回执，失败时撤销候选。</summary>
     public sealed class MeasurementStartCandidate

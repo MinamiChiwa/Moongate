@@ -6,8 +6,8 @@ using static MabiTool.Desktop.Localization.UiText;
 namespace MabiTool.Desktop.Pages.Diagnostics;
 
 /// <summary>
-/// 导出排查包（需要 diagnostics.export）：范围是最近一次调试采集的会话或全部可见会话；导出文档含文字详情时，
-/// 在写出文件前提示。文档在内存中生成，用户在系统保存对话框里选择位置后才写盘。
+/// 导出排查包（需要 diagnostics.export）：范围是最近一次调试采集的会话，或全部可见会话中最近写入的至多 10 个；导出文档含文字详情时，
+/// 在写出文件前提示。文档在内存中生成，用户在系统保存对话框里选择位置后才写盘；没有包含的会话与失败原因写在结果文字里。
 /// </summary>
 public sealed class DiagnosticsExportSection : ObservableObject
 {
@@ -133,7 +133,7 @@ public sealed class DiagnosticsExportSection : ObservableObject
         busy = false;
         if (reply is not { Ok: true, Content: not null })
         {
-            message = DiagnosticsText.Error(reply.Message);
+            message = DiagnosticsText.ExportError(reply.Message);
             failed = true;
             Raise(string.Empty);
             (ExportCommand as RelayCommand)?.RaiseCanExecuteChanged();
@@ -146,17 +146,20 @@ public sealed class DiagnosticsExportSection : ObservableObject
         else await SaveAsync(reply);
     }
 
+    // 保存对话框与写入的任何失败都写在页面上（命令不等待这个任务，异常不能漏出去）；成功时附上没有包含的会话。
     private async Task SaveAsync(DiagnosticExportReply reply)
     {
         try
         {
             var name = FileSaver is null || reply.Content is null ? null : await FileSaver(reply.FileName, reply.Content);
-            message = name is null ? Pick("已取消保存，导出文件没有写出", "已取消儲存，匯出檔案沒有寫出") : Pick($"已保存：{name}", $"已儲存：{name}");
+            var notice = DiagnosticsText.OmissionNotice(reply.NotRequested, reply.Omitted);
+            message = name is null ? Pick("已取消保存，导出文件没有写出", "已取消儲存，匯出檔案沒有寫出")
+                : Pick($"已保存：{name}", $"已儲存：{name}") + (notice.Length == 0 ? string.Empty : Pick("。", "。") + notice);
             failed = false;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            message = Pick("保存失败：", "儲存失敗：") + Localization.CodeText.Error(exception);
+            message = Pick("保存失败：", "儲存失敗：") + Localization.CodeText.SaveError(exception);
             failed = true;
         }
         Raise(string.Empty);

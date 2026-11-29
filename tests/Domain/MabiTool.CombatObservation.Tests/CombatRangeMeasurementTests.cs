@@ -214,6 +214,40 @@ public sealed class CombatRangeMeasurementTests
         Assert.Equal("request.invalid", invalid.Code);
     }
 
+    // 整场范围的生效时长由各分段相加、占比按合计重算；保存的记录保留同一结果；有一段是没有生效时长的旧记录时整场为空。
+    [Fact]
+    public async Task WholeRangeAddsEffectUptimeAcrossSegmentsAndLegacySegmentsLeaveItEmpty()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        var buff = Effect(Self, 0, duration: EffectDurationKind.Infinite, ms: null) with { EffectId = new(300) };
+        await area.Commit(session, Frame(1, 0, [Hit("a1", 0, 100, Monster)], [buff], entities: Monsters));
+        await area.Commit(session, Frame(2, 2000, [Hit("a2", 2000, 100, Monster)], entities: Monsters));
+        Assert.True(session.Split(At.AddMilliseconds(2500), 2500));
+        // 第二段 5000–9000：常驻效果从分段起点生效到 6000 移除。
+        await area.Commit(session, Frame(3, 5000, [Hit("b1", 5000, 100, Twin)], entities: Monsters));
+        await area.Commit(session, Frame(4, 6000, effects: [buff with { Kind = CombatEffectChangeKind.Remove, MonotonicMs = 6000, ObservedAt = At.AddMilliseconds(6000) }],
+            entities: Monsters));
+        await area.Commit(session, Frame(5, 9000, [Hit("b2", 9000, 100, Twin)], entities: Monsters));
+        var observation = session.Capture().Workspace.Observation.Id;
+
+        var whole = area.History.QueryRange("client-a", false, new("observation", ObservationId: observation));
+        var uptime = whole.Result.EffectUptime!;
+        Assert.Equal((6000d, 6000d), (uptime.RangeMs, uptime.ObservedMs));
+        var effect = Assert.Single(uptime.Effects);
+        Assert.Equal((300UL, (double?)3000d, (double?)0.5), (effect.EffectId.Value, effect.ActiveMs, effect.Ratio));
+        var saved = await area.History.SaveRangeAsync("client-a", false, new(new("observation", ObservationId: observation), "效果"), "save-uptime");
+        Assert.Equal(Json(uptime), Json(saved.EffectUptime));
+        Assert.Equal(Json(uptime), Json(area.History.QueryRange("client-a", false, new("encounter", saved.Id)).Result.EffectUptime));
+
+        // 旧版本写下的分段没有生效时长：该段与整场都为空，不以 0 代替。
+        session.Apply(Frame(6, 10000, [Hit("b3", 10000, 100, Twin)], entities: Monsters));
+        var checkpoint = session.Capture();
+        var legacy = checkpoint with { Encounters = checkpoint.Encounters.Select(x => x with { EffectUptime = null }).ToArray() };
+        Assert.True(await area.History.SaveAsync(legacy)); session.Acknowledge(legacy);
+        Assert.Null(area.History.QueryRange("client-a", false, new("encounter", checkpoint.Workspace.Encounter!.Id)).Result.EffectUptime);
+        Assert.Null(area.History.QueryRange("client-a", false, new("observation", ObservationId: observation)).Result.EffectUptime);
+    }
+
     [Fact]
     public async Task ObservationRangesBeyondTheSegmentLimitRemainPartialWhenSavedAndReopened()
     {

@@ -244,7 +244,7 @@ public sealed partial class MainWindow : Window
     private GameConnectorModel? connector;
     private IInputElement? connectorRiskReturn;
 
-    // 游戏连接器弹出层从状态胶囊正下方展开，打开后焦点落在关闭按钮，关闭后回到胶囊；
+    // CLI 工具弹出层从状态胶囊正下方展开，打开后焦点落在关闭按钮，关闭后回到胶囊；
     // 风险确认窗口打开时焦点落在确认按钮，关闭后回到打开前的焦点。
     private void WatchConnector(GameConnectorModel model)
     {

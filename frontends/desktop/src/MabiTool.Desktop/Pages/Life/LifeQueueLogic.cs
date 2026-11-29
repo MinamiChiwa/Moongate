@@ -84,6 +84,8 @@ public static class LifeQueueLogic
         lines.Add(Pick($"整队花费上限：{Ceiling(snapshot)} {Currency(snapshot)}", $"整隊花費上限：{Ceiling(snapshot)} {Currency(snapshot)}"));
         lines.Add(Pick("执行会自动移动角色。", "執行會自動移動角色。"));
         lines.Add(Pick("遇到失败、阻塞或拒绝时整个队列暂停，不跳过、不自动重试；处理后点“继续”。", "遇到失敗、阻塞或拒絕時整個佇列暫停，不跳過、不自動重試；處理後點「繼續」。"));
+        if (pending.Any(x => x.Kind == "alter"))
+            lines.Add(Pick("加工设施槽位满时，这项加工等槽位空出，先执行后面的任务。", "加工設施槽位滿時，這項加工等槽位空出，先執行後面的任務。"));
         return lines;
     }
 
@@ -140,10 +142,33 @@ public static class LifeQueueLogic
             return Pick("正在立即执行一项任务", "正在立即執行一項任務");
         return queue.State.KnownValue switch
         {
-            LifeQueueState.Running => queue.PauseCode == "life.pauseRequested" ? Pick("这一次调用结束后暂停", "這一次呼叫結束後暫停") : Pick("执行中", "執行中"),
+            LifeQueueState.Running when queue.PauseCode == "life.pauseRequested" => Pick("这一次调用结束后暂停", "這一次呼叫結束後暫停"),
+            LifeQueueState.Running when queue.Waiting is { Code: "life.waitingActivity" } => Pick("等待活动空出", "等待活動空出"),
+            LifeQueueState.Running when queue.Waiting is not null => Pick("等待加工完成", "等待加工完成"),
+            LifeQueueState.Running => Pick("执行中", "執行中"),
             LifeQueueState.Paused => Pick("已暂停", "已暫停"),
             _ => Pending(snapshot).Count > 0 ? Pick("等待开始", "等待開始") : Pick("空闲", "空閒")
         };
+    }
+
+    /// <summary>
+    /// 等待加工完成时的说明：在等哪些设施、空出后自动领取还是等用户领取、预计何时重新读取，以及期间活动锁已释放；
+    /// 要执行时活动被占用则写明占用者。没有在等时为空。
+    /// </summary>
+    public static string WaitText(LifeSnapshot? snapshot)
+    {
+        if (snapshot?.Tasks is not { State.KnownValue: LifeQueueState.Running, Waiting: { } wait } queue) return string.Empty;
+        if (wait.Code == "life.waitingActivity")
+            return Pick($"可以继续了，正在等{LifeText.Owner(wait.Detail)}结束后接着执行。", $"可以繼續了，正在等{LifeText.Owner(wait.Detail)}結束後接著執行。");
+        var places = wait.Facilities.Count == 0 ? Pick("加工设施", "加工設施") : string.Join("、", wait.Facilities);
+        var then = queue.AutoCollect == false
+            ? Pick("你领取后接着排队", "你領取後接著排隊")
+            : Pick("有加工完成就自动领取并接着排队", "有加工完成就自動領取並接著排隊");
+        var when = wait.Until is { } until
+            ? Pick($"；约 {until.ToLocalTime():HH:mm} 重新读取", $"；約 {until.ToLocalTime():HH:mm} 重新讀取")
+            : string.Empty;
+        return Pick($"{places}槽位已满，{then}{when}。等待期间活动锁已释放，可以使用合奏、演奏、染色或专注钓鱼。",
+            $"{places}槽位已滿，{then}{when}。等待期間活動鎖已釋放，可以使用合奏、演奏、染色或專注釣魚。");
     }
 
     /// <summary>暂停原因（含 blocked 的界面种类）与停在哪一项；没有暂停时为空。</summary>
@@ -158,6 +183,7 @@ public static class LifeQueueLogic
         var task = queue.Tasks.FirstOrDefault(x => x.Id == queue.PauseTaskId);
         var where = task is null ? string.Empty
             : task.Kind == "gather" ? Pick($"（停在：{Title(task)}，{GatherProgress(task)}）", $"（停在：{Title(task)}，{GatherProgress(task)}）")
+            : task.Kind is "craft" or "collect" ? Pick($"（停在：{Title(task)}，{Done(task)}）", $"（停在：{Title(task)}，{Done(task)}）")
             : Pick($"（停在：{Title(task)}，已完成 {Done(task)}）", $"（停在：{Title(task)}，已完成 {Done(task)}）");
         var unknown = task?.StateUnknown == true ? Pick("；游戏里的结果未知，已重新读取", "；遊戲裡的結果未知，已重新讀取") : string.Empty;
         return reason + where + unknown;

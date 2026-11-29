@@ -38,6 +38,19 @@ public sealed class CaptureDiagnostics
     private long gapSceneResets;
     /// <summary>同一连接内的重组重置使战斗解析整体重置（重传内容不一致）；宿主侧对应分段以 stream-reset 结束。</summary>
     internal void GapSceneReset() => Interlocked.Increment(ref gapSceneResets);
+    private long midJoined, unseenConnections, rejectedStreams, evictedStreams, failovers, nonPrimaryDamage, remotePortsReplaced, handoffFallbacks;
+    /// <summary>确认为游戏流时交付的第一段不是 SYN（连接开头没有收到）。</summary>
+    internal void StreamMidJoined() => Interlocked.Increment(ref midJoined);
+    /// <summary>捕获开始后新列出的游戏进程连接满宽限期仍没有任何包到达任何已打开的设备。</summary>
+    internal void UnseenConnection() => Interlocked.Increment(ref unseenConnections);
+    internal void StreamRejected() => Interlocked.Increment(ref rejectedStreams);
+    internal void StreamEvicted() => Interlocked.Increment(ref evictedStreams);
+    internal void StreamFailover() => Interlocked.Increment(ref failovers);
+    /// <summary>不是战斗主连接的流解析出、因此未发布的伤害事件。</summary>
+    internal void NonPrimaryDamage(int count) => Interlocked.Add(ref nonPrimaryDamage, count);
+    internal void RemotePortReplaced() => Interlocked.Increment(ref remotePortsReplaced);
+    /// <summary>更换过滤器时另开句柄失败、退回原地更换（会清空该句柄内核缓冲里尚未读出的包）。</summary>
+    internal void HandoffFallback() => Interlocked.Increment(ref handoffFallbacks);
     internal void Rejected(string branch)
     {
         switch (branch)
@@ -81,6 +94,9 @@ public sealed class CaptureDiagnostics
                 stream.Types.ToDictionary(pair => pair.Key.ToString(CultureInfo.InvariantCulture), pair => new UInt64String(pair.Value), StringComparer.Ordinal),
                 new(stream.OtherFrames)),
             new(U(Interlocked.Read(ref prearmBuffered)), U(Interlocked.Read(ref prearmDelivered)), U(Interlocked.Read(ref prearmExpired)),
-                U(Interlocked.Read(ref prearmForeign)), U(Interlocked.Read(ref prearmBudget))), Volatile.Read(ref devices), Volatile.Read(ref read));
+                U(Interlocked.Read(ref prearmForeign)), U(Interlocked.Read(ref prearmBudget))), Volatile.Read(ref devices), Volatile.Read(ref read),
+            new(U(Interlocked.Read(ref midJoined)), U(Interlocked.Read(ref unseenConnections)), U(Interlocked.Read(ref rejectedStreams)),
+                U(Interlocked.Read(ref evictedStreams)), U(Interlocked.Read(ref failovers)), U(Interlocked.Read(ref nonPrimaryDamage)),
+                U(Interlocked.Read(ref remotePortsReplaced)), U(Interlocked.Read(ref handoffFallbacks))));
     }
 }

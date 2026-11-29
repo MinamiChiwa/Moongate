@@ -55,6 +55,13 @@ public static class InventoryEndpoints
         }).WithMetadata(InventoryApi.Snapshot);
         app.MapGet(InventoryApi.Resources.Path, (HttpContext context) => Results.Ok(Required<InventoryHistoryStore>(context).Resources()))
             .WithMetadata(InventoryApi.Resources);
+        app.MapGet(InventoryApi.Equipment.Path, (HttpContext context) =>
+        {
+            // 装备栏只读宿主内存：库存记下的装备槽加客户端文字表；文字表没读到时照常返回编号并写明原因。
+            var store = Required<InventoryHistoryStore>(context);
+            var (texts, reason) = context.RequestServices.GetService<EquipmentTextSource>()?.Current() ?? (null, "inventory.equipmentTextsUnavailable");
+            return Results.Ok(InventoryEquipmentMapper.Map(store.EquipmentState(), texts, reason, store.Revision));
+        }).WithMetadata(InventoryApi.Equipment);
         app.MapGet(InventoryApi.AccountResources.Path, (string id, HttpContext context) => Results.Ok(Required<InventoryHistoryStore>(context).Resources(id)))
             .WithMetadata(InventoryApi.AccountResources);
         app.MapGet(InventoryApi.Accounts.Path, (HttpContext context) => Results.Ok(Required<InventoryHistoryStore>(context).Accounts()))

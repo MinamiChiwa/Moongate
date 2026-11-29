@@ -156,6 +156,9 @@
         <Border x:Name="QueuePauseBanner" Classes="banner warning" IsVisible="{Binding HasQueuePause}">
           <TextBlock x:Name="QueuePauseText" Classes="note" TextWrapping="Wrap" Text="{Binding QueuePause}" />
         </Border>
+        <Border x:Name="QueueWaitBanner" Classes="banner" IsVisible="{Binding HasQueueWait}">
+          <TextBlock x:Name="QueueWaitText" Classes="note" TextWrapping="Wrap" Text="{Binding QueueWait}" />
+        </Border>
       </StackPanel>
 
       <ScrollViewer x:Name="PageScroller" controls:EdgeFade.IsEnabled="True" Margin="-14,0,-14,0"
@@ -365,7 +368,7 @@
           </controls:Card>
 
           <!-- 总队列：已安排的任务按顺序执行；可拖动排序、改数量、删除。开始、暂停/继续、停止当前、清空已完成在页面顶部。 -->
-          <controls:Card x:Name="QueueCard" CardId="queue" Title="{Binding QueueTitle}" Size="FullWidth" AllowedSizes="TwoByAuto">
+          <controls:Card x:Name="QueueCard" CardId="queue" Title="{Binding QueueTitle}" TitleTip="{Binding QueueTip}" Size="FullWidth" AllowedSizes="TwoByAuto">
             <controls:Card.Icon>
               <controls:IconTile Slot="life.queue" Fallback="队" Accent="{StaticResource LifeAccentBrush}" />
             </controls:Card.Icon>
@@ -452,6 +455,7 @@
                       <TextBlock Classes="name strong" TextWrapping="Wrap" Text="{Binding Name}" />
                       <TextBlock Classes="note" Classes.unconfirmed="{Binding StatusProblem}" TextWrapping="Wrap" Text="{Binding Status}" />
                       <TextBlock Classes="note" TextWrapping="Wrap" Text="{Binding Materials}" IsVisible="{Binding HasMaterials}" />
+                      <TextBlock Classes="note" TextWrapping="Wrap" Text="{Binding OverflowNote}" IsVisible="{Binding HasOverflowNote}" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0" VerticalAlignment="Center">
                       <TextBox Classes="field" Width="52" Text="{Binding CountText}" IsEnabled="{Binding CanAdd}" AutomationProperties.Name="{Binding Name}" />
@@ -482,6 +486,9 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          <CheckBox x:Name="SlotAutoCollectBox" IsChecked="{Binding SlotAutoCollect, Mode=TwoWay}" IsVisible="{Binding ShowSlotAutoCollect}">
+            <TextBlock TextWrapping="Wrap" Text="{Binding SlotAutoCollectText}" />
+          </CheckBox>
           <CheckBox x:Name="RememberBox" Content="{Binding RememberText}" IsChecked="{Binding ConfirmRemember, Mode=TwoWay}" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
             <Button x:Name="ConfirmCancelButton" Classes="chip" Content="{Binding ConfirmCancelText}" Command="{Binding CancelCommand}" />

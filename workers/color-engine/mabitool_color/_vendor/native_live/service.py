@@ -97,6 +97,15 @@ def unavailable_reason(error):
     return 'preparation'
 
 
+def baseline_failure(baseline):
+    """本局基线因连续读取失败而停止时的错误文字与细分原因：取最后一次读取错误，按准备失败的同一规则归类。"""
+    if baseline.get('stop_reason')!='read_failure_limit' or 'error' in baseline:return None,None
+    errors=baseline.get('errors') or []
+    if not errors:return None,None
+    last=errors[-1];message=str(last.get('message',''))
+    return str(last.get('type','Error'))+': '+message,unavailable_reason(ValueError(message))
+
+
 def preflight(pid,folder,*,check=lambda:None,hwnd=None):
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     backend=None;result=dict(actual_input_attempts=0,verified=False,accepted=False,server_confirmation_verified=False)
@@ -208,6 +217,8 @@ def run_native_search(owner,rules,*,mode='search',target=None,activate=False,ser
         if baseline['stop_reason']!='passive_baseline_collected':
             result['stop_reason']=baseline['stop_reason']
             if 'error' in baseline:result['error']=baseline['error']
+            error,reason=baseline_failure(baseline)
+            if error is not None:result.update(error=error,unavailable_reason=reason)
         else:
             check();session=(load_session if runtime is None else runtime.load_session)(baseline['capture']['capture_folder'])
             count=session_region_count(session)
@@ -237,6 +248,7 @@ def run_native_search(owner,rules,*,mode='search',target=None,activate=False,ser
             unavailable_reason=unavailable_reason(exc))
         if isinstance(exc,ProcessReadDenied):result['process_access']=exc.diagnostic
     except Exception as exc:result.update(stop_reason='internal_error',error=type(exc).__name__+': '+str(exc),
+                                         stop_detail='exception.'+type(exc).__name__[:50],
                                          error_traceback=traceback.format_exc())
     finally:
         if adapter is not None:

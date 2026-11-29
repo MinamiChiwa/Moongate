@@ -6,6 +6,7 @@ using MabiTool.Infrastructure;
 using MabiTool.ModuleSdk;
 using MabiTool.Modules.MusicLibrary.Application;
 using MabiTool.Providers.TwCli;
+using MabiTool.Providers.TwObservation.ItemCatalog;
 
 namespace MabiTool.Host.Life;
 
@@ -41,6 +42,9 @@ public sealed partial class LifeService : IDisposable
     private readonly HashSet<string> knownFishing = new(StringComparer.Ordinal);
     // 排队时游戏以 queue_full 拒绝的设施；重新读到配方后以配方的原因为准。
     private readonly HashSet<string> fullFacilities = new(StringComparer.Ordinal);
+    // 各设施的槽位数：排队被 queue_full 拒绝时读到的该设施项目数，之后读到更多项目时调高；只在同一游戏会话内有效。
+    private readonly Dictionary<string, int> slotCapacity = new(StringComparer.Ordinal);
+    private string? slotSession;
     private ulong revision;
     private LifeSectionStatus gatherStatus = NotRead, alterStatus = NotRead, worksStatus = NotRead, craftStatus = NotRead;
     private string? gatherQuery, alterQuery, craftQuery;
@@ -63,6 +67,7 @@ public sealed partial class LifeService : IDisposable
         leases = new(controls);
         Restore(this.store.Read());
         client.Changed += Bump;
+        connector.EmergencyStopped += OnEmergencyStop;
     }
 
     public static string ETag(LifeSnapshot value) => "\"life-" + value.BackendEpoch + "-" + value.Revision + "\"";
@@ -103,18 +108,48 @@ public sealed partial class LifeService : IDisposable
         }
     }
 
-    // 加工设施：配方归属的设施与加工队列里出现的设施，按先后去重；槽位已满取配方的 queue_full 或排队被 queue_full 拒绝。
+    // 加工设施：配方归属的设施与加工队列里出现的设施，按先后去重；槽位已满取配方的 queue_full、排队被 queue_full 拒绝或项目数达到记下的槽位数。
+    // 调用方持有 gate。
     private IReadOnlyList<LifeFacility> Facilities(IReadOnlyList<LifeAlterRecipe> recipes, LifeAlterQueue? works)
     {
         var names = new List<string>();
         foreach (var name in recipes.Select(x => x.Group).Concat(works?.Works.Select(x => x.Facility) ?? []))
             if (name is not null && !names.Contains(name, StringComparer.Ordinal)) names.Add(name);
+        var capacities = SlotCapacity();
         return names.Select(name =>
         {
-            var byRecipes = recipes.Any(x => x.Group == name && x.Reason == "queue_full");
-            var byExecute = fullFacilities.Contains(name);
-            return new LifeFacility(name, byRecipes || byExecute, byRecipes ? "recipes" : byExecute ? "execute" : null);
+            int? capacity = capacities.TryGetValue(name, out var value) ? value : null;
+            var source = FullSource(name, recipes.Any(x => x.Group == name && x.Reason == "queue_full"));
+            return new LifeFacility(name, source is not null, source, capacity);
         }).ToArray();
+    }
+
+    // 设施槽位已满的来源：recipes（配方报告 queue_full）、execute（排队被 queue_full 拒绝）、capacity（项目数达到记下的槽位数）；没满时为空。调用方持有 gate。
+    private string? FullSource(string facility, bool byRecipes) =>
+        byRecipes ? "recipes" : fullFacilities.Contains(facility) ? "execute"
+        : SlotCapacity().TryGetValue(facility, out var capacity) && WorksAt(facility) >= capacity ? "capacity" : null;
+
+    // 按客户端表归属判断配方是否报告该设施 queue_full。调用方持有 gate。
+    private bool RecipesFull(string facility, (OpenEnum<LifeClientState> State, string? Reason, LifeClientTables? Tables) source) =>
+        alterRecipes.Any(item => item.Reason == "queue_full" && LifeClassifier.Alter(source.State, source.Reason, source.Tables, item.Name).Group == facility);
+
+    /// <summary>当前游戏会话记下的槽位数；绑定的游戏会话变了就清空。调用方持有 gate。</summary>
+    private Dictionary<string, int> SlotCapacity()
+    {
+        var session = controls.Bindings.Current?.Session.Id;
+        if (!string.Equals(session, slotSession, StringComparison.Ordinal)) { slotCapacity.Clear(); slotSession = session; }
+        return slotCapacity;
+    }
+
+    /// <summary>加工队列里该设施的项目数（已完成的项目领取前也占槽位）。调用方持有 gate。</summary>
+    private int WorksAt(string facility) => queue?.Works.Count(x => string.Equals(x.Facility, facility, StringComparison.Ordinal)) ?? 0;
+
+    // 读到的项目数多于记下的槽位数（设施升级等）时调高。调用方持有 gate。
+    private void RaiseCapacities()
+    {
+        var capacities = SlotCapacity();
+        foreach (var facility in capacities.Keys.ToArray())
+            if (WorksAt(facility) > capacities[facility]) capacities[facility] = WorksAt(facility);
     }
 
     private static IReadOnlyList<LifeMaterial> Materials(IReadOnlyList<TwCliMaterial> list) => list.Select(item => new LifeMaterial(item.Name, Int(item.Required), Int(item.Owned))).ToArray();
@@ -195,7 +230,7 @@ public sealed partial class LifeService : IDisposable
                     case "alter":
                         Apply(section, await life.ReadAlterablesAsync(alterQuery, ct).ConfigureAwait(false), value => { alterRecipes = value; fullFacilities.Clear(); }, () => alterRecipes = []);
                         break;
-                    case "works": Apply(section, await life.ReadWorksAsync(ct).ConfigureAwait(false), value => queue = value, () => queue = null); break;
+                    case "works": Apply(section, await life.ReadWorksAsync(ct).ConfigureAwait(false), value => { queue = value; RaiseCapacities(); }, () => queue = null); break;
                     case "craft": Apply(section, await life.ReadCraftablesAsync(craftQuery, ct).ConfigureAwait(false), value => crafts = value, () => crafts = null); break;
                 }
             }
@@ -259,6 +294,7 @@ public sealed partial class LifeService : IDisposable
         Runner? current;
         lock (gate) { if (disposed) return; disposed = true; current = runner; }
         client.Changed -= Bump;
+        connector.EmergencyStopped -= OnEmergencyStop;
         if (current is not null)
         {
             current.Cancellation.Cancel();

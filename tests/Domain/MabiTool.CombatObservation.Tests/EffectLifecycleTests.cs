@@ -1,4 +1,6 @@
 using MabiTool.Contracts;
+using MabiTool.Modules.CombatObservation.Application;
+using MabiTool.Modules.CombatObservation.Domain;
 using Xunit;
 using static MabiTool.CombatObservation.Tests.CombatSessionTests;
 
@@ -57,5 +59,54 @@ public sealed class EffectLifecycleTests
         Assert.Equal(EffectPresence.OutOfScope, Assert.Single(Assert.Single(checkpoint.Effects, x => x.Snapshot.EntityKey == Monster).Views).Instance.Presence.KnownValue);
         Assert.Equal(ObservationQuality.Partial, checkpoint.Workspace.Encounter!.Summary.Quality.KnownValue);
         Assert.Equal(2100, checkpoint.Workspace.Encounter.Gaps[0].ToMs);
+    }
+
+    private sealed class Polarities : ICombatNameResolver
+    {
+        public CombatResolvedName Resolve(string kind, uint sheetId) => new(kind, new(sheetId), "效果" + sheetId, CombatNames.Resolved);
+        public string? EffectPolarity(uint sheetId) => sheetId == 700 ? "debuff" : "buff";
+    }
+
+    // 生效时长按效果编号合并实例并裁到分段内：分段前已生效的从分段起点算，缺口时段从分子与分母扣除，
+    // 时长未知且未移除、或缺口后没有再观测到的基线实例为未知。
+    [Fact]
+    public void SelfEffectUptimeMergesInstancesClipsToTheSegmentAndKeepsUnreliableTimesUnknown()
+    {
+        var session = Session(); var other = Self with { RawInstanceId = new(80) };
+        CombatEffectObservation Buff(ulong id, double mono, CombatEffectChangeKind kind = CombatEffectChangeKind.Apply, ulong instance = 200,
+            EntityKey? caster = null, EffectDurationKind duration = EffectDurationKind.Finite, double? ms = 1000) =>
+            Effect(Self, mono, kind, instance, caster, duration, ms) with { EffectId = new(id) };
+        // 300（10 秒）与时长未知的 400 在分段开始（1000）前已生效。
+        session.Apply(Frame(1, 0, effects: [Buff(300, 0, ms: 10000), Buff(400, 0, duration: EffectDurationKind.Unknown, ms: null)]));
+        session.Apply(Frame(2, 1000, [Damage("a", 1000)]));
+        // 500 两个施放者的实例重叠、其中一个刷新：并集 2000–7000；600 常驻。
+        session.Apply(Frame(3, 2000, effects: [Buff(500, 2000, caster: Self, ms: 3000), Buff(600, 2000, duration: EffectDurationKind.Infinite, ms: null)]));
+        session.Apply(Frame(4, 3000, effects: [Buff(500, 3000, instance: 201, caster: other, ms: 4000)]));
+        session.Apply(Frame(5, 4000, effects: [Buff(500, 4000, CombatEffectChangeKind.Refresh, caster: Self, ms: 1000)]));
+        session.Apply(Frame(6, 6000, gaps: [new("combat.captureDrops", 5000, 6000, new(1))]));
+        session.Apply(Frame(7, 8000, [Damage("b", 8000)], [Buff(400, 8000, CombatEffectChangeKind.Remove, duration: EffectDurationKind.Unknown, ms: null)]));
+        session.Apply(Frame(8, 9000, effects: [Buff(700, 9000, duration: EffectDurationKind.Unknown, ms: null)]));
+        session.Tick(At.AddMilliseconds(12000), 12000);
+        var encounter = session.Capture().Workspace.Encounter!;
+        var uptime = encounter.EffectUptime!;
+        // 分段 1000–12000，缺口 5000–6000：统计时长 11000，可观测 10000。
+        Assert.Equal((11000d, 10000d), (uptime.RangeMs, uptime.ObservedMs));
+        Assert.Contains("combat.captureDrops", uptime.Reasons);
+        Assert.Equal([(300UL, (double?)8000d, (double?)0.8), (400UL, 6000d, 0.6), (500UL, 4000d, 0.4), (600UL, 9000d, 0.9), (700UL, null, null)],
+            uptime.Effects.Select(x => (x.EffectId.Value, x.ActiveMs, x.Ratio)));
+        Assert.Equal("effect-end-unknown", uptime.Effects.Single(x => x.EffectId.Value == 700).Reason);
+        var projected = CombatNameProjection.Project(encounter, new Polarities()).EffectUptime!.Effects;
+        Assert.Equal(("效果300", "buff"), (projected[0].ResolvedName!.Text, projected[0].Polarity));
+        Assert.Equal("debuff", projected.Single(x => x.EffectId.Value == 700).Polarity);
+
+        // 缺口使仍在生效的实例过期：下一段开始时 600 待再次观测到才计入（刷新后从起点算），700 一直没有再观测到。
+        Assert.True(session.Split(At.AddMilliseconds(12000), 12000));
+        session.Apply(Frame(9, 13000, gaps: [new("combat.captureDrops", 13000, 13000, new(1))]));
+        session.Apply(Frame(10, 14000, [Damage("c", 14000)]));
+        session.Apply(Frame(11, 15000, effects: [Buff(600, 15000, CombatEffectChangeKind.Refresh, duration: EffectDurationKind.Infinite, ms: null)]));
+        session.Tick(At.AddMilliseconds(16000), 16000);
+        var next = session.Capture().Workspace.Encounter!.EffectUptime!;
+        Assert.Equal([(600UL, (double?)2000d, (double?)1d, (string?)null), (700UL, null, null, "effect-start-unknown")],
+            next.Effects.Select(x => (x.EffectId.Value, x.ActiveMs, x.Ratio, x.Reason)));
     }
 }

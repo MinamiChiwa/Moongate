@@ -114,6 +114,23 @@ public sealed class ObservationWorkerTests
         else { Assert.Equal("result", result.Kind); Assert.Equal(JsonValueKind.Array, result.Payload.GetProperty("channels").ValueKind); }
         Assert.Empty(Directory.GetFiles(area.Root, "capture-start-*"));
     }
+    [Fact]
+    public void CaptureJudgesTheGameProcessByTheHandleHeldSinceOpen()
+    {
+        // 捕获每 500 ms 的例行检查按打开时持有的进程句柄判断游戏进程是否在运行：运行期间为真，进程结束后为假。
+        // 刚创建、加载器还没登记完模块的进程读主模块会得到空（本用例先前在创建后约 12 ms 打开即如此），因此等子进程输出第一行再打开。
+        using var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-n 30 127.0.0.1")
+            { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true })!;
+        try
+        {
+            Assert.NotNull(child.StandardOutput.ReadLine());
+            using var game = SelectedGameProcess.Open(child.Id, new DateTimeOffset(child.StartTime.ToUniversalTime()));
+            Assert.True(SelectedGameProcess.IsRunning(game));
+            child.Kill(); child.WaitForExit();
+            Assert.False(SelectedGameProcess.IsRunning(game));
+        }
+        finally { if (!child.HasExited) { child.Kill(); child.WaitForExit(); } }
+    }
     private static WorkerRequest Request()
     {
         using var process = Process.GetCurrentProcess();

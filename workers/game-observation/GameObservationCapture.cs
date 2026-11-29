@@ -93,6 +93,16 @@ internal static partial class CaptureChannels
             .Concat(devices.Skip(MaximumDevices).Take(MaximumDevices).Select(device => new CaptureDeviceCounters(NpcapObservationSource.ChannelId(device.Name),
                 device.Kind, -1, false, "limit", false, new(0), new(0), new(0), new(0)))).ToArray());
         int ReadTap(int index, DeviceTap tap) => CaptureChannels.ReadTap(index, tap, context, pipeline);
+        // 关闭或原地更换句柄前读出它自上次检查以来的驱动丢包：之后计数随新句柄（或 Npcap 原地更换后的清零）从零开始，不读就漏记；
+        // 原先原地更换后基准不归零，下一次检查按回绕差记入约 42 亿个丢包并重置该设备上的流。返回丢包是否增加。
+        bool RecordDrops(DeviceTap tap)
+        {
+            if (!tap.Open || pcap_stats(tap.Handle, out var stats) != 0) return false;
+            var drops = unchecked(stats.Dropped + stats.InterfaceDropped);
+            if (drops == tap.Drops) return false;
+            context.Diagnostics.DriverDrops(tap.Drops, drops); tap.Drops = drops;
+            return true;
+        }
         void Housekeeping(double now)
         {
             if (!SelectedGameProcess.IsRunning(game)) throw new CaptureFaultException("capture.processExited");
@@ -108,8 +118,18 @@ internal static partial class CaptureChannels
                     if (!tap.Open) continue;
                     if (filter is null) { if (!Apply(tap.Handle, next)) tap.Fail("filter"); continue; }
                     var (fresh, readEvent) = OpenHandle(tap, next, config);
-                    if (fresh == 0) { if (!Apply(tap.Handle, next)) tap.Fail("filter"); continue; }
-                    for (var round = 0; round < 64 && ReadTap(index, tap) == 200; round++) { }
+                    // 另开失败时原地更换：先读空旧句柄（原地更换会清空内核缓冲里尚未读出的包），丢包计数随之清零，基准归零。
+                    for (var round = 0; round < 64 && tap.Open && ReadTap(index, tap) == 200; round++) { }
+                    var dropped = RecordDrops(tap);
+                    if (fresh == 0)
+                    {
+                        // 没有重叠的新句柄：与例行丢包检查一样重置以该设备为主来源的流。
+                        context.Diagnostics.HandoffFallback();
+                        if (dropped) pipeline.DeviceDropped(index);
+                        if (!tap.Open) continue;
+                        if (Apply(tap.Handle, next)) tap.Drops = 0; else tap.Fail("filter");
+                        continue;
+                    }
                     tap.Swap(fresh, readEvent);
                 }
                 filter = next;

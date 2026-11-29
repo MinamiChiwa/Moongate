@@ -149,8 +149,12 @@ public sealed partial class SampleBackend
         DiagnosticExports.Add((scope, captureSessionId));
         progress?.Report(1);
         var detail = scope == DiagnosticExportScope.LatestCapture ? SampleCapture?.IncludeDetail == true : AllSessionsContainDetail;
+        // 与实际后端相同：导出文档是 gzip 压缩的 JSON。
         var document = $"{{\"schemaVersion\":2,\"containsDetail\":{(detail ? "true" : "false")},\"sessions\":[]}}";
-        return Task.FromResult(new DiagnosticExportReply(true, string.Empty, Encoding.UTF8.GetBytes(document), detail,
-            "moongate-diagnostics-sample.json"));
+        using var packed = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Fastest, true))
+            gzip.Write(Encoding.UTF8.GetBytes(document));
+        return Task.FromResult(new DiagnosticExportReply(true, string.Empty, packed.ToArray(), detail,
+            "moongate-diagnostics-sample.json.gz"));
     }
 }

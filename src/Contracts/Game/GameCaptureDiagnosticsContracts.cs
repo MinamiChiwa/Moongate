@@ -11,7 +11,8 @@ public sealed record ObservationCaptureCounters(int SchemaVersion, CaptureConnec
     CapturePacketCounters Packets, CaptureQueueCounters Queues, CaptureReassemblyCounters Reassembly, CaptureFrameCounters Frames,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CapturePrearmCounters? Prearm = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CaptureDeviceCounters>? Devices = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CaptureReadCounters? Read = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CaptureReadCounters? Read = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CaptureStreamCounters? Streams = null)
 {
     /// <summary>读取方式的固定码。</summary>
     public static IReadOnlySet<string> ReadModes { get; } = new HashSet<string>(StringComparer.Ordinal) { "immediate", "poll", "minToCopy" };
@@ -96,3 +97,15 @@ public sealed record CaptureReadCounters(string Mode, bool Fallback, int Coalesc
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CapturePrearmCounters(UInt64String Buffered, UInt64String Delivered, UInt64String Expired,
     UInt64String Foreign, UInt64String Budget);
+/// <summary>连接切换（进图、换频道换用新连接）的累计计数；可省略（旧 Worker）。只含次数，不含地址、端口与载荷。</summary>
+/// <param name="MidJoined">确认为游戏流时第一段不是 SYN（连接开头没有收到），含捕获开始时已建立的连接。</param>
+/// <param name="Unseen">捕获开始后新列出的游戏进程连接，列出满 5 秒仍没有任何包到达任何已打开的设备。</param>
+/// <param name="Rejected">累计 512 KiB 或 2048 段仍不能按游戏帧头确认、判为非游戏流的流（含游戏进程的 TLS 连接）。</param>
+/// <param name="Evicted">同时保留的流已满而让出的流。</param>
+/// <param name="Failovers">同一条流改由另一张设备接续。</param>
+/// <param name="NonPrimaryDamage">不是战斗主连接（没有个人数据或补足身份的初始化时点，或较新的连接已初始化）的流解析出而未发布的伤害事件。</param>
+/// <param name="RemotePortsReplaced">预缓冲远端端口已满时被新确认的端口替换。</param>
+/// <param name="HandoffFallbacks">更换过滤器时另开句柄失败而原地更换。</param>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CaptureStreamCounters(UInt64String MidJoined, UInt64String Unseen, UInt64String Rejected, UInt64String Evicted,
+    UInt64String Failovers, UInt64String NonPrimaryDamage, UInt64String RemotePortsReplaced, UInt64String HandoffFallbacks);

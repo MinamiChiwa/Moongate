@@ -161,7 +161,7 @@ public sealed class MusicListsTests
     {
         MusicOwnedSync Owned(MusicOwnedSyncStatus status, string? reason, int skipped) => new("e", status, reason, "K", 3, skipped, 0, true, null);
         var withoutList = LiveBackend.MusicSourceLine(3, null, null, null, Owned(MusicOwnedSyncStatus.Synced, null, 2));
-        Assert.Equal("3 张乐谱，正在从游戏同步；背包里另有 2 张游戏提供的乐谱，经游戏连接器同步后显示", withoutList);
+        Assert.Equal("3 张乐谱，正在从游戏同步；背包里另有 2 张游戏提供的乐谱，经 CLI 工具同步后显示", withoutList);
         // 游戏列表已同步：背包里的游戏乐谱由列表提供，不再提示。
         Assert.Equal("3 张乐谱，已同步", LiveBackend.MusicSourceLine(3, null, "complete", null, Owned(MusicOwnedSyncStatus.Synced, null, 2)));
         // 没有被跳过的游戏乐谱：状态行与不带抓包同步时相同。

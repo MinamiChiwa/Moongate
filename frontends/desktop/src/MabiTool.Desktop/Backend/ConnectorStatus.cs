@@ -3,14 +3,14 @@ using MabiTool.Desktop.Localization;
 
 namespace MabiTool.Desktop.Backend;
 
-/// <summary>游戏连接器的状态，对应契约 <see cref="GameConnectorStatus"/>；<see cref="Unknown"/> 表示没有读到快照或后端给出了未收录的取值。</summary>
+/// <summary>CLI 工具的状态，对应契约 <see cref="GameConnectorStatus"/>；<see cref="Unknown"/> 表示没有读到快照或后端给出了未收录的取值。</summary>
 public enum ConnectorState { Unknown, Checking, Unavailable, Disabled, GameNotRunning, Connected, Expired }
 
-/// <summary>连接器快照的读取情况：桌面没连上后端、已连上但还没读到、后端没有这个接口（旧宿主）、已读到。</summary>
+/// <summary>CLI 工具快照的读取情况：桌面没连上后端、已连上但还没读到、后端没有这个接口（旧宿主）、已读到。</summary>
 public enum ConnectorRead { Offline, NotRead, Unsupported, Loaded }
 
 /// <summary>
-/// 游戏连接器（台服游戏自带的命令行工具）的当前状态：只含事实，文字由 <see cref="ConnectorText"/> 按界面语言生成。
+/// CLI 工具（台服游戏自带的命令行工具）的当前状态：只含事实，文字由 <see cref="ConnectorText"/> 按界面语言生成。
 /// 状态胶囊、弹出层与设置页卡片读同一份。<see cref="PreferenceEnabled"/> 是台服客户端偏好里的开关，未读到为空；
 /// 命令行文件的来源、核对结果与目录来源为空表示后端给出了未收录的取值。
 /// </summary>
@@ -24,10 +24,10 @@ public sealed record GameConnectorView(ConnectorRead Read, ConnectorState State,
     public static GameConnectorView Offline { get; } = new(ConnectorRead.Offline, ConnectorState.Unknown, string.Empty, null, false,
         null, null, null, false, false, null, null, null, false, null, false, null, false, null, false, false, 0);
 
-    /// <summary>已连上后端，连接器快照尚未读到（或读取失败）。</summary>
+    /// <summary>已连上后端，CLI 工具快照尚未读到（或读取失败）。</summary>
     public static GameConnectorView NotRead { get; } = Offline with { Read = ConnectorRead.NotRead };
 
-    /// <summary>后端没有提供连接器接口。</summary>
+    /// <summary>后端没有提供 CLI 工具接口。</summary>
     public static GameConnectorView Unsupported { get; } = Offline with { Read = ConnectorRead.Unsupported };
 
     public static GameConnectorView From(GameConnectorSnapshot snapshot) => new(ConnectorRead.Loaded,
@@ -71,7 +71,7 @@ public sealed record GameConnectorView(ConnectorRead Read, ConnectorState State,
     public bool CanToggle => Enabled ? CanDisableNow : CanEnableNow;
 }
 
-/// <summary>游戏连接器的界面文字：胶囊约 6 字，状态说明约 16 字，提示约 20 字；原因码经共用映射换成中文，不出现英文代码。</summary>
+/// <summary>CLI 工具的界面文字：胶囊约 6 字，状态说明约 16 字，提示约 20 字；原因码经共用映射换成中文，不出现英文代码。</summary>
 public static class ConnectorText
 {
     private static string Pick(string simplified, string traditional) => UiText.Pick(simplified, traditional);
@@ -93,18 +93,18 @@ public static class ConnectorText
     public static string Line(GameConnectorView view) => view.Read switch
     {
         ConnectorRead.Offline => Pick("未连接后端", "未連接後端"),
-        ConnectorRead.Unsupported => Pick("后端没有提供游戏连接器", "後端沒有提供遊戲連接器"),
-        ConnectorRead.NotRead => Pick("未读取连接器状态", "未讀取連接器狀態"),
+        ConnectorRead.Unsupported => Pick("后端没有提供 CLI 工具", "後端沒有提供 CLI 工具"),
+        ConnectorRead.NotRead => Pick("未读取 CLI 工具状态", "未讀取 CLI 工具狀態"),
         _ => view.State switch
         {
-            ConnectorState.Disabled => Pick("游戏连接器未启用", "遊戲連接器未啟用"),
+            ConnectorState.Disabled => Pick("CLI 工具未启用", "CLI 工具未啟用"),
             ConnectorState.Connected => Pick("已连接游戏", "已連接遊戲"),
-            ConnectorState.Expired => Pick("连接器已失效", "連接器已失效"),
+            ConnectorState.Expired => Pick("CLI 工具已失效", "CLI 工具已失效"),
             ConnectorState.GameNotRunning => Pick("已启用，游戏未运行", "已啟用，遊戲未執行"),
             ConnectorState.Checking when view.Reason == "gameCli.gameStarting" => Pick("游戏启动中，进入游戏后连接", "遊戲啟動中，進入遊戲後連線"),
-            ConnectorState.Checking => Pick("正在检测连接器", "正在檢測連接器"),
-            ConnectorState.Unavailable => view.Reason.Length > 0 ? CodeText.Reason(view.Reason) : Pick("游戏连接器不可用", "遊戲連接器不可用"),
-            _ => Pick("未读取连接器状态", "未讀取連接器狀態")
+            ConnectorState.Checking => Pick("正在检测 CLI 工具", "正在檢測 CLI 工具"),
+            ConnectorState.Unavailable => view.Reason.Length > 0 ? CodeText.Reason(view.Reason) : Pick("CLI 工具不可用", "CLI 工具不可用"),
+            _ => Pick("未读取 CLI 工具状态", "未讀取 CLI 工具狀態")
         }
     };
 
@@ -117,7 +117,7 @@ public static class ConnectorText
             return view.State == ConnectorState.Expired
                 ? Pick("正常退出游戏后重新启用", "正常退出遊戲後重新啟用")
                 : Pick("游戏运行中，修改前请先正常退出游戏", "遊戲執行中，修改前請先正常退出遊戲");
-        // 命令行文件缺失或与已核对的版本不符时，无论连接器处于哪种状态，先说明这个文件的问题。
+        // 命令行文件缺失或与已核对的版本不符时，无论 CLI 工具处于哪种状态，先说明这个文件的问题。
         if (view.State != ConnectorState.Connected)
         {
             if (view.CliState == GameConnectorCliFileState.Missing || view.Reason == "gameCli.cliMissing")
@@ -215,24 +215,24 @@ public static class ConnectorText
     public static string Done(string action) => action switch
     {
         "enable" => Pick("已启用，请从 Nexon Launcher 重新启动台服并进入角色", "已啟用，請從 Nexon Launcher 重新啟動台服並進入角色"),
-        "disable" => Pick("已关闭游戏连接器", "已關閉遊戲連接器"),
+        "disable" => Pick("已关闭 CLI 工具", "已關閉 CLI 工具"),
         "restore" => Pick("已恢复原设置", "已還原原設定"),
         "set-directory" => Pick("已更新游戏目录", "已更新遊戲目錄"),
         _ => Pick("已刷新", "已重新整理")
     };
 
     /// <summary>能力不可用说明后面指向状态胶囊的一句。</summary>
-    public static string Pointer => Pick("（点左上角“游戏连接器”查看）", "（點左上角「遊戲連接器」查看）");
+    public static string Pointer => Pick("（点左上角“CLI 工具”查看）", "（點左上角「CLI 工具」查看）");
 }
 
-/// <summary>乐谱能否经连接器在游戏里演奏：可演奏、玩家自制（不在游戏提供的乐谱列表里）、未知。</summary>
+/// <summary>乐谱能否经 CLI 工具在游戏里演奏：可演奏、玩家自制（不在游戏提供的乐谱列表里）、未知。</summary>
 public enum ScoreSupportState { Supported, UserComposed, Unknown }
 
-/// <summary>某张乐谱的可演奏性与后端给出的原因；连接器未连接或乐谱列表尚未取得时为未知，不因此停用按钮。</summary>
+/// <summary>某张乐谱的可演奏性与后端给出的原因；CLI 工具未连接或乐谱列表尚未取得时为未知，不因此停用按钮。</summary>
 public sealed record ScoreSupportView(ScoreSupportState State, string? Reason = null)
 {
     public static ScoreSupportView Unknown { get; } = new(ScoreSupportState.Unknown);
 
     /// <summary>玩家自制乐谱的“开始演奏”按钮停用时的悬浮提示。</summary>
-    public static string UserComposedTip => UiText.Pick("台服连接器不支持播放玩家自制乐谱", "台服連接器不支援播放玩家自製樂譜");
+    public static string UserComposedTip => UiText.Pick("CLI 工具不支持播放玩家自制乐谱", "CLI 工具不支援播放玩家自製樂譜");
 }

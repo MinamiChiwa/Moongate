@@ -191,5 +191,13 @@ public sealed class PackagedHostTests
         Assert.Contains(HostStartupReport.Reasons.ProtectedLocation, exported);
         Assert.Contains("%USERPROFILE%", exported);
         Assert.DoesNotContain(Environment.UserName, exported, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("运行时长：2.0 秒", exported);
+
+        // 仍在运行的宿主按启动到导出的时长写，并注明“至导出时”。
+        var running = new HostLaunchRecord(DateTimeOffset.Now.AddSeconds(-90));
+        var live = StartupRecordExport.Compose(running.StartedAt.AddSeconds(90), [running], Path.Combine(profile, "Moongate", "userdata"),
+            Path.Combine(profile, "Moongate", "components", "desktop"), null);
+        Assert.Contains("退出码：仍在运行", live);
+        Assert.Contains("运行时长：90.0 秒（至导出时）", live);
     }
 }

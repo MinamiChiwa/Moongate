@@ -131,7 +131,7 @@ public sealed record MarketCost(int Quantity, double PricedSubtotal, int PricedC
 /// <summary>交易所查价的界面文字：原因（带交易所语境）、价格格式与取价时刻标注。</summary>
 public static class MarketText
 {
-    /// <summary>原因码换成交易所语境下的一句中文；没有交易所专属说法的码交给共用映射（连接器原因后面指向“游戏连接器”胶囊）。</summary>
+    /// <summary>原因码换成交易所语境下的一句中文；没有交易所专属说法的码交给共用映射（CLI 工具原因后面指向“CLI 工具”胶囊）。</summary>
     public static string Reason(string? code) => code switch
     {
         null or "" => string.Empty,

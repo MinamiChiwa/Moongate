@@ -58,7 +58,7 @@
   <Style Selector="ItemsControl">
     <Setter Property="ClipToBounds" Value="False" />
   </Style>
-  <!-- 用户控件只是内容的组合，同样不裁切：右端或下端贴边的按钮（游戏连接器卡片里的“更改”）悬停放大后不被切掉。 -->
+  <!-- 用户控件只是内容的组合，同样不裁切：右端或下端贴边的按钮（CLI 工具卡片里的“更改”）悬停放大后不被切掉。 -->
   <Style Selector=":is(UserControl)">
     <Setter Property="ClipToBounds" Value="False" />
   </Style>

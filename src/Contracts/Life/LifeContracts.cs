@@ -88,25 +88,35 @@ public enum LifeTaskState { Pending, Running, Completed, Failed, Stopped }
 /// <c>Done</c> 是已完成的部分：采集为按每次调用返回的 <c>gained</c> 累计的已采集数量（可能超过 <c>Count</c>），加工为已排队的项数，
 /// 制作与领取完成时等于 <c>Count</c>；<c>LastCode</c>／<c>LastDetail</c> 是最近一次停止或失败的原因；
 /// <c>StateUnknown</c> 为真表示最近一次执行被中断或宿主重启时正在执行，游戏里的结果未知。<c>Immediate</c> 表示立即执行的单项。
-/// <c>Results</c> 只保留最近几次调用。
+/// <c>Results</c> 只保留最近几次调用。<c>WaitingSlot</c> 为真表示队列运行中这项加工的设施槽位已满，等空出后再排（只在运行中给出）。
 /// </summary>
 public sealed record LifeTask(string Id, string Kind, string Target, string? Facility, int? Variant, int Count, int Done,
     OpenEnum<LifeTaskState> State, bool Immediate, string? LastCode, string? LastDetail, bool StateUnknown,
-    DateTimeOffset AddedAt, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, IReadOnlyList<LifeRoundResult> Results);
+    DateTimeOffset AddedAt, DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, IReadOnlyList<LifeRoundResult> Results, bool WaitingSlot = false);
 
 /// <summary>
 /// 宿主维护的总队列。<c>PauseCode</c>／<c>PauseDetail</c> 是暂停原因（游戏原因经 gameCli 前缀规范化，本地原因用 life 前缀），
 /// <c>PauseTaskId</c> 是停在的那一项；<c>CurrentTaskId</c> 是正在执行的一项。花费：<c>ApprovedCost</c> 是本次运行已确认的上限，
 /// <c>EstimatedSpent</c> 是按目录单价累计的预计花费，<c>CostCurrency</c> 是货币名；<c>Capacity</c> 是待执行任务的上限。
+/// <c>Waiting</c> 不为空表示队列在运行但只剩等待槽位的加工，正在等加工完成（此时没有当前任务、活动锁已释放）；
+/// <c>AutoCollect</c> 是本次运行的“槽位满时完成后自动领取”，队列没有运行时为空。
 /// </summary>
 public sealed record LifeTaskQueue(UInt64String Revision, OpenEnum<LifeQueueState> State, string? PauseCode, string? PauseDetail, string? PauseTaskId,
-    string? CurrentTaskId, int? ApprovedCost, int? EstimatedSpent, string? CostCurrency, int Capacity, IReadOnlyList<LifeTask> Tasks);
+    string? CurrentTaskId, int? ApprovedCost, int? EstimatedSpent, string? CostCurrency, int Capacity, IReadOnlyList<LifeTask> Tasks,
+    LifeQueueWait? Waiting = null, bool? AutoCollect = null);
+
+/// <summary>
+/// 队列等待加工完成：<c>Code</c> 为 <c>life.waitingSlot</c>（等设施空出槽位，<c>Until</c> 是预计重读的时刻）或 <c>life.waitingActivity</c>
+/// （要执行时活动锁被占用，<c>Detail</c> 是占用者）；<c>Facilities</c> 是在等的设施。
+/// </summary>
+public sealed record LifeQueueWait(string Code, string? Detail, DateTimeOffset? Until, IReadOnlyList<string> Facilities);
 
 /// <summary>
 /// 加工设施的槽位情况。<c>QueueFull</c> 为真表示游戏报告槽位已满（配方读取的 <c>queue_full</c> 或排队被 <c>queue_full</c> 拒绝），
-/// 原因见 <c>QueueFullSource</c>（<c>recipes</c> 或 <c>execute</c>）。命令行不提供设施等级与槽位数，契约里不给出。
+/// 原因见 <c>QueueFullSource</c>（<c>recipes</c>、<c>execute</c> 或 <c>capacity</c>：项目数达到记下的槽位数）。命令行不提供设施等级与槽位数；
+/// <c>SlotCapacity</c> 是排队被 <c>queue_full</c> 拒绝时读到的该设施项目数（本次游戏会话内记下），没有记下时为空。
 /// </summary>
-public sealed record LifeFacility(string Name, bool QueueFull, string? QueueFullSource);
+public sealed record LifeFacility(string Name, bool QueueFull, string? QueueFullSource, int? SlotCapacity = null);
 
 /// <summary>读取请求：<c>Section</c> 为 <c>gather</c>、<c>alter</c>（配方）、<c>works</c>（加工队列）、<c>craft</c> 或 <c>all</c>；<c>Query</c> 是纯文本筛选，对 works 无效。</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -135,9 +145,10 @@ public sealed record LifeTaskUpdateRequest(UInt64String ExpectedRevision, int? C
 /// <summary>
 /// 队列命令：<c>start</c>（开始或继续，须带确认框显示的整队花费上限 <c>ExpectedCostCeiling</c>，目录没有写明花费时为空）、<c>pause</c>（当前一轮结束后暂停）、
 /// <c>stop-current</c>（中断当前任务的命令并暂停）、<c>clear-finished</c>（移除已完成与已结束的记录）。
+/// <c>AutoCollect</c> 只用于 <c>start</c>：槽位满时等加工完成后自动领取并继续，缺省为开启。
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record LifeQueueCommand(string Action, int? ExpectedCostCeiling = null);
+public sealed record LifeQueueCommand(string Action, int? ExpectedCostCeiling = null, bool? AutoCollect = null);
 
 /// <summary>
 /// 开始一次原地专注钓鱼。用户先站到可钓位置，工具不选点、不移动到钓鱼点；<see cref="DurationSeconds"/> 为空表示直到用户停止。

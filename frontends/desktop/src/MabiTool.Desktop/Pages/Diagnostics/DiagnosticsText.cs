@@ -90,6 +90,58 @@ public static class DiagnosticsText
         _ => Pick("请求未完成：", "請求未完成：") + CodeText.Reason(code)
     };
 
+    /// <summary>
+    /// 导出排查包未完成时的页面文字：导出流程里各原因码给出原因与做法，其余同 <see cref="Error"/>。
+    /// </summary>
+    public static string ExportError(string code) => code switch
+    {
+        "resource.capacityExceeded" => Pick("导出次数已达上限（同时排队最多 8 份，15 分钟内最多保留 16 份导出），请稍后再试",
+            "匯出次數已達上限（同時排隊最多 8 份，15 分鐘內最多保留 16 份匯出），請稍後再試"),
+        "provider.unavailable" => Pick("后端的导出执行器已停止，请重新打开 Moongate 后再导出", "後端的匯出執行器已停止，請重新開啟 Moongate 後再匯出"),
+        "revision.stale" => Pick("会话在提交时一直在写入新记录，请稍后再导出", "工作階段在提交時一直在寫入新紀錄，請稍後再匯出"),
+        "update.maintenanceActive" => Pick("Moongate 正在维护数据（更新、备份或清理），完成后再导出", "Moongate 正在維護資料（更新、備份或清理），完成後再匯出"),
+        "storage.assetDamaged" => Pick("所选会话的诊断文件已损坏或缺失，无法导出；可改选其他范围", "所選工作階段的診斷檔案已損壞或缺失，無法匯出；可改選其他範圍"),
+        "storage.unavailable" => Pick("后端暂时无法读写诊断文件（文件被其他程序占用或存储繁忙），请稍后再试",
+            "後端暫時無法讀寫診斷檔案（檔案被其他程式佔用或儲存繁忙），請稍後再試"),
+        "storage.diskSpaceInsufficient" => Pick("Moongate 数据目录所在磁盘空间不足，清理后再导出", "Moongate 資料目錄所在磁碟空間不足，清理後再匯出"),
+        "diagnostics.exportTooLarge" => Pick("最近写入的会话压缩后仍超过 16 MiB 导出上限，无法导出", "最近寫入的工作階段壓縮後仍超過 16 MiB 匯出上限，無法匯出"),
+        "diagnostics.exportWriteDenied" => Pick(
+            @"Windows 拒绝后端在 Moongate 数据目录写入导出文件（受控文件夹访问或权限不足）。请把 Moongate 文件夹移到 D:\Moongate 之类的普通文件夹，或在 Windows 安全中心允许 components\dotnet-runtime\dotnet.exe",
+            @"Windows 拒絕後端在 Moongate 資料目錄寫入匯出檔案（受控資料夾存取或權限不足）。請把 Moongate 資料夾移到 D:\Moongate 之類的一般資料夾，或在 Windows 安全性允許 components\dotnet-runtime\dotnet.exe"),
+        "diagnostics.exportTimeout" => Pick("后端 2 分钟内没有完成导出，已取消，请稍后重试", "後端 2 分鐘內沒有完成匯出，已取消，請稍後重試"),
+        "diagnostics.exportInterrupted" => Pick("后端在导出过程中重启或退出，请重新导出", "後端在匯出過程中重新啟動或結束，請重新匯出"),
+        "diagnostics.exportCancelled" => Pick("导出已被取消", "匯出已被取消"),
+        "diagnostics.exportExpired" => Pick("导出文件已过期（后端只保留 15 分钟）或已被清理，请重新导出", "匯出檔案已過期（後端只保留 15 分鐘）或已被清理，請重新匯出"),
+        "diagnostics.downloadInterrupted" => Pick("读取导出文件时与后端的连接中断，请确认后端仍在运行后重新导出", "讀取匯出檔案時與後端的連線中斷，請確認後端仍在執行後重新匯出"),
+        "diagnostics.exportInvalid" or "diagnostics.exportTruncated" => Pick("后端返回的导出内容不完整，请重新导出", "後端回傳的匯出內容不完整，請重新匯出"),
+        _ => Error(code)
+    };
+
+    /// <summary>
+    /// 导出成功后没有包含的会话说明：因单次 10 个上限没有提交的较早会话，以及后端按原因省略的会话（模块与最近写入时间）；都没有时为空。
+    /// </summary>
+    public static string OmissionNotice(int notRequested, IReadOnlyList<DiagnosticExportOmissionView>? omitted)
+    {
+        var parts = new List<string>();
+        if (notRequested > 0)
+            parts.Add(Pick($"较早的 {notRequested} 个会话超出每次 10 个的上限", $"較早的 {notRequested} 個工作階段超出每次 10 個的上限"));
+        foreach (var group in (omitted ?? []).GroupBy(item => item.Reason))
+        {
+            var names = string.Join(Pick("、", "、"), group.Select(item =>
+                (item.Module == "capture" ? Pick("调试采集", "調試採集") : CodeText.Module(item.Module)) + " " +
+                item.LastWrittenAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)));
+            var count = group.Count();
+            parts.Add(group.Key switch
+            {
+                "exportBudget" => Pick($"{count} 个较早的会话超出 16 MiB 导出上限（{names}）", $"{count} 個較早的工作階段超出 16 MiB 匯出上限（{names}）"),
+                "damaged" => Pick($"{count} 个会话的文件已损坏或缺失（{names}）", $"{count} 個工作階段的檔案已損壞或缺失（{names}）"),
+                "unreadable" => Pick($"{count} 个会话的文件被其他程序占用或拒绝读取（{names}）", $"{count} 個工作階段的檔案被其他程式佔用或拒絕讀取（{names}）"),
+                _ => Pick($"{count} 个会话未包含（{names}）", $"{count} 個工作階段未包含（{names}）")
+            });
+        }
+        return parts.Count == 0 ? string.Empty : Pick("未包含：", "未包含：") + string.Join(Pick("；", "；"), parts);
+    }
+
     /// <summary>采集的结束原因；进行中为空。</summary>
     public static string EndReason(string? reason) => reason switch
     {

@@ -16,7 +16,7 @@ public sealed record InventoryRefill(DateTimeOffset LastRefilledAt, double Inter
 /// <see cref="Tip"/> 是悬停提示：来源、最近变化与时间、最近一次更新的角色、补充时间、客户端说明原文等。
 /// <see cref="Account"/> 为真的项属于“账户资源”组，否则属于 <see cref="CharacterId"/> 角色；<see cref="Summary"/> 为真的项（金币、银币、魔族貢品）是主货币。
 /// <see cref="Refill"/> 有值时该项带补充倒计时（<see cref="InventoryRefillText"/>）。<see cref="RawName"/> 是游戏原文名称（与命令行货币按它对应），
-/// <see cref="Icon"/> 是随包货币图标（对应不上时为空），<see cref="Source"/> 是数值的来源（抓包或游戏连接器）。
+/// <see cref="Icon"/> 是随包货币图标（对应不上时为空），<see cref="Source"/> 是数值的来源（抓包或 CLI 工具）。
 /// </summary>
 public sealed record InventoryResourceRow(string Key, string Name, string Value, string Detail, string Tip, bool Observed,
     bool Account = false, string? CharacterId = null, bool Summary = false, InventoryRefill? Refill = null, string? RawName = null,
@@ -67,10 +67,10 @@ public static class InventoryResourceText
     }
 
     /// <summary>
-    /// 命令行货币（<c>get_currencies</c>，来源为游戏连接器）与抓包资源合并，规则见 tw-game-cli“背包资源卡的货币与来源合并”：
+    /// 命令行货币（<c>get_currencies</c>，来源为 CLI 工具）与抓包资源合并，规则见 tw-game-cli“背包资源卡的货币与来源合并”：
     /// 命令行只对应当前登录角色（<paramref name="currentCharacter"/>）与它所在的账户（账户资源只在所选账户就是当前账户时给出当前角色），
     /// 按游戏原文名称对应抓包的行——对应一行时数值取命令行；对应免费与付费两行时合成一行，抓包分项写进悬停提示；命令行有、抓包没有的追加为当前角色的一项。
-    /// 命令行没读到（来源不是游戏连接器或没有内容）时全部取抓包。每个已读到的项在悬停提示末尾写明来源；补充倒计时与上限沿用抓包。
+    /// 命令行没读到（来源不是 CLI 工具或没有内容）时全部取抓包。每个已读到的项在悬停提示末尾写明来源；补充倒计时与上限沿用抓包。
     /// </summary>
     public static IReadOnlyList<InventoryResourceRow> Merge(IReadOnlyList<InventoryResourceRow> rows, GameCurrenciesData? cli, string? currentCharacter)
     {

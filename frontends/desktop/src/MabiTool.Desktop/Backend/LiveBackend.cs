@@ -533,7 +533,8 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
                 else if (message.Event.StartsWith("combat.", StringComparison.Ordinal)) ReceiveCombatEvent(message);
                 else if (message.Event.StartsWith("inventory.", StringComparison.Ordinal))
                 {
-                    lock (gate) inventoryDue = true;
+                    // 库存变化（含登录同步与装备槽增量）也让角色页装备卡在 3 秒间隔内重读，不等 30 秒的例行读取。
+                    lock (gate) { inventoryDue = true; equipmentForced = true; }
                     Signal();
                 }
                 else if (message.Event == "game.observation.changed") MarkDue(Due.Capture, immediate: false);
@@ -630,7 +631,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             if (!CombatWanted) return;
             var now = Now;
             var fallback = Elapsed(lastSnapshotRead, SnapshotInterval);
-            var ready = (due & Due.Combat) != 0 && CombatReadyAt() <= now;
+            var ready = (due & Due.Combat) != 0 && CombatReadyAt(now) <= now;
             var followUp = followUpAt != 0 && followUpAt <= now;
             if (!ready && !fallback && !followUp) return;
             flags = due & Due.Combat;

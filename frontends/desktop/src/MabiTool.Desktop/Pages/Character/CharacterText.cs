@@ -28,12 +28,12 @@ public static class CharacterText
     /// <summary>数据来源名称；没有来源时为空。</summary>
     public static string SourceName(GameDataSource source) => source switch
     {
-        GameDataSource.Connector => Pick("游戏连接器", "遊戲連接器"),
+        GameDataSource.Connector => Pick("CLI 工具", "CLI 工具"),
         GameDataSource.Capture => Pick("抓包", "抓包"),
         _ => string.Empty
     };
 
-    // 指向侧栏“游戏连接器”胶囊的原因：连接器自身的状态与能力问题；游戏拒绝或通道占用等不指向胶囊。
+    // 指向侧栏“CLI 工具”胶囊的原因：CLI 工具自身的状态与能力问题；游戏拒绝或通道占用等不指向胶囊。
     private static readonly HashSet<string> ConnectorReasons = new(StringComparer.Ordinal)
     {
         "gameCli.disabled", "gameCli.gameNotRunning", "gameCli.expired", "gameCli.cliMissing", "gameCli.cliHashMismatch", "gameCli.checking",
@@ -41,7 +41,7 @@ public static class CharacterText
         "gameCli.notDeployed", "gameCli.deployedDiffers", "gameCli.directoryUnknown", "gameCli.processUnverifiable", "gameCli.unknownCommand"
     };
 
-    /// <summary>原因码换成一句中文；连接器自身的原因后面指向“游戏连接器”胶囊。没有原因时为空。</summary>
+    /// <summary>原因码换成一句中文；CLI 工具自身的原因后面指向“CLI 工具”胶囊。没有原因时为空。</summary>
     public static string ReasonLine(string? code) => code is not { Length: > 0 } ? string.Empty
         : CodeText.Reason(code) + (ConnectorReasons.Contains(code) ? ConnectorText.Pointer : string.Empty);
 

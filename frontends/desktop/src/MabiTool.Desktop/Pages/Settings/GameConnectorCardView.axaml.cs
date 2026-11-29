@@ -6,7 +6,7 @@ using MabiTool.Desktop.Shell;
 namespace MabiTool.Desktop.Pages.Settings;
 
 /// <summary>
-/// 游戏连接器的内容（状态说明、启用开关、命令行文件、游戏目录、恢复原设置）。设置页里用 <see cref="Attach"/> 建立自己的
+/// CLI 工具的内容（状态说明、启用开关、命令行文件、游戏目录、恢复原设置）。设置页里用 <see cref="Attach"/> 建立自己的
 /// <see cref="GameConnectorModel"/>，随后端变化刷新（离开界面时退订）；侧栏弹出层直接把外壳的模型设为数据上下文，不调用 <see cref="Attach"/>。
 /// </summary>
 public sealed partial class GameConnectorCardView : UserControl
