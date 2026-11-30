@@ -17,9 +17,9 @@ public sealed partial class LifePage : UserControl
         InitializeComponent();
         DataContextChanged += (_, _) =>
         {
-            if (watched is not null) { watched.PropertyChanged -= OnModelChanged; watched.FishingFocusRequested -= OnFishingFocus; }
+            if (watched is not null) { watched.PropertyChanged -= OnModelChanged; watched.FishingFocusRequested -= OnFishingFocus; watched.TaskAdded -= OnTaskAdded; }
             watched = DataContext as LifePageModel;
-            if (watched is not null) { watched.PropertyChanged += OnModelChanged; watched.FishingFocusRequested += OnFishingFocus; }
+            if (watched is not null) { watched.PropertyChanged += OnModelChanged; watched.FishingFocusRequested += OnFishingFocus; watched.TaskAdded += OnTaskAdded; }
         };
         // 任务行：拖动把手排序；数量框回车或离开时提交。
         TaskList.AddHandler(PointerPressedEvent, OnTaskPointerPressed, RoutingStrategies.Tunnel);
@@ -45,6 +45,9 @@ public sealed partial class LifePage : UserControl
     }
 
     private void OnFishingFocus(object? sender, EventArgs e) => FishingCard.BringIntoView();
+
+    // 加入任务后总队列卡片若已折叠则展开（该卡片不保存折叠状态）。
+    private void OnTaskAdded(object? sender, EventArgs e) => QueueCard.IsExpanded = true;
 
     private void OnConfirmOutsidePressed(object? sender, PointerPressedEventArgs e)
     {

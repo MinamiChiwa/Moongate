@@ -40,7 +40,8 @@ public sealed record UpdateDownloadStatus(string PlanId, string ReleaseId, strin
 /// <summary>
 /// 一种界面语言的更新说明。<c>Language</c> 为 <c>zh-Hans</c> 或 <c>zh-Hant</c>；<c>Markdown</c> 是标题、列表、粗体与链接组成的正文
 /// （去掉发布脚本的注释标记，链接都是 http／https 绝对地址）；<c>Source</c> 为 <c>repository</c>（公开仓库发行标签下的
-/// <c>docs/release-notes-&lt;版本&gt;[.zh-TW].md</c>）或 <c>release</c>（GitHub Release 正文按语言切分）。
+/// <c>docs/release-notes-&lt;版本&gt;[.zh-TW].md</c>）、<c>release</c>（GitHub Release 正文按语言切分）或 <c>mirror</c>（国内源签名索引列出的
+/// <c>release-notes-&lt;版本&gt;[.zh-TW].md</c>，已按索引核对长度与 SHA-256）。
 /// </summary>
 public sealed record UpdateNotesEntry(string Language, string Markdown, string Source);
 /// <summary>

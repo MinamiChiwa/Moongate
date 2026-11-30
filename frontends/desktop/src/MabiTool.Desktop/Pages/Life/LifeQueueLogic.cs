@@ -178,6 +178,7 @@ public static class LifeQueueLogic
         var reason = queue.PauseCode switch
         {
             "gameCli.blocked" => LifeText.Blocked(queue.PauseDetail),
+            "life.runLimitConfirmFailed" => LifeText.RunLimitConfirmFailed(queue.PauseDetail),
             _ => LifeText.Reason(queue.PauseCode)
         };
         var task = queue.Tasks.FirstOrDefault(x => x.Id == queue.PauseTaskId);

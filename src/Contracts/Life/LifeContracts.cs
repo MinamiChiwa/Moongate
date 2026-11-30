@@ -148,7 +148,8 @@ public sealed record LifeTaskUpdateRequest(UInt64String ExpectedRevision, int? C
 /// <c>AutoCollect</c> 只用于 <c>start</c>：槽位满时等加工完成后自动领取并继续，缺省为开启。
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record LifeQueueCommand(string Action, int? ExpectedCostCeiling = null, bool? AutoCollect = null);
+/// <param name="AutoConfirmRunLimit">开始时：游戏每小时的确认框（<c>gameCli.continuousRunLimit</c>）出现时停顿后经后台输入按空格确认并继续；缺省为是。</param>
+public sealed record LifeQueueCommand(string Action, int? ExpectedCostCeiling = null, bool? AutoCollect = null, bool? AutoConfirmRunLimit = null);
 
 /// <summary>
 /// 开始一次原地专注钓鱼。用户先站到可钓位置，工具不选点、不移动到钓鱼点；<see cref="DurationSeconds"/> 为空表示直到用户停止。

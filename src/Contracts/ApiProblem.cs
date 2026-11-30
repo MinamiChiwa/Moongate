@@ -129,7 +129,8 @@ public static class ApiErrors
             "manifestInvalid", "deltaInvalid", "deltaIncomplete", "targetTreeMismatch" })
             yield return new("update." + name, 422, false);
         foreach (var name in new[] { "allSourcesFailed", "allSourcesUnavailable", "assetDownloadFailed", "diskSpaceInsufficient",
-            "metadataTimeout", "networkUnavailable", "releaseAssetMissing", "sourceUnavailable", "storageUnavailable", "githubUnreachable" })
+            "metadataTimeout", "networkUnavailable", "releaseAssetMissing", "sourceUnavailable", "storageUnavailable", "githubUnreachable",
+            "sourcesUnreachable" })
             yield return new("update." + name, 503, true);
         yield return new("update.rateLimited", 429, true);
         yield return new("update.stageExists", 409, false);

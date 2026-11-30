@@ -90,6 +90,52 @@ class PackageInventoryTests(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("组件闭包", result.stderr)
 
+    def test_inventory_writes_the_registered_update_mirror_only_when_complete_and_valid(self):
+        self.fixture()
+        registry = self.root / "packaging/update-mirror.json"
+        public_key = ("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyV7Fz8sjniICelbcCYVYVFbKMvXqYYtnPKASThTa/TlvKgESZk71y1MbAnSdl6Sojrg30z"
+                      "qUhodq/Z3bl2quTQ==")
+        base = "https://moongate-1250000000.cos.ap-shanghai.myqcloud.com/"
+        # 空登记（地址为空或没有公钥）：不写 mirror，客户端只走 GitHub。
+        registry.write_text(json.dumps({"baseUri": base, "keys": []}), encoding="utf-8")
+        result = self.inventory()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("mirror", json.loads((self.package / "components/release.json").read_text(encoding="utf-8")))
+        registered = {"baseUri": base, "keys": [{"id": "2026-11", "publicKey": public_key}]}
+        registry.write_text(json.dumps(registered), encoding="utf-8")
+        result = self.inventory()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(registered, json.loads((self.package / "components/release.json").read_text(encoding="utf-8"))["mirror"])
+        # 地址或公钥不合规时停止打包。
+        for invalid in ({"baseUri": "http://example.com/", "keys": registered["keys"]},
+                        {"baseUri": "https://1.2.3.4/", "keys": registered["keys"]},
+                        {"baseUri": "https://example.com/prefix?x=1", "keys": registered["keys"]},
+                        {"baseUri": base, "keys": [{"id": "Upper", "publicKey": public_key}]},
+                        {"baseUri": base, "keys": [{"id": "2026-11", "publicKey": "bm90LWEta2V5"}]}):
+            registry.write_text(json.dumps(invalid), encoding="utf-8")
+            result = self.inventory()
+            self.assertNotEqual(0, result.returncode, invalid)
+            self.assertIn("国内源", result.stderr)
+
+    def test_inventory_writes_the_local_community_endpoint_without_printing_it(self):
+        self.fixture()
+        config = self.root / "rooms.json"
+        config.write_text(json.dumps({"communityEndpoint": "wss://rooms.example.invalid/"}), encoding="utf-8")
+        result = self.inventory(extra=("--rooms-config", str(config)))
+        self.assertEqual(0, result.returncode, result.stderr)
+        identity = json.loads((self.package / "components/release.json").read_text(encoding="utf-8"))
+        self.assertEqual({"communityEndpoint": "wss://rooms.example.invalid/"}, identity["rooms"])
+        self.assertNotIn("rooms.example.invalid", result.stdout + result.stderr)
+        # 不给配置时不写；地址不是 wss 或带查询时停止打包。
+        result = self.inventory()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("rooms", json.loads((self.package / "components/release.json").read_text(encoding="utf-8")))
+        for invalid in ("ws://rooms.example.invalid/", "wss://rooms.example.invalid/?x=1"):
+            config.write_text(json.dumps({"communityEndpoint": invalid}), encoding="utf-8")
+            result = self.inventory(extra=("--rooms-config", str(config)))
+            self.assertNotEqual(0, result.returncode, invalid)
+            self.assertIn("服务器直连", result.stderr)
+
     def test_inventory_applies_registered_license_override_only_with_matching_evidence(self):
         self.fixture()
         (self.package / "components/desktop/MabiTool.Desktop.deps.json").write_text(json.dumps({

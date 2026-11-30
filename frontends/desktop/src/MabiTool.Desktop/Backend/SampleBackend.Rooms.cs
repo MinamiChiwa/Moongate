@@ -111,7 +111,7 @@ public sealed partial class SampleBackend
 
     private RoomPreferences samplePreferences = RoomPreferences.Default with
     {
-        Revision = new(3), PublicProvider = "community", Nickname = "琉特", OverlayOpacity = 0.75,
+        Revision = new(3), PublicProvider = "community", CommunityEndpoint = "wss://rooms.example.invalid/", Nickname = "琉特", OverlayOpacity = 0.75,
         TimingOffsetMs = -40, MusicStopRule = MusicStopRule.FirstCycle,
         Bindings = new Dictionary<string, ModeInputPreferences>
         {
@@ -215,7 +215,8 @@ public sealed partial class SampleBackend
                 break;
             case "rooms.copy-invite":
             {
-                var text = RoomInvitationText.Format(samplePreferences.CommunityEndpoint, "K7M2QX");
+                // 示例房间是服务器直连房间：邀请只有房间码。
+                var text = "K7M2QX";
                 if (ClipboardFails)
                 {
                     fallbackInvitation = text;

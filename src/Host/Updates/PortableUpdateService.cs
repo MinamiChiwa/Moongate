@@ -44,11 +44,22 @@ public sealed class PortableInstallation
     internal PortableInstallation(string packageRoot, string toolRoot, ReleaseIdentity identity)
     {
         PackageRoot = packageRoot; ToolRoot = toolRoot; Identity = identity;
+        Mirror = UpdateMirror.Create(identity.Mirror?.BaseUri, identity.Mirror?.Keys?.Select(key => (key?.Id, key?.PublicKey)));
+        CommunityEndpoint = ValidCommunityEndpoint(identity.Rooms?.CommunityEndpoint);
     }
+
+    /// <summary>发行身份登记的服务器直连地址；没有登记或不合规（须为不带用户信息、查询与片段的 <c>wss://</c> 绝对地址）时为空。</summary>
+    internal string CommunityEndpoint { get; }
+
+    internal static string ValidCommunityEndpoint(string? value) =>
+        value is { Length: > 0 and <= 256 } && Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme == "wss" &&
+        uri.Host.Length > 0 && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0 ? uri.AbsoluteUri : "";
 
     internal string PackageRoot { get; }
     internal string ToolRoot { get; }
     internal ReleaseIdentity Identity { get; }
+    /// <summary>发行身份登记的国内源；没有登记或登记不合规时为空（只走 GitHub）。</summary>
+    internal UpdateMirror? Mirror { get; }
 
     internal static PortableInstallation? Detect(string programDirectory)
     {
@@ -59,16 +70,20 @@ public sealed class PortableInstallation
 }
 
 /// <summary>
-/// 解压版更新：检查 GitHub Releases 的最新发行；按文件清单分段下载本机缺的内容，用本机文件与增量内容构建新包根并按清单核对，
+/// 解压版更新：检查 GitHub Releases（与登记的国内源）的最新发行；按文件清单分段下载本机缺的内容，用本机文件与增量内容构建新包根并按清单核对，
 /// 否则（或增量失败时）下载整包 zip 并核对 SHA-256，解压到工具根暂存目录并核对发行身份；
 /// 安装时在维护屏障内备份数据库、写事务日志、启动替换器后交出控制。替换、健康确认与回退由替换器完成。
 /// </summary>
+/// <param name="timeZoneId">本机时区 Id（出厂为 <see cref="TimeZoneInfo.Local"/>），决定正式渠道是否先读国内源。</param>
 internal sealed class PortableUpdateService(PortableInstallation? installation, GitHubReleaseSource source, SqliteStore database,
     OperationStore operations, Func<UpdatePolicy> readPolicy, ActivityBarrier barrier, IHostApplicationLifetime host,
     MaintenanceShutdownContext shutdown, TimeProvider clock, Process? owner = null, Func<HttpMessageHandler>? createHandler = null,
-    Func<string, long>? freeSpace = null) : IUpdateCheckService, IUpdateDownloadService, IUpdateInstallService
+    Func<string, long>? freeSpace = null, Func<string>? timeZoneId = null) : IUpdateCheckService, IUpdateDownloadService, IUpdateInstallService
 {
     internal static readonly TimeSpan PlanLifetime = TimeSpan.FromDays(7);
+    /// <summary>Windows 的中国标准时间：正式渠道在这个时区先读国内源。</summary>
+    internal const string ChinaTimeZoneId = "China Standard Time";
+    private readonly Func<string> localTimeZoneId = timeZoneId ?? (() => TimeZoneInfo.Local.Id);
     /// <summary>
     /// 等待替换器就绪的时限。新版 Moongate.exe 没有代码签名，杀毒软件首次运行前会扫描，慢机器上可达数十秒；
     /// 超时或替换器提前退出时结束它并重启一次（扫描结果已缓存，第二次通常很快）。
@@ -106,7 +121,7 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
     {
         var current = Require();
         var installed = ReleaseVersion.Parse(current.Identity.DisplayVersion);
-        var candidate = await source.FindLatestAsync(current.Identity.Repository, current.Identity.Channel == "preview", token).ConfigureAwait(false);
+        var candidate = await FindAsync(current, installed, token).ConfigureAwait(false);
         // 只提供比当前版本新的发行；仓库里的最新发行更旧（例如撤回了某个版本）时视为已是最新，不提供降级。
         if (candidate is null || candidate.Version.CompareTo(installed) <= 0)
         {
@@ -146,6 +161,46 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         return new(true, plan.DisplayVersion, plan.Sha256, plan.PlanId, plan.ExpiresAt, candidate.Source, plan.AssetLength,
             plan.Ranges is null ? "full" : null, plan.Ranges is null ? plan.AssetLength : null);
     }
+
+    /// <summary>
+    /// 按来源顺序找渠道内最新的发行。没有登记国内源时只走 GitHub（直连与 API）。登记了国内源时：
+    /// 正式渠道且时区为中国标准时间时先读国内源签名索引，可用即以它为准；其余情况先走 GitHub，GitHub 失败时改读国内源，
+    /// 正式渠道 GitHub 发现新版本时尽力读索引，同版本且完整包哈希与 GitHub 的 <c>.sha256</c> 一致时在 GitHub 地址之后附上国内源地址。
+    /// 两边都失败时，GitHub 是连接类失败则为 <c>update.sourcesUnreachable</c>，否则沿用 GitHub 的原因码。
+    /// </summary>
+    private async Task<ReleaseCandidate?> FindAsync(PortableInstallation current, ReleaseVersion installed, CancellationToken token)
+    {
+        var repository = current.Identity.Repository;
+        var preview = current.Identity.Channel == "preview";
+        if (current.Mirror is not { } mirror) return await source.FindLatestAsync(repository, preview, token).ConfigureAwait(false);
+        if (!preview && localTimeZoneId() == ChinaTimeZoneId)
+        {
+            try { return await source.FindMirrorAsync(repository, mirror, token).ConfigureAwait(false); }
+            catch (UpdateSourceException mirrorError)
+            {
+                try { return await source.FindLatestAsync(repository, preview, token).ConfigureAwait(false); }
+                catch (UpdateSourceException githubError) { throw BothFailed(githubError, mirrorError); }
+            }
+        }
+        ReleaseCandidate? found;
+        try { found = await source.FindLatestAsync(repository, preview, token).ConfigureAwait(false); }
+        catch (UpdateSourceException githubError)
+        {
+            try { return await source.FindMirrorAsync(repository, mirror, token).ConfigureAwait(false); }
+            catch (UpdateSourceException mirrorError) { throw BothFailed(githubError, mirrorError); }
+        }
+        if (preview || found is null || found.Version.CompareTo(installed) <= 0) return found;
+        // 读不到或核对不过的索引不影响 GitHub 的结果。
+        ReleaseCandidate relay;
+        try { relay = await source.FindMirrorAsync(repository, mirror, token).ConfigureAwait(false); }
+        catch (UpdateSourceException) { return found; }
+        if (!relay.Version.Equals(found.Version)) return found;
+        found = found with { Sha256 = await source.FetchChecksumAsync(found, token).ConfigureAwait(false) };
+        return relay.Mirror!.Files[relay.AssetName].Sha256 == found.Sha256 ? found with { Mirror = relay.Mirror } : found;
+    }
+
+    private static UpdateSourceException BothFailed(UpdateSourceException github, UpdateSourceException mirror) =>
+        new(github.Code == "update.githubUnreachable" ? "update.sourcesUnreachable" : github.Code, [.. github.Failures, .. mirror.Failures]);
 
     /// <summary>
     /// 为保留的计划补上下载方式：比对本机文件得出按需分段的区间字节合计，缺的超过 80% 时为完整包。本机哈希在游戏资源与房间准备活动期间暂停，
@@ -247,7 +302,7 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         // zip、解压出的包与暂存期间的旧版本同在工具根所在的卷上，按 zip 的三倍预留。
         if (availableBytes(current.ToolRoot) < plan.AssetLength * 3) throw new UpdatePackageException("update.diskSpaceInsufficient");
         var archive = ResumableAssetDownloader.CachePath(UpdateLayout.Downloads(current.ToolRoot), plan.Sha256);
-        var downloaded = await DownloadAssetAsync(plan, plan.Sources, archive, plan.AssetLength, plan.Sha256, report, token, fallbackReason).ConfigureAwait(false);
+        var downloaded = await DownloadAssetAsync(plan, DownloadSources(current, plan), archive, plan.AssetLength, plan.Sha256, report, token, fallbackReason).ConfigureAwait(false);
         var verified = Status(plan, plan.AssetLength, source: downloaded.SourceId, fallbackReason: fallbackReason);
         await report("verifying", verified, token).ConfigureAwait(false);
         await PortableUpdatePackage.ExtractAsync(archive, current.ToolRoot, plan.PlanId, plan.DisplayVersion, token).ConfigureAwait(false);
@@ -279,7 +334,7 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         var files = choice.Segments.Select(segment => (segment, SegmentPath(downloads, plan.Sha256, segment))).ToArray();
         var budget = new UpdateIoBudget(readPolicy().MaximumBytesPerSecond, barrier);
         var resumed = files.Sum(item => File.Exists(item.Item2) ? Math.Min(new FileInfo(item.Item2).Length, item.segment.Length) : 0);
-        var sources = plan.Sources.Select(item => new AssetDownloadSource(item.Id, item.Uri)).ToArray();
+        var sources = DownloadSources(current, plan);
         var validatorPath = ResumableAssetDownloader.CachePath(downloads, plan.Sha256) + ".validator";
         var validator = File.Exists(validatorPath) ? File.ReadAllText(validatorPath).Trim() : null;
         // 区间按策略的下载并发同时请求，共用同一个限速桶。
@@ -314,6 +369,10 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         return verified with { TotalBytes = new((ulong)total), ReusedFiles = choice.ReusedFiles, DownloadedFiles = choice.DownloadedFiles };
     }
 
+    /// <summary>计划里可用的下载地址：只取 GitHub 的发行主机与发行身份登记的国内源主机。</summary>
+    private static AssetDownloadSource[] DownloadSources(PortableInstallation current, UpdatePlan plan) =>
+        plan.Sources.Where(item => GitHubReleaseSource.IsReleaseHost(item.Uri, current.Mirror)).Select(item => new AssetDownloadSource(item.Id, item.Uri)).ToArray();
+
     internal static string SegmentPath(string downloads, string packageSha256, UpdateRangeSegment segment) =>
         ResumableAssetDownloader.CachePath(downloads, packageSha256) + ".seg-" + segment.Start + "-" + segment.Length;
 
@@ -336,7 +395,7 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         _ => false
     };
 
-    private async Task<AssetDownloadResult> DownloadAssetAsync(UpdatePlan plan, IReadOnlyList<UpdatePlanSource> sources, string path,
+    private async Task<AssetDownloadResult> DownloadAssetAsync(UpdatePlan plan, IReadOnlyList<AssetDownloadSource> sources, string path,
         long length, string sha256, Func<string, UpdateDownloadStatus, CancellationToken, Task> report, CancellationToken token, string? fallbackReason = null)
     {
         var resumed = File.Exists(path + ".part") ? new FileInfo(path + ".part").Length : 0;
@@ -347,8 +406,7 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         var progress = ReportProgressAsync(plan, length, () => Math.Min(length, resumed + budget.DownloadedBytes), report, progressStop.Token, fallbackReason: fallbackReason);
         try
         {
-            return await downloader.DownloadAsync(new(sources.Select(item => new AssetDownloadSource(item.Id, item.Uri)).ToArray(),
-                path, length, sha256), token).ConfigureAwait(false);
+            return await downloader.DownloadAsync(new(sources, path, length, sha256), token).ConfigureAwait(false);
         }
         finally
         {

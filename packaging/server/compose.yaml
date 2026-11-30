@@ -1,0 +1,57 @@
+# 合奏服务：Caddy 对外 80/443，RoomServer 只在容器网络内监听 3132。
+# 在服务器上由 deploy-room-server.ps1 放到 ~/moongate/rooms 后执行 docker compose up -d --build；.env 只含 PUBLIC_IP。
+name: moongate-rooms
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  room-server:
+    build:
+      context: .
+      dockerfile: room-server.Dockerfile
+    image: moongate/room-server:local
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 256
+    expose: ["3132"]
+    networks: [rooms]
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    depends_on: [room-server]
+    environment:
+      PUBLIC_IP: ${PUBLIC_IP:?PUBLIC_IP 未设置}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    networks: [rooms]
+    logging: *logging
+
+networks:
+  rooms: {}
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}

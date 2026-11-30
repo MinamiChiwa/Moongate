@@ -19,16 +19,21 @@ public sealed record ReleaseAssetEndpoint(UpdateSourceKind Source, Uri Uri);
 /// <summary>
 /// 渠道内最新的发行。资产地址按命名规则由仓库、标签与文件名拼出（直连），经 REST API 发现时再附该资产的 API 地址。
 /// 直连发现时 <see cref="AssetLength"/> 未知（由清单或 HEAD 取得），<see cref="Sha256"/> 为发现时读到的校验值。
+/// <see cref="Mirror"/> 为同一发行在国内源签名索引里的记录：来源为 <see cref="UpdateSourceKind.Relay"/>（取自国内源）时
+/// 国内源地址排在 GitHub 地址之前、文件按索引核对；GitHub 发现的发行附上它时国内源地址排在 GitHub 地址之后。
 /// </summary>
 public sealed record ReleaseCandidate(string Repository, string Tag, ReleaseVersion Version, long? AssetLength,
-    UpdateSourceKind Source, IReadOnlyDictionary<string, long> ApiAssetIds, string? Sha256 = null)
+    UpdateSourceKind Source, IReadOnlyDictionary<string, long> ApiAssetIds, string? Sha256 = null, MirrorRelease? Mirror = null)
 {
     public string AssetName => GitHubReleaseSource.AssetName(Version);
     public string ManifestName => AssetName + ".manifest.json";
     public IReadOnlyList<ReleaseAssetEndpoint> Package => Endpoints(AssetName);
     public IReadOnlyList<ReleaseAssetEndpoint> Checksum => Endpoints(AssetName + ".sha256");
 
-    /// <summary>发行内某个资产的下载地址：先 github.com 发行下载地址，经 API 发现且列出了该资产时再附 API 资产地址。</summary>
+    /// <summary>
+    /// 发行内某个资产的下载地址：github.com 发行下载地址，经 API 发现且列出了该资产时再附 API 资产地址；
+    /// 签名索引列出该文件时加上国内源地址（取自国内源时在最前，否则在最后）。
+    /// </summary>
     public IReadOnlyList<ReleaseAssetEndpoint> Endpoints(string fileName)
     {
         var list = new List<ReleaseAssetEndpoint>
@@ -38,6 +43,8 @@ public sealed record ReleaseCandidate(string Repository, string Tag, ReleaseVers
         };
         if (ApiAssetIds.TryGetValue(fileName, out var id))
             list.Add(new(UpdateSourceKind.GithubApi, new Uri($"https://api.github.com/repos/{Repository}/releases/assets/{id}")));
+        if (Mirror is { } mirror && mirror.Files.ContainsKey(fileName))
+            list.Insert(Source == UpdateSourceKind.Relay ? 0 : list.Count, new(UpdateSourceKind.Relay, mirror.FileUri(fileName)));
         return list;
     }
 }
@@ -53,6 +60,7 @@ public sealed record ReleaseSourceTimeouts(TimeSpan Total, TimeSpan Headers, Tim
 /// <c>releases/latest</c>（GitHub 只返回非草稿、非预发布的最新发行）。预览渠道先用 API 读最近 30 个发行、在非草稿发行中
 /// 取版本最高者（正式与预发布都算），API 失败再直连取最新正式发行。只接受资产齐全（<c>Moongate-v&lt;版本&gt;-Windows-x64.zip</c>
 /// 与同名 <c>.sha256</c>）的发行。两种方式都因连接、限流或服务端故障失败时以 <c>update.githubUnreachable</c> 失败。
+/// 发行身份登记了国内源时另可读取其签名索引（<see cref="FindMirrorAsync"/>）与索引列出的文件；国内源的请求与跳转只发往登记的主机。
 /// 请求只带固定的 User-Agent，不带任何个人或设备标识，只接受 HTTPS，重定向限定在 GitHub 的主机，不放宽证书校验。
 /// </summary>
 public sealed class GitHubReleaseSource : IDisposable
@@ -67,6 +75,8 @@ public sealed class GitHubReleaseSource : IDisposable
     };
     /// <summary>只有读取更新说明时才放行：公开仓库文件的直链 <c>github.com/&lt;仓库&gt;/raw/&lt;标签&gt;/…</c> 跳转到这个主机。</summary>
     internal const string RawHost = "raw.githubusercontent.com";
+    /// <summary>国内源请求携带的登记主机，<see cref="SafeRedirectHandler"/> 据此只放行该主机。</summary>
+    private static readonly HttpRequestOptionsKey<string> MirrorHostOption = new("Moongate.UpdateMirrorHost");
     public const int MaximumNotesBytes = 128 * 1024;
     private static readonly System.Text.RegularExpressions.Regex NotesPath =
         new(@"\Adocs/release-notes-[0-9A-Za-z.+\-]{1,64}(\.zh-TW)?\.md\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -190,10 +200,15 @@ public sealed class GitHubReleaseSource : IDisposable
                 .OrderByDescending(item => item.Version).FirstOrDefault();
         }, cancellationToken);
 
-    /// <summary>读取 <c>.sha256</c>：一行 <c>&lt;64 位十六进制&gt;  &lt;文件名&gt;</c>，文件名须与 zip 相同。返回小写哈希。</summary>
+    /// <summary>
+    /// 读取 <c>.sha256</c>：一行 <c>&lt;64 位十六进制&gt;  &lt;文件名&gt;</c>，文件名须与 zip 相同。返回小写哈希。
+    /// 取自国内源的发行（或从国内源地址读到的）<c>.sha256</c> 先按签名索引核对长度与 SHA-256，取自国内源时其哈希还须等于索引记录的完整包哈希；
+    /// 各地址都因哈希不符被拒绝时以 <c>update.assetHashMismatch</c> 失败。
+    /// </summary>
     public async Task<string> FetchChecksumAsync(ReleaseCandidate candidate, CancellationToken cancellationToken = default)
     {
         if (candidate.Sha256 is { } known) return known;
+        var name = candidate.AssetName + ".sha256";
         var failures = new List<UpdateSourceFailure>();
         foreach (var endpoint in candidate.Checksum)
         {
@@ -201,19 +216,24 @@ public sealed class GitHubReleaseSource : IDisposable
             {
                 return await WithRetryAsync(async token =>
                 {
-                    using var response = await SendAsync(endpoint.Uri, "application/octet-stream", token).ConfigureAwait(false);
+                    using var response = await SendAsync(endpoint, "application/octet-stream", token).ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode) throw ResponseError(response);
-                    var text = Encoding.UTF8.GetString(await ReadBoundedAsync(response.Content, MaximumChecksumBytes, token).ConfigureAwait(false));
-                    return ParseChecksum(text, candidate.AssetName);
+                    var bytes = await ReadBoundedAsync(response.Content, MaximumChecksumBytes, token).ConfigureAwait(false);
+                    CheckIndexed(candidate, endpoint, name, bytes);
+                    var sha256 = ParseChecksum(Encoding.UTF8.GetString(bytes), candidate.AssetName);
+                    if (candidate is { Source: UpdateSourceKind.Relay, Mirror: { } mirror } && sha256 != mirror.Files[candidate.AssetName].Sha256)
+                        throw new UpdateSourceException("update.assetHashMismatch", []);
+                    return sha256;
                 }, cancellationToken, endpoint.Source).ConfigureAwait(false);
             }
             catch (UpdateSourceException error) when (error.Code != "update.assetMetadataInvalid") { failures.AddRange(error.Failures); }
         }
-        throw new UpdateSourceException("update.allSourcesFailed", failures);
+        throw new UpdateSourceException(failures.Any(item => item.Code == "update.assetHashMismatch") ? "update.assetHashMismatch" : "update.allSourcesFailed",
+            failures);
     }
 
     /// <summary>
-    /// 读取发行的文件清单 <c>&lt;完整包名&gt;.manifest.json</c>。清单是可选资产：不存在（404）或读取失败时返回空，由调用方改用完整包。
+    /// 读取发行的文件清单 <c>&lt;完整包名&gt;.manifest.json</c>。清单是可选资产：不存在（404）、读取失败或与签名索引不符时返回空，由调用方改用完整包。
     /// </summary>
     public async Task<byte[]?> FetchManifestAsync(ReleaseCandidate candidate, CancellationToken cancellationToken = default)
     {
@@ -223,10 +243,12 @@ public sealed class GitHubReleaseSource : IDisposable
             {
                 var bytes = await WithRetryAsync(async token =>
                 {
-                    using var response = await SendAsync(endpoint.Uri, "application/octet-stream", token).ConfigureAwait(false);
+                    using var response = await SendAsync(endpoint, "application/octet-stream", token).ConfigureAwait(false);
                     if (response.StatusCode == HttpStatusCode.NotFound) return null;
                     if (!response.IsSuccessStatusCode) throw ResponseError(response);
-                    return await ReadBoundedAsync(response.Content, MaximumManifestBytes, token).ConfigureAwait(false);
+                    var manifest = await ReadBoundedAsync(response.Content, MaximumManifestBytes, token).ConfigureAwait(false);
+                    CheckIndexed(candidate, endpoint, candidate.ManifestName, manifest);
+                    return manifest;
                 }, cancellationToken, endpoint.Source).ConfigureAwait(false);
                 if (bytes is not null) return bytes;
             }
@@ -234,6 +256,71 @@ public sealed class GitHubReleaseSource : IDisposable
         }
         return null;
     }
+
+    /// <summary>
+    /// 从国内源地址读到的文件，以及取自国内源的发行的任何文件，都须是签名索引列出的文件且长度与 SHA-256 一致；
+    /// 取自 GitHub 的发行从 GitHub 读到的文件按 GitHub 发布的为准。
+    /// </summary>
+    private static void CheckIndexed(ReleaseCandidate candidate, ReleaseAssetEndpoint endpoint, string name, byte[] bytes)
+    {
+        if (endpoint.Source != UpdateSourceKind.Relay && candidate.Source != UpdateSourceKind.Relay) return;
+        if (candidate.Mirror is not { } mirror || !mirror.Matches(name, bytes)) throw new UpdateSourceException("update.assetHashMismatch", []);
+    }
+
+    /// <summary>
+    /// 读取国内源的签名索引 <c>stable/latest.json</c> 与签名 <c>latest.json.sig</c>，用登记的公钥验签并核对格式（<see cref="MirrorIndex"/>），
+    /// 得到索引记录的正式发行，来源为 <see cref="UpdateSourceKind.Relay"/>：资产地址国内源在前、github.com 在后，完整包长度取自索引。
+    /// 读不到、签名不符或格式不合时以 <see cref="UpdateSourceException"/> 失败（失败来源记为 relay）。
+    /// </summary>
+    public async Task<ReleaseCandidate> FindMirrorAsync(string repository, UpdateMirror mirror, CancellationToken cancellationToken = default)
+    {
+        ValidateRepository(repository);
+        var release = await FindMirrorReleaseAsync(mirror, cancellationToken).ConfigureAwait(false);
+        return new(repository, release.Tag, release.Version, release.Files[AssetName(release.Version)].Length, UpdateSourceKind.Relay,
+            new Dictionary<string, long>(), Mirror: release);
+    }
+
+    /// <summary>读取并核对国内源的签名索引，返回索引记录的发行。</summary>
+    public async Task<MirrorRelease> FindMirrorReleaseAsync(UpdateMirror mirror, CancellationToken cancellationToken = default)
+    {
+        var index = await FetchMirrorBytesAsync(mirror.IndexUri, MirrorIndex.MaximumIndexBytes, cancellationToken).ConfigureAwait(false);
+        var signature = await FetchMirrorBytesAsync(mirror.SignatureUri, MirrorIndex.MaximumSignatureBytes, cancellationToken).ConfigureAwait(false);
+        return MirrorIndex.Verify(mirror, index, signature);
+    }
+
+    private Task<byte[]> FetchMirrorBytesAsync(Uri uri, int maximum, CancellationToken cancellationToken) =>
+        WithRetryAsync(async token =>
+        {
+            using var response = await SendAsync(uri, "application/json", token, mirrorHost: uri.Host).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) throw ResponseError(response);
+            return await ReadBoundedAsync(response.Content, maximum, token).ConfigureAwait(false);
+        }, cancellationToken, UpdateSourceKind.Relay);
+
+    /// <summary>
+    /// 读取签名索引列出的更新说明 <c>release-notes-&lt;版本&gt;[.zh-TW].md</c>：UTF-8，不超过 <see cref="MaximumNotesBytes"/>，
+    /// 长度与 SHA-256 须与索引一致。索引没有列出或国内源返回 404 时返回空。
+    /// </summary>
+    public Task<string?> FetchMirrorNotesAsync(MirrorRelease release, string name, CancellationToken cancellationToken = default)
+    {
+        if (!name.StartsWith("release-notes-", StringComparison.Ordinal) || !release.Files.TryGetValue(name, out var file) || file.Length > MaximumNotesBytes)
+            return Task.FromResult<string?>(null);
+        var uri = release.FileUri(name);
+        return WithRetryAsync<string?>(async token =>
+        {
+            using var response = await SendAsync(uri, "text/plain", token, mirrorHost: uri.Host).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            if (!response.IsSuccessStatusCode) throw ResponseError(response);
+            var bytes = await ReadBoundedAsync(response.Content, MaximumNotesBytes, token).ConfigureAwait(false);
+            if (!release.Matches(name, bytes)) throw new SourceResponseException("update.assetHashMismatch");
+            try { return new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes).TrimStart('﻿'); }
+            catch (DecoderFallbackException) { throw new SourceResponseException("update.releaseMetadataInvalid"); }
+        }, cancellationToken, UpdateSourceKind.Relay);
+    }
+
+    /// <summary>下载器可用的地址：GitHub 的发行主机，或发行身份登记的国内源主机；只用 HTTPS 默认端口。</summary>
+    public static bool IsReleaseHost(Uri uri, UpdateMirror? mirror) =>
+        uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
+        (GitHubHosts.Contains(uri.Host) || mirror is not null && uri.Host.Equals(mirror.BaseUri.Host, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>直连发现且没有清单时，以 HEAD 请求（跟随到资产域）读取完整包的字节数。</summary>
     public Task<long> FetchLengthAsync(ReleaseCandidate candidate, CancellationToken cancellationToken = default) =>
@@ -349,13 +436,18 @@ public sealed class GitHubReleaseSource : IDisposable
         }
     }
 
+    /// <summary>资产地址的请求：国内源地址只允许留在该地址的主机（地址由登记的 baseUri 拼出），其余只允许 GitHub 的主机。</summary>
+    private Task<HttpResponseMessage> SendAsync(ReleaseAssetEndpoint endpoint, string accept, CancellationToken token) =>
+        SendAsync(endpoint.Uri, accept, token, mirrorHost: endpoint.Source == UpdateSourceKind.Relay ? endpoint.Uri.Host : null);
+
     private async Task<HttpResponseMessage> SendAsync(Uri uri, string accept, CancellationToken token, HttpMethod? method = null,
-        bool followRedirects = true, bool allowRaw = false)
+        bool followRedirects = true, bool allowRaw = false, string? mirrorHost = null)
     {
         for (var redirects = 0; ; redirects++)
         {
-            EnsureGitHub(uri, allowRaw);
+            EnsureHost(uri, allowRaw, mirrorHost);
             using var request = new HttpRequestMessage(method ?? HttpMethod.Get, uri);
+            if (mirrorHost is not null) request.Options.Set(MirrorHostOption, mirrorHost);
             request.Headers.UserAgent.ParseAdd("Moongate-Update/1");
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
             if (uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase))
@@ -420,13 +512,20 @@ public sealed class GitHubReleaseSource : IDisposable
             value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
     }
 
-    internal static void EnsureGitHub(Uri uri, bool allowRaw = false)
+    /// <summary>
+    /// 请求与每一跳重定向的目标：HTTPS 默认端口、不带用户信息；国内源请求只能发往登记的主机 <paramref name="mirrorHost"/>，
+    /// 其余只能发往 GitHub 的主机（读取更新说明时另放行 raw 主机）。
+    /// </summary>
+    internal static void EnsureHost(Uri uri, bool allowRaw = false, string? mirrorHost = null)
     {
         if (uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo) || !uri.IsDefaultPort)
             throw new SourceResponseException("update.sourceUriInvalid");
-        if (!GitHubHosts.Contains(uri.Host) && !(allowRaw && uri.Host.Equals(RawHost, StringComparison.OrdinalIgnoreCase)))
-            throw new SourceResponseException("update.redirectHostRejected");
+        var allowed = mirrorHost is not null
+            ? uri.Host.Equals(mirrorHost, StringComparison.OrdinalIgnoreCase)
+            : GitHubHosts.Contains(uri.Host) || allowRaw && uri.Host.Equals(RawHost, StringComparison.OrdinalIgnoreCase);
+        if (!allowed) throw new SourceResponseException("update.redirectHostRejected");
     }
+
 
     public void Dispose() => client.Dispose();
 
@@ -437,13 +536,14 @@ public sealed class GitHubReleaseSource : IDisposable
         public TimeSpan? RetryAfter { get; } = retryAfter;
     }
 
-    /// <summary>每个请求（含重定向后的）都只能发往 GitHub 的 HTTPS 主机。</summary>
+    /// <summary>每个请求（含重定向后的）都只能发往 GitHub 的 HTTPS 主机，国内源请求只能发往该请求登记的国内源主机。</summary>
     private sealed class SafeRedirectHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri is not { } uri || uri.Scheme != Uri.UriSchemeHttps ||
-                !GitHubHosts.Contains(uri.Host) && !uri.Host.Equals(RawHost, StringComparison.OrdinalIgnoreCase))
+            if (request.RequestUri is not { } uri || uri.Scheme != Uri.UriSchemeHttps || (request.Options.TryGetValue(MirrorHostOption, out var mirrorHost)
+                    ? !uri.Host.Equals(mirrorHost, StringComparison.OrdinalIgnoreCase)
+                    : !GitHubHosts.Contains(uri.Host) && !uri.Host.Equals(RawHost, StringComparison.OrdinalIgnoreCase)))
                 throw new HttpRequestException("update.sourceHostRejected");
             return base.SendAsync(request, cancellationToken);
         }

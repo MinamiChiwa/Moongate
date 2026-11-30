@@ -17,6 +17,11 @@ public sealed partial class LifeService
     // 等待加工完成：没有加工中的项目时隔多久重读；到点后再等的余量；两次重读的最短与最长间隔；活动锁被占用时隔多久再试。
     private static readonly TimeSpan WaitPoll = TimeSpan.FromMinutes(2), WaitMargin = TimeSpan.FromSeconds(2),
         WaitMinimum = TimeSpan.FromSeconds(10), WaitMaximum = TimeSpan.FromMinutes(10), OccupiedRetry = TimeSpan.FromSeconds(15);
+    // 每小时确认框的自动确认：被拒绝后停顿再按空格，按完再等一会儿重发；确认后这段时间内再被同一原因拒绝即判定确认没有生效。
+    private static readonly TimeSpan RunLimitPause = TimeSpan.FromSeconds(2), RunLimitSettle = TimeSpan.FromMilliseconds(1500),
+        RunLimitRepeat = TimeSpan.FromMinutes(2), RunLimitLease = TimeSpan.FromSeconds(30);
+    private const string RunLimitOwner = "life-run-limit";
+    private const ushort SpaceKey = 0x20;
 
     private sealed class Runner
     {
@@ -31,6 +36,9 @@ public sealed partial class LifeService
         public required string SessionId { get; init; }
         /// <summary>槽位满时等加工完成后自动领取并继续（开始确认框的选项）。</summary>
         public bool AutoCollect { get; init; } = true;
+        /// <summary>每小时确认框出现时自动按空格确认并继续（开始确认框的选项），与最近一次自动确认的时刻。</summary>
+        public bool AutoConfirmRunLimit { get; init; } = true;
+        public DateTimeOffset? RunLimitConfirmedAt;
         /// <summary>等待加工完成时的说明；为空表示没有在等。以下三项由 gate 保护。</summary>
         public LifeQueueWait? Wait;
         public bool WakeRequested;
@@ -46,7 +54,7 @@ public sealed partial class LifeService
     private Runner? runner;
 
     /// <summary>取得活动锁并开始后台循环；<paramref name="only"/> 不为空时只执行这一项（插到最前），结束后队列回到原状态。</summary>
-    private void Launch(QueueTask? only, int approved, string? currency, bool autoCollect = true)
+    private void Launch(QueueTask? only, int approved, string? currency, bool autoCollect = true, bool autoConfirmRunLimit = true)
     {
         var session = controls.Bindings.Current?.Session.Id ?? throw new OperationException("input.bindingChanged", "没有绑定的游戏会话");
         var lease = leases.Acquire(OwnerId, "life-" + Guid.NewGuid().ToString("N"), session);
@@ -54,7 +62,7 @@ public sealed partial class LifeService
         lock (gate)
         {
             if (runner is not null || disposed) { lease.Dispose(); throw new OperationException("life.actionRunning", "生活队列正在执行"); }
-            created = new Runner { Lease = lease, Only = only, SessionId = session, AutoCollect = autoCollect };
+            created = new Runner { Lease = lease, Only = only, SessionId = session, AutoCollect = autoCollect, AutoConfirmRunLimit = autoConfirmRunLimit };
             if (only is not null)
             {
                 created.Restore = (queueState, pauseCode, pauseDetail, pauseTaskId, approvedCost, costCurrency);
@@ -128,6 +136,7 @@ public sealed partial class LifeService
                 var outcome = await ExecuteRoundAsync(task, workName, lease.Proof, ct).ConfigureAwait(false);
                 var finished = false;
                 string? slotFull = null;
+                var confirmRunLimit = false;
                 lock (gate)
                 {
                     var result = Map(++task.RoundNumber, outcome);
@@ -139,7 +148,9 @@ public sealed partial class LifeService
                     // 加工槽位已满：游戏在排队前拒绝，不计入预计花费；队列执行时该项等待槽位，不暂停整队（设施未知或立即执行的单项照常停下）。
                     var queueFull = task.Kind == "alter" && outcome.Kind != TwCliLifeKind.Interrupted && Code(outcome) == "gameCli.queueFull";
                     if (queueFull && task.Facility is { } full && !run.Immediate) slotFull = full;
-                    if (!outcome.NotSent && !queueFull) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
+                    // 每小时确认框同样在执行前拒绝、不扣费：不计入预计花费，自动确认后重发这一项不会提前碰到花费上限。
+                    var runLimit = outcome.Kind != TwCliLifeKind.Interrupted && Code(outcome) == TwCliCodes.ContinuousRunLimit;
+                    if (!outcome.NotSent && !queueFull && !runLimit) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
                     var success = outcome.Kind switch
                     {
                         TwCliLifeKind.Completed => task.Kind is "gather" or "craft",
@@ -192,8 +203,27 @@ public sealed partial class LifeService
                         }
                         var code = interrupted ? CancelCode(run) : Code(outcome);
                         if (task.Kind == "alter" && code == "gameCli.queueFull" && task.Facility is { } facility) fullFacilities.Add(facility);
-                        halt = new(task, code, outcome.BlockedKind ?? outcome.Message, interrupted || outcome.Kind == TwCliLifeKind.Failed);
+                        // 每小时确认框：勾选了自动确认且不是刚确认过，先不暂停，循环外按空格后重发这一项。
+                        if (code == TwCliCodes.ContinuousRunLimit && run.AutoConfirmRunLimit)
+                        {
+                            if (run.RunLimitConfirmedAt is { } confirmed && clock.GetUtcNow() - confirmed < RunLimitRepeat)
+                                halt = new(task, "life.runLimitConfirmFailed", "life.runLimitRepeated", false);
+                            else
+                            {
+                                confirmRunLimit = true;
+                                if (task.State != LifeTaskState.Completed) task.State = LifeTaskState.Pending;
+                                run.Current = null;
+                                Changed();
+                            }
+                        }
+                        else halt = new(task, code, outcome.BlockedKind ?? outcome.Message, interrupted || outcome.Kind == TwCliLifeKind.Failed);
                     }
+                }
+                if (confirmRunLimit)
+                {
+                    if (await ConfirmRunLimitAsync(run, ct).ConfigureAwait(false) is { } reason)
+                    { halt = new(task, "life.runLimitConfirmFailed", reason, false); break; }
+                    continue;
                 }
                 if (halt is { Code: "life.fishingStarted" }) { await life.StopActionAsync(lease.Proof, CancellationToken.None).ConfigureAwait(false); break; }
                 if (halt is not null) break;
@@ -272,6 +302,37 @@ public sealed partial class LifeService
         active.Remove(task);
         history.Add(task);
         while (history.Count > HistoryCapacity) history.RemoveAt(0);
+    }
+
+    /// <summary>
+    /// 游戏每小时的确认框：停顿后经后台输入向绑定的游戏窗口发送一次空格（确认框的“確認”按键），
+    /// 不前置窗口、不移动鼠标；成功返回空，否则返回原因码。按键只用这一次的短租约，与专注钓鱼、合奏的输入租约互斥。
+    /// </summary>
+    private async Task<string?> ConfirmRunLimitAsync(Runner run, CancellationToken ct)
+    {
+        await Task.Delay(RunLimitPause, clock, ct).ConfigureAwait(false);
+        var binding = controls.Bindings.Current;
+        if (binding is null || !string.Equals(binding.Session.Id, run.SessionId, StringComparison.Ordinal)) return "input.bindingChanged";
+        if (controls.Background.Availability() is { } unavailable) return unavailable;
+        ResourceLeaseSnapshot lease;
+        try
+        {
+            lease = controls.Leases.Acquire(new(RunLimitOwner, "life-run-limit-" + Guid.NewGuid().ToString("N"), binding.Session.Id,
+                binding.Session.BindingRevision, [GameBackgroundInputBroker.Resource], RunLimitLease));
+        }
+        catch (ResourceLeaseException error) { return error.Code; }
+        try
+        {
+            var request = new GameBackgroundRequest(RunLimitOwner, lease.Id, lease.FencingToken, binding.Session.Id, binding.Session.BindingRevision,
+                binding.Session.WindowIdentity, [new(BackgroundActionKind.Key, [], 80, VirtualKey: SpaceKey)], IntervalMilliseconds: 0);
+            await Task.Run(() => controls.Background.Execute(request, ct), ct).ConfigureAwait(false);
+        }
+        catch (GameInputException error) { return error.Code; }
+        finally { controls.Background.ReleaseRun(lease.Id); }
+        lock (gate) run.RunLimitConfirmedAt = clock.GetUtcNow();
+        trace?.Emit(DiagnosticEvents.GameCliAction, new DiagnosticFields().Value("action", "life.runLimitConfirm").Value("result", "sent").Value("code", null));
+        await Task.Delay(RunLimitSettle, clock, ct).ConfigureAwait(false);
+        return null;
     }
 
     private async Task<TwCliLifeOutcome> ExecuteRoundAsync(QueueTask task, string? workName, GameActivityProof proof, CancellationToken ct)

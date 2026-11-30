@@ -124,7 +124,11 @@ public sealed class RoomsTests
     public void InvitationAcceptsFullInviteOrSixCharacterCode()
     {
         UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
-        Assert.Equal("MabiSync/1|wss://47.111.3.134/|K7M2QX", RoomInvitationText.Format("wss://47.111.3.134/", "K7M2QX"));
+        Assert.Equal("MabiSync/1|wss://rooms.example.invalid/|K7M2QX", RoomInvitationText.Format("wss://rooms.example.invalid/", "K7M2QX"));
+        // 服务器直连房间的邀请只有房间码；其他地址（局域网、隧道、手动）仍带地址。
+        Assert.Equal("K7M2QX", LiveBackend.InvitationText("wss://ROOMS.example.invalid/", "K7M2QX", "wss://rooms.example.invalid/"));
+        Assert.Equal("MabiSync/1|ws://192.168.1.5:3132/|K7M2QX", LiveBackend.InvitationText("ws://192.168.1.5:3132/", "K7M2QX", "wss://rooms.example.invalid/"));
+        Assert.Equal("MabiSync/1|wss://rooms.example.invalid/|K7M2QX", LiveBackend.InvitationText("wss://rooms.example.invalid/", "K7M2QX", ""));
         Assert.Equal(("wss://example.invalid/ws", "AB12CD"), RoomInvitationText.Parse(" MabiSync/1|wss://example.invalid/ws|ab12cd ", out _));
         Assert.Equal(((string?)null, "AB12CD"), RoomInvitationText.Parse("ab12cd", out _));
         foreach (var bad in new[] { "ABC", "MabiSync/2|wss://x/|AB12CD", "MabiSync/1|http://x/|AB12CD", "MabiSync/1|wss://x/|AB12" })
@@ -826,7 +830,7 @@ public sealed class RoomsTests
         try
         {
             Click(window, Named<Button>(window, "CopyInviteButton"));
-            Assert.Equal(["MabiSync/1|wss://47.111.3.134/|K7M2QX"], backend.CopiedInvitations);
+            Assert.Equal(["K7M2QX"], backend.CopiedInvitations);
             Assert.True(Named<TextBlock>(window, "CopiedText").IsEffectivelyVisible);
         }
         finally { window.Close(); }
@@ -837,7 +841,7 @@ public sealed class RoomsTests
         {
             Click(window, Named<Button>(window, "CopyInviteButton"));
             Assert.Empty(failing.CopiedInvitations);
-            Assert.Equal("MabiSync/1|wss://47.111.3.134/|K7M2QX", Named<TextBox>(window, "FallbackInvitationBox").Text);
+            Assert.Equal("K7M2QX", Named<TextBox>(window, "FallbackInvitationBox").Text);
             Assert.True(Named<TextBox>(window, "FallbackInvitationBox").IsEffectivelyVisible);
         }
         finally { window.Close(); }

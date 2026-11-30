@@ -13,7 +13,7 @@ public sealed class UpdatePackageException(string code, string? detail = null) :
 }
 
 /// <summary>
-/// 一次检查得到的可安装发行：GitHub Release 的整包 zip、其 SHA-256 与下载地址；选用增量时 <see cref="Ranges"/> 记录按需分段，
+/// 一次检查得到的可安装发行：GitHub Release（或登记的国内源）的整包 zip、其 SHA-256 与下载地址；选用增量时 <see cref="Ranges"/> 记录按需分段，
 /// 从整包里只取本机缺的文件，分段不可用或校验不过时按整包字段改用完整包。计划 ID 同时用作安装事务编号。
 /// </summary>
 public sealed record UpdatePlan(int SchemaVersion, string PlanId, string Version, string DisplayVersion, string Channel, string Tag,
@@ -32,7 +32,7 @@ public sealed record UpdatePlanEstimate(string DownloadKind, long DownloadBytes,
 /// <summary>计划对应版本的更新说明缓存，保存为 <c>update/plans/&lt;计划&gt;.notes.json</c>（内容见 <see cref="UpdateNotesEntry"/>）。</summary>
 public sealed record UpdateNotesCache(IReadOnlyList<UpdateNotesEntry> Entries);
 
-/// <param name="Id">来源种类：<c>GithubDirect</c>（github.com 发行下载地址）或 <c>GithubApi</c>（REST API 资产地址）。</param>
+/// <param name="Id">来源种类：<c>GithubDirect</c>（github.com 发行下载地址）、<c>GithubApi</c>（REST API 资产地址）或 <c>Relay</c>（登记的国内源）。</param>
 public sealed record UpdatePlanSource(string Id, Uri Uri);
 
 /// <summary>计划保存在工具根的 <c>update/plans/&lt;计划&gt;.json</c>；读取拒绝未知字段、链接与超限内容。</summary>
@@ -141,7 +141,7 @@ public static class UpdatePlanStore
             if (!File.Exists(path) || new FileInfo(path).Length > MaximumNotesFileBytes) return null;
             var entries = JsonSerializer.Deserialize<UpdateNotesCache>(File.ReadAllBytes(path), Json)?.Entries;
             return entries is { Count: > 0 and <= 2 } && entries.Select(entry => entry.Language).Distinct().Count() == entries.Count &&
-                   entries.All(entry => entry.Language is "zh-Hans" or "zh-Hant" && entry.Source is "repository" or "release" &&
+                   entries.All(entry => entry.Language is "zh-Hans" or "zh-Hant" && entry.Source is "repository" or "release" or "mirror" &&
                                         entry.Markdown.Length is > 0 and <= MaximumNotesCharacters)
                 ? entries : null;
         }

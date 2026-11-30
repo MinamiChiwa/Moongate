@@ -217,6 +217,7 @@ public static class BackendApplication
             AddBackground(sp => sp.GetRequiredService<StorageMaintenanceOperations>());
             builder.Services.AddSingleton(sp => new ColorLibraryStore(sp.GetRequiredService<SqliteStore>(), clock));
             builder.Services.AddSingleton<RoomPreferenceStore>();
+            builder.Services.AddSingleton(new RoomCommunityEndpoint(portableUpdate?.CommunityEndpoint ?? ""));
             builder.Services.AddSingleton<ShortcutSettingsStore>();
             builder.Services.AddSingleton<ColorPreferenceStore>();
             builder.Services.AddSingleton<SettingsImportCoordinator>();
@@ -527,6 +528,7 @@ public static class BackendApplication
         app.MapGet(ApiContract.RoomPreferences.Path, (HttpContext context) =>
         {
             var value = RequiredService<RoomPreferenceStore>(context).Read(LocalApiMiddleware.Session(context).ClientId);
+            if (context.RequestServices.GetService<RoomCommunityEndpoint>() is { } community) value = community.Apply(value);
             context.Response.Headers.ETag = RoomPreferenceStore.ETag(value.Revision); return Results.Ok(value);
         }).WithMetadata(ApiContract.RoomPreferences);
         app.MapGet(ApiContract.ColorPreferences.Path, (HttpContext context) => Results.Ok(

@@ -1,7 +1,11 @@
 using System.IO.Compression;
 using System.Net;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using MabiTool.Contracts;
 using MabiTool.Host.Updates;
 using MabiTool.Infrastructure;
@@ -477,6 +481,166 @@ public sealed class PortableUpdateTests : IDisposable
     }
 
     [Fact]
+    public void MirrorIndexIsAcceptedOnlyWithARegisteredKeyAValidSignatureAndAllowedFiles()
+    {
+        using var mirror = new MirrorFixture();
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var registered = UpdateMirror.Create(MirrorBase, [("2026-11", mirror.PublicKey)])!;
+        const string zip = "Moongate-v0.2.2-Windows-x64.zip";
+        (string, byte[])[] files = [(zip, "zip"u8.ToArray()), (zip + ".sha256", "checksum"u8.ToArray()), (zip + ".manifest.json", "{}"u8.ToArray()),
+            ("release-notes-0.2.2.md", "notes"u8.ToArray())];
+        mirror.Sign(MirrorFixture.IndexOf("0.2.2", files));
+        var release = MirrorIndex.Verify(registered, mirror.Index, mirror.Signature);
+        Assert.Equal(("0.2.2", "v0.2.2", 4), (release.Version.ToString(), release.Tag, release.Files.Count));
+        Assert.Equal(MirrorBase + "releases/v0.2.2/" + zip, release.FileUri(zip).AbsoluteUri);
+
+        string Rejected(byte[] index, byte[] signature) =>
+            Assert.Throws<UpdateSourceException>(() => MirrorIndex.Verify(registered, index, signature)).Code;
+        // 签名之后索引被改动。
+        var tampered = mirror.Index.ToArray();
+        tampered[^3] ^= 1;
+        Assert.Equal("update.releaseMetadataInvalid", Rejected(tampered, mirror.Signature));
+        // 未登记的私钥签名，或 keyId 不在登记里。
+        mirror.Sign(MirrorFixture.IndexOf("0.2.2", files), other);
+        Assert.Equal("update.releaseMetadataInvalid", Rejected(mirror.Index, mirror.Signature));
+        mirror.Sign(MirrorFixture.IndexOf("0.2.2", files), keyId: "2027-01");
+        Assert.Equal("update.releaseMetadataInvalid", Rejected(mirror.Index, mirror.Signature));
+        // 签名正确而内容不合规：有不属于该发行的文件名、缺 .sha256、预发布版本。
+        mirror.Sign(MirrorFixture.IndexOf("0.2.2", [.. files, ("other.zip", "x"u8.ToArray())]));
+        Assert.Equal("update.releaseMetadataInvalid", Rejected(mirror.Index, mirror.Signature));
+        mirror.Sign(MirrorFixture.IndexOf("0.2.2", files.Where(file => !file.Item1.EndsWith(".sha256", StringComparison.Ordinal))));
+        Assert.Equal("update.releaseMetadataInvalid", Rejected(mirror.Index, mirror.Signature));
+        mirror.Sign(MirrorFixture.IndexOf("0.2.2-preview", files));
+        Assert.Equal("update.releaseMetadataInvalid", Rejected(mirror.Index, mirror.Signature));
+    }
+
+    [Fact]
+    public async Task ChinaTimeZoneChecksTheSignedMirrorFirstAndDownloadsFromIt()
+    {
+        var release = DeltaRelease();
+        using var mirror = PublishMirror(release);
+        var installation = new PortableInstallation(release.Installed, ToolRoot(release.Installed), ReleaseIdentity.Read(release.Installed)!);
+        var checks = release.Handler();
+        using var source = new GitHubReleaseSource(checks, retryCount: 0);
+        var service = Service(installation, source, release.Handler, timeZone: "China Standard Time");
+
+        // 检查只读国内源：版本、长度与哈希取自签名索引，计划的地址国内源在前、github.com 在后。
+        var offer = await service.CheckAsync(CancellationToken.None);
+        Assert.Equal(("0.1.2", UpdateSourceKind.Relay), (offer.ReleaseId, offer.Source));
+        Assert.All(checks.Requests, request => Assert.Equal(new Uri(MirrorBase).Host, request.RequestUri!.Host));
+        Assert.All(checks.Requests, request => Assert.Equal("Moongate-Update/1", request.Headers.UserAgent.ToString()));
+        var plan = await service.ReadPlanAsync(offer.PlanId!);
+        Assert.Equal([("Relay", MirrorBase + "releases/v0.1.2/Moongate-v0.1.2-Windows-x64.zip"), ("GithubDirect", Download + "Moongate-v0.1.2-Windows-x64.zip")],
+            plan.Sources.Select(item => (item.Id, item.Uri.AbsoluteUri)));
+        Assert.Equal((release.FullSha, (long)release.Full.Length), (plan.Sha256, plan.AssetLength));
+        Assert.NotNull(plan.Ranges);
+
+        // 增量下载的区间全部取自国内源，暂存通过清单与发行身份核对。
+        var status = await service.DownloadAsync(plan, (_, _, _) => Task.CompletedTask);
+        Assert.Equal("incremental", status.DownloadKind);
+        Assert.All(release.DownloadRequests, request => Assert.Equal(new Uri(MirrorBase).Host, request.RequestUri!.Host));
+        var staged = UpdateLayout.StagedPackage(installation.ToolRoot, plan.PlanId);
+        Assert.Null(ReleaseIdentity.Read(staged)!.Verify(staged));
+
+        // 签名正确而 .sha256 与索引记录不符：国内源与 GitHub 读到的都不采用，检查以 update.assetHashMismatch 失败。
+        mirror.Sign(MirrorFixture.IndexOf("0.1.2", MirrorFiles(release, checksum: "tampered"u8.ToArray())));
+        Assert.Equal("update.assetHashMismatch", (await Assert.ThrowsAsync<UpdateSourceException>(() => service.CheckAsync(CancellationToken.None))).Code);
+
+        // 索引换成未登记私钥的签名：不采用，改走 GitHub，计划里没有国内源地址。
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        mirror.Sign(MirrorFixture.IndexOf("0.1.2", MirrorFiles(release)), other);
+        var fallback = await service.CheckAsync(CancellationToken.None);
+        Assert.Equal(UpdateSourceKind.GithubDirect, fallback.Source);
+        Assert.Equal(["GithubDirect"], (await service.ReadPlanAsync(fallback.PlanId!)).Sources.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task OutsideChinaTheMirrorIsAppendedToGitHubAndUsedWhenGitHubFails()
+    {
+        var release = DeltaRelease();
+        using var mirror = PublishMirror(release);
+        var installation = new PortableInstallation(release.Installed, ToolRoot(release.Installed), ReleaseIdentity.Read(release.Installed)!);
+        using var source = new GitHubReleaseSource(release.Handler(), retryCount: 0);
+        var service = Service(installation, source, release.Handler);
+        // 检查结果的来源与计划里的下载地址（按顺序）。
+        async Task<string> Check()
+        {
+            var offer = await service.CheckAsync(CancellationToken.None);
+            return offer.Source + ": " + string.Join(" | ", (await service.ReadPlanAsync(offer.PlanId!)).Sources.Select(item => item.Id + " " + item.Uri.AbsoluteUri));
+        }
+        const string github = "GithubDirect " + Download + "Moongate-v0.1.2-Windows-x64.zip";
+        const string relay = "Relay " + MirrorBase + "releases/v0.1.2/Moongate-v0.1.2-Windows-x64.zip";
+
+        // GitHub 可用：签名索引同版本且完整包哈希与 GitHub 的 .sha256 一致时，国内源地址附在 GitHub 之后。
+        Assert.Equal("GithubDirect: " + github + " | " + relay, await Check());
+        // 索引记录的完整包哈希不同：只用 GitHub 地址。
+        mirror.Sign(MirrorFixture.IndexOf("0.1.2", MirrorFiles(release, zip: "other"u8.ToArray())));
+        Assert.Equal("GithubDirect: " + github, await Check());
+
+        // GitHub 直连与 API 都连不上：改用国内源，国内源地址在前。
+        mirror.Sign(MirrorFixture.IndexOf("0.1.2", MirrorFiles(release)));
+        release.GitHubDown = true;
+        Assert.Equal("Relay: " + relay + " | " + github, await Check());
+        // 国内源也读不到：update.sourcesUnreachable。
+        mirror.Down = true;
+        Assert.Equal("update.sourcesUnreachable", (await Assert.ThrowsAsync<UpdateSourceException>(() => service.CheckAsync(CancellationToken.None))).Code);
+
+        // 没有登记国内源（0.2.0 及更早的发行身份）：仍以 update.githubUnreachable 失败，不访问国内源。
+        mirror.Down = false;
+        var unregistered = Package("unregistered", "0.1.1", "old");
+        var handler = release.Handler();
+        using var plainSource = new GitHubReleaseSource(handler, retryCount: 0);
+        var plain = Service(new PortableInstallation(unregistered, ToolRoot(unregistered), ReleaseIdentity.Read(unregistered)!), plainSource);
+        Assert.Equal("update.githubUnreachable", (await Assert.ThrowsAsync<UpdateSourceException>(() => plain.CheckAsync(CancellationToken.None))).Code);
+        Assert.DoesNotContain(handler.Requests, request => request.RequestUri!.Host == new Uri(MirrorBase).Host);
+    }
+
+    [Fact]
+    public async Task NotesForAMirrorPlanComeFromTheSignedIndexAndGitHubPlansFallBackToIt()
+    {
+        using var mirror = new MirrorFixture();
+        var package = Package("installed", "0.2.0", "old");
+        RegisterMirror(package, mirror);
+        var installation = new PortableInstallation(package, ToolRoot(package), ReleaseIdentity.Read(package)!);
+        const string zip = "Moongate-v0.3.0-Windows-x64.zip";
+        var simplified = Encoding.UTF8.GetBytes("# Moongate 0.3.0 更新说明\n\n## 新增\n\n- 简体正文 [说明](user-guide.md)\n");
+        var traditional = Encoding.UTF8.GetBytes("# Moongate 0.3.0 更新說明\n\n## 新增\n\n- 繁體正文\n");
+        mirror.Sign(MirrorFixture.IndexOf("0.3.0", [(zip, "zip"u8.ToArray()), (zip + ".sha256", "checksum"u8.ToArray()),
+            ("release-notes-0.3.0.md", simplified), ("release-notes-0.3.0.zh-TW.md", traditional)]));
+        mirror.Served["release-notes-0.3.0.md"] = simplified;
+        // 国内源上的繁体说明被替换：与索引不符，不采用。
+        mirror.Served["release-notes-0.3.0.zh-TW.md"] = Encoding.UTF8.GetBytes("被替换的内容");
+        const string raw = "https://github.com/MinamiChiwa/Moongate/raw/v0.3.0/docs/release-notes-0.3.0.zh-TW.md";
+        const string rawTarget = "https://raw.githubusercontent.com/MinamiChiwa/Moongate/v0.3.0/docs/release-notes-0.3.0.zh-TW.md";
+        var handler = new FakeHandler(request => mirror.Respond(request) ?? request.RequestUri!.AbsoluteUri switch
+        {
+            raw => Redirect(rawTarget),
+            rawTarget => Text("## 新增\n\n- 繁體正文（倉庫）\n"),
+            _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        });
+        using var source = new GitHubReleaseSource(handler, retryCount: 0);
+        var service = new UpdateNotesService(installation, source);
+
+        // 计划取自国内源：简体取索引列出的说明（相对链接按 GitHub 发行标签换成绝对地址），不再读 GitHub；繁体与索引不符，改读 GitHub。
+        var relayPlan = Plan("0.3.0", 10, new string('a', 64)) with { Source = "Relay" };
+        await UpdatePlanStore.SaveAsync(installation.ToolRoot, relayPlan);
+        var notes = await service.GetAsync(relayPlan.PlanId);
+        Assert.Equal([("zh-Hans", "mirror"), ("zh-Hant", "repository")], notes.Entries.Select(entry => (entry.Language, entry.Source)));
+        Assert.Equal("## 新增\n\n- 简体正文 [说明](https://github.com/MinamiChiwa/Moongate/blob/v0.3.0/docs/user-guide.md)", notes.Entries[0].Markdown);
+        Assert.DoesNotContain(handler.Requests, request => request.RequestUri!.Host != new Uri(MirrorBase).Host &&
+            request.RequestUri.AbsoluteUri.EndsWith("release-notes-0.3.0.md", StringComparison.Ordinal));
+
+        // 计划取自 GitHub 而 GitHub 的仓库文件与 Release 正文都读不到：两种语言都读国内源。
+        mirror.Served["release-notes-0.3.0.zh-TW.md"] = traditional;
+        var githubPlan = Plan("0.3.0", 10, new string('b', 64));
+        await UpdatePlanStore.SaveAsync(installation.ToolRoot, githubPlan);
+        handler.Respond = request => mirror.Respond(request) ?? new HttpResponseMessage(HttpStatusCode.NotFound);
+        Assert.Equal([("zh-Hans", "mirror"), ("zh-Hant", "mirror")],
+            (await service.GetAsync(githubPlan.PlanId)).Entries.Select(entry => (entry.Language, entry.Source)));
+        Assert.True(File.Exists(UpdatePlanStore.NotesPath(installation.ToolRoot, githubPlan.PlanId)));
+    }
+
+    [Fact]
     public async Task CheckDuringGameInputStillReportsTheNewVersionAndSizeFollowsWhenIdle()
     {
         var release = DeltaRelease();
@@ -639,6 +803,36 @@ public sealed class PortableUpdateTests : IDisposable
         Assert.Equal(3, files);
     }
 
+    [Fact]
+    public void ReleaseIdentityMirrorIsOptionalAndTheOldReaderIgnoresIt()
+    {
+        using var mirror = new MirrorFixture();
+        var package = Package("with-mirror", "0.2.1", "new");
+        RegisterMirror(package, mirror);
+        var path = Path.Combine(package, "components", "release.json");
+        var withRooms = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        withRooms["rooms"] = JsonSerializer.SerializeToNode(new { communityEndpoint = "wss://rooms.example.invalid/" });
+        File.WriteAllText(path, withRooms.ToJsonString());
+        // 已安装的 0.2.0 用当时的读取器（DataContractJsonSerializer，契约里没有 mirror 与 rooms）核对新包：多出的字段被忽略。
+        using (var input = File.OpenRead(Path.Combine(package, "components", "release.json")))
+        {
+            var legacy = Assert.IsType<LegacyReleaseIdentity>(new DataContractJsonSerializer(typeof(LegacyReleaseIdentity)).ReadObject(input));
+            Assert.Equal(("0.2.1", "core"), (legacy.DisplayVersion, legacy.Components!.Single().Id));
+        }
+        var identity = ReleaseIdentity.Read(package)!;
+        Assert.Null(identity.Verify(package));
+        var installation = new PortableInstallation(package, ToolRoot(package), identity);
+        Assert.Equal((MirrorBase, "wss://rooms.example.invalid/"), (installation.Mirror!.BaseUri.AbsoluteUri, installation.CommunityEndpoint));
+        Assert.Equal("", PortableInstallation.ValidCommunityEndpoint("ws://rooms.example.invalid/"));
+        Assert.Equal("", PortableInstallation.ValidCommunityEndpoint("wss://user@rooms.example.invalid/?x=1"));
+        // 没有登记，或登记不合规（不是 HTTPS、主机是 IP、公钥无效）时按未登记处理。
+        var plain = Package("without-mirror", "0.2.1", "new");
+        Assert.Null(new PortableInstallation(plain, ToolRoot(plain), ReleaseIdentity.Read(plain)!).Mirror);
+        Assert.Null(UpdateMirror.Create("http://example.com/", [("2026-11", mirror.PublicKey)]));
+        Assert.Null(UpdateMirror.Create("https://1.2.3.4/", [("2026-11", mirror.PublicKey)]));
+        Assert.Null(UpdateMirror.Create(MirrorBase, [("2026-11", "bm90LWEta2V5")]));
+    }
+
     private static readonly DatabaseMigration Migration = new("update-test", 1,
         "CREATE TABLE update_values (id INTEGER PRIMARY KEY, value TEXT NOT NULL) STRICT;");
 
@@ -753,6 +947,10 @@ public sealed class PortableUpdateTests : IDisposable
     private sealed record DeltaFixture(string Installed, string FullPath, byte[] Full, byte[] Served, byte[] Manifest, string FullSha, bool RangeIgnored)
     {
         public List<HttpRequestMessage> DownloadRequests { get; } = [];
+        /// <summary>同一发行的国内源（<see cref="PublishMirror"/>）；完整包同样支持单区间 Range。</summary>
+        public MirrorFixture? Mirror { get; set; }
+        /// <summary>GitHub 的全部主机都连不上。</summary>
+        public bool GitHubDown { get; set; }
         private long served;
         private int inFlight;
         private int maxInFlight;
@@ -766,6 +964,10 @@ public sealed class PortableUpdateTests : IDisposable
             handler = new FakeHandler(request =>
             {
                 if (handler != Checks) DownloadRequests.Add(request);
+                if (request.RequestUri!.AbsoluteUri == MirrorBase + "releases/v0.1.2/Moongate-v0.1.2-Windows-x64.zip" && Mirror is { Down: false })
+                    return Asset(request);
+                if (Mirror?.Respond(request) is { } mirrored) return mirrored;
+                if (GitHubDown) throw new HttpRequestException("offline");
                 return request.RequestUri!.AbsoluteUri switch
                 {
                     "https://github.com/MinamiChiwa/Moongate/releases/latest" =>
@@ -802,6 +1004,101 @@ public sealed class PortableUpdateTests : IDisposable
 
         // 第一个处理器供 GitHubReleaseSource 检查使用，之后创建的供下载使用。
         private FakeHandler? Checks { get; set; }
+    }
+
+    private const string MirrorBase = "https://moongate-test.cos.ap-shanghai.myqcloud.com/";
+
+    /// <summary>
+    /// 测试用国内源：临时生成的 P-256 密钥、签名索引 <c>stable/latest.json</c> 与签名，以及 <c>releases/&lt;标签&gt;/</c> 下的文件内容。
+    /// <see cref="Down"/> 时所有请求都连不上。
+    /// </summary>
+    private sealed class MirrorFixture : IDisposable
+    {
+        public ECDsa Key { get; } = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        public string PublicKey => Convert.ToBase64String(Key.ExportSubjectPublicKeyInfo());
+        public byte[] Index { get; private set; } = [];
+        public byte[] Signature { get; private set; } = [];
+        public Dictionary<string, byte[]> Served { get; } = new(StringComparer.Ordinal);
+        public bool Down { get; set; }
+
+        public static object IndexOf(string version, IEnumerable<(string Name, byte[] Content)> files) => new
+        {
+            schemaVersion = 1, product = "Moongate", channel = "stable", version, tag = "v" + version, publishedAt = "2026-12-01T00:00:00Z",
+            files = files.Select(file => new { name = file.Name, length = file.Content.Length, sha256 = Hex(file.Content) }).ToArray()
+        };
+
+        /// <summary>写出索引并签名（默认用登记的密钥与 keyId）。</summary>
+        public void Sign(object index, ECDsa? signer = null, string keyId = "2026-11")
+        {
+            Index = JsonSerializer.SerializeToUtf8Bytes(index);
+            Signature = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                keyId, algorithm = "ecdsa-p256-sha256",
+                signature = Convert.ToBase64String((signer ?? Key).SignData(Index, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+            });
+        }
+
+        /// <summary>国内源主机的响应；其他主机返回空。</summary>
+        public HttpResponseMessage? Respond(HttpRequestMessage request)
+        {
+            var uri = request.RequestUri!.AbsoluteUri;
+            if (!uri.StartsWith(MirrorBase, StringComparison.Ordinal)) return null;
+            if (Down) throw new HttpRequestException("offline");
+            var path = uri[MirrorBase.Length..];
+            if (path == "stable/latest.json") return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Index) };
+            if (path == "stable/latest.json.sig") return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Signature) };
+            return path.StartsWith("releases/", StringComparison.Ordinal) && Served.TryGetValue(path[(path.LastIndexOf('/') + 1)..], out var content)
+                ? new(HttpStatusCode.OK) { Content = new ByteArrayContent(content) }
+                : new(HttpStatusCode.NotFound);
+        }
+
+        public void Dispose() => Key.Dispose();
+    }
+
+    /// <summary>0.1.2 在国内源上的文件：完整包、.sha256 与清单；可替换其中某项写进索引的内容（实际提供的文件不变）。</summary>
+    private static (string, byte[])[] MirrorFiles(DeltaFixture release, byte[]? zip = null, byte[]? checksum = null) =>
+    [
+        ("Moongate-v0.1.2-Windows-x64.zip", zip ?? release.Full),
+        ("Moongate-v0.1.2-Windows-x64.zip.sha256", checksum ?? Encoding.UTF8.GetBytes(release.FullSha + "  Moongate-v0.1.2-Windows-x64.zip\n")),
+        ("Moongate-v0.1.2-Windows-x64.zip.manifest.json", release.Manifest)
+    ];
+
+    /// <summary>把 0.1.2 同步到测试国内源并签名，在本机 0.1.1 的发行身份里登记该国内源。</summary>
+    private static MirrorFixture PublishMirror(DeltaFixture release)
+    {
+        var mirror = new MirrorFixture();
+        foreach (var (name, content) in MirrorFiles(release).Where(file => !file.Item1.EndsWith(".zip", StringComparison.Ordinal)))
+            mirror.Served[name] = content;
+        mirror.Sign(MirrorFixture.IndexOf("0.1.2", MirrorFiles(release)));
+        RegisterMirror(release.Installed, mirror);
+        release.Mirror = mirror;
+        return mirror;
+    }
+
+    /// <summary>在包根的发行身份里写入国内源登记（与 package-inventory.py 写出的 <c>mirror</c> 字段相同）。身份文件不计入组件树哈希。</summary>
+    private static void RegisterMirror(string package, MirrorFixture mirror)
+    {
+        var path = Path.Combine(package, "components", "release.json");
+        var identity = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        identity["mirror"] = JsonSerializer.SerializeToNode(new { baseUri = MirrorBase, keys = new[] { new { id = "2026-11", publicKey = mirror.PublicKey } } });
+        File.WriteAllText(path, identity.ToJsonString());
+    }
+
+    private static string Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    /// <summary>0.2.0 的发行身份数据契约：成员与当时的 <see cref="ReleaseIdentity"/> 相同，没有 <c>mirror</c>。</summary>
+    [DataContract]
+    private sealed class LegacyReleaseIdentity
+    {
+        [DataMember(Name = "schemaVersion")] public int SchemaVersion { get; set; }
+        [DataMember(Name = "product")] public string Product { get; set; } = "";
+        [DataMember(Name = "version")] public string Version { get; set; } = "";
+        [DataMember(Name = "channel")] public string Channel { get; set; } = "";
+        [DataMember(Name = "displayVersion")] public string DisplayVersion { get; set; } = "";
+        [DataMember(Name = "repository")] public string Repository { get; set; } = "";
+        [DataMember(Name = "builtAt")] public string BuiltAt { get; set; } = "";
+        [DataMember(Name = "entry")] public ReleaseFile? Entry { get; set; }
+        [DataMember(Name = "components")] public ReleaseComponent[]? Components { get; set; }
     }
 
     private string Package(string name, string displayVersion, string marker, IReadOnlyDictionary<string, string>? coreFiles = null)
@@ -858,9 +1155,9 @@ public sealed class PortableUpdateTests : IDisposable
     }
 
     private static PortableUpdateService Service(PortableInstallation installation, GitHubReleaseSource source, Func<HttpMessageHandler>? handler = null,
-        ActivityBarrier? barrier = null, OperationStore? operations = null) =>
+        ActivityBarrier? barrier = null, OperationStore? operations = null, string timeZone = "Taipei Standard Time") =>
         new(installation, source, null!, operations!, () => new UpdatePolicy(), barrier ?? new ActivityBarrier(), null!, null!, TimeProvider.System,
-            createHandler: handler, freeSpace: _ => long.MaxValue);
+            createHandler: handler, freeSpace: _ => long.MaxValue, timeZoneId: () => timeZone);
 
     private static ReplacerTimeouts Fast() => new() { Health = TimeSpan.FromSeconds(5), ProcessExit = TimeSpan.FromSeconds(5) };
 
@@ -884,11 +1181,12 @@ public sealed class PortableUpdateTests : IDisposable
     private sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = [];
+        public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; set; } = respond;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            var response = respond(request);
+            var response = Respond(request);
             response.RequestMessage = request;
             return Task.FromResult(response);
         }

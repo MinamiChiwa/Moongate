@@ -418,6 +418,10 @@ public sealed class LifeTests
         tree.CountText = "30";
         tree.AddCommand.Execute(tree);
         Assert.Equal(("gather", "原木", 30), (backend.LifeTaskAdds.Single().Kind, backend.LifeTaskAdds.Single().DisplayName, backend.LifeTaskAdds.Single().Count));
+        // 加入后在页面顶部给出反馈（不是失败消息），总队列卡片随之展开。
+        Assert.True(model.HasAddedNotice);
+        Assert.Contains("采集 原木 × 30 个", model.AddedNotice);
+        Assert.False(model.MessageFailed);
         // 刷新保持展开状态与已生成的行。
         backend.PublishLife(Snapshot(gather: [Tree("堅硬原木", null, "life.gatherNotInClient"), Tree(), Tree("鮭魚", "釣魚", null, true), Tree("樹枝", null, "life.gatherMultiple")]));
         Assert.True(model.SkillGroups[0].IsExpanded);

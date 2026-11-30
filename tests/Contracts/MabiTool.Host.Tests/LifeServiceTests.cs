@@ -81,7 +81,7 @@ public sealed class LifeServiceTests
         public LifeClientTables? Tables { get; set; }
         private readonly SystemInfo info = new("Moongate", "0.1.0", "1.0", "epoch", DateTimeOffset.UtcNow, "test", "test");
 
-        public Rig(string[]? catalog = null, bool connect = true, LifeQueueStore? store = null)
+        public Rig(string[]? catalog = null, bool connect = true, LifeQueueStore? store = null, IGameBackgroundInputDevice? background = null)
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
             while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "MabiTool.slnx"))) directory = directory.Parent;
@@ -101,6 +101,7 @@ public sealed class LifeServiceTests
             var time = TimeProvider.System;
             Controls = GameControlContext.Create(new ResourceLeaseCoordinator(time), time, true);
             Controls.Bindings.Update(new("TW", 4242, DateTimeOffset.UtcNow.AddMinutes(-5), new(900), "build", new(0, 0, 1280, 720), 96, 96, false));
+            if (background is not null) Controls = Controls with { Background = new GameBackgroundInputBroker(Controls.Leases, Controls.Bindings, background, time) };
             Connector = new(Controls, info, new(null), environment, time);
             Client = new(Connector, time) { Reader = (_, _) => Tables ?? throw new InvalidDataException("没有客户端表") };
             Life = new(Connector, Controls, info, Client, time, store: store);
@@ -166,6 +167,54 @@ public sealed class LifeServiceTests
         }
 
         public void Dispose() { Life.Dispose(); Connector.Dispose(); Directory.Delete(root, true); }
+    }
+
+    /// <summary>记录后台按键的离线设备。</summary>
+    private sealed class KeyRecorder : IGameBackgroundInputDevice
+    {
+        private readonly List<string> keys = [];
+        public List<string> Keys { get { lock (keys) return [.. keys]; } }
+        public string? Unavailable(GameWindowBinding binding) => null;
+        public void Gesture(UInt64String window, IReadOnlyList<PhysicalScreenPoint[]> frames, int holdMilliseconds, int releaseDelayMilliseconds, Action checkpoint) =>
+            throw new InvalidOperationException("不应有触控");
+        public void Key(UInt64String window, ushort virtualKey, bool down) { lock (keys) keys.Add($"{window}:{virtualKey}:{(down ? "down" : "up")}"); }
+        public void ReleaseAll() { }
+    }
+
+    [Fact]
+    public async Task TheHourlyConfirmationIsConfirmedWithABackgroundSpaceAndTheItemRetriedOnce()
+    {
+        const string limit = "{\"status\":\"rejected\",\"body\":{\"error\":\"continuous_run_limit\",\"message\":\"m\"}}";
+        var device = new KeyRecorder();
+        using var rig = new Rig(background: device);
+        await rig.ReadyAsync();
+        // 被每小时确认框拒绝：停顿后向绑定窗口按一次空格（按下、松开），重发同一项并完成。
+        await rig.AddAsync("gather", "原木", 10);
+        Enqueue(rig, "execute_gathering", limit, Completed);
+        await rig.RunQueueAsync(5);
+        var done = await rig.IdleAsync();
+        Assert.Equal(LifeTaskState.Completed, done.Tasks!.Tasks.Single().State.KnownValue);
+        Assert.Equal(["900:32:down", "900:32:up"], device.Keys);
+        // 确认后不久又被同一原因拒绝：确认没有生效，暂停并写明，不反复按键。
+        var second = (await rig.AddAsync("gather", "原木", 10)).Tasks!.Tasks.Last();
+        Enqueue(rig, "execute_gathering", limit, limit);
+        await rig.RunQueueAsync(5);
+        var repeated = await rig.IdleAsync();
+        Assert.Equal((LifeQueueState.Paused, "life.runLimitConfirmFailed", "life.runLimitRepeated", second.Id),
+            (repeated.Tasks!.State.KnownValue, repeated.Tasks.PauseCode, repeated.Tasks.PauseDetail, repeated.Tasks.PauseTaskId));
+        Assert.Equal(4, device.Keys.Count);
+
+        // 没有后台输入（模拟宿主）：暂停并写明原因；开始时不勾选自动确认则按原样暂停，不按键。
+        using var plain = new Rig();
+        await plain.ReadyAsync();
+        await plain.AddAsync("gather", "原木", 10);
+        Enqueue(plain, "execute_gathering", limit);
+        await plain.RunQueueAsync(5);
+        var unavailable = await plain.IdleAsync();
+        Assert.Equal(("life.runLimitConfirmFailed", "input.backgroundSimulation"), (unavailable.Tasks!.PauseCode, unavailable.Tasks.PauseDetail));
+        Enqueue(plain, "execute_gathering", limit);
+        await plain.Life.CommandAsync(new("start", 5, null, false));
+        Assert.Equal("gameCli.continuousRunLimit", (await plain.IdleAsync()).Tasks!.PauseCode);
     }
 
     [Fact]

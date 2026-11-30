@@ -1,0 +1,20 @@
+# 合奏服务入口：对外只提供 wss://<服务器 IP>/，证书为 Let's Encrypt 的 IP 证书（shortlived 配置，约 6 天，
+# Caddy 自动续期；HTTP-01 验证走 80 端口）。房间服务的 /health 不对外。PUBLIC_IP 来自 compose 的 .env。
+# 按 IP 连接的客户端不发送 SNI；容器内的本地地址也不是公网 IP，default_sni 让这类握手使用该 IP 的证书。
+{
+	default_sni {$PUBLIC_IP}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$PUBLIC_IP} {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			profile shortlived
+		}
+	}
+	respond /health 404
+	reverse_proxy room-server:3132
+}

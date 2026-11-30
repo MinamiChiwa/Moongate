@@ -153,6 +153,14 @@
                   IsEnabled="{Binding CanClearFinished}" />
           <TextBlock x:Name="QueueCostText" Classes="note" VerticalAlignment="Center" Margin="0,0,0,4" TextWrapping="Wrap" Text="{Binding CostLine}" IsVisible="{Binding HasCostLine}" />
         </WrapPanel>
+        <!-- 加入任务后的反馈：写明加入了什么、在队列第几项，几秒后消失。 -->
+        <Border x:Name="QueueAddedBanner" Classes="banner success" IsVisible="{Binding HasAddedNotice}">
+          <TextBlock x:Name="QueueAddedText" Classes="body" TextWrapping="Wrap" Text="{Binding AddedNotice}" />
+        </Border>
+        <!-- 游戏每小时的确认框：常驻在队列按钮下方；队列因此暂停时只显示暂停原因。 -->
+        <Border x:Name="QueueLimitBanner" Classes="banner warning" IsVisible="{Binding ShowLimitNotice}">
+          <TextBlock x:Name="QueueLimitText" Classes="body" TextWrapping="Wrap" Text="{Binding LimitNotice}" />
+        </Border>
         <Border x:Name="QueuePauseBanner" Classes="banner warning" IsVisible="{Binding HasQueuePause}">
           <TextBlock x:Name="QueuePauseText" Classes="note" TextWrapping="Wrap" Text="{Binding QueuePause}" />
         </Border>
@@ -368,7 +376,8 @@
           </controls:Card>
 
           <!-- 总队列：已安排的任务按顺序执行；可拖动排序、改数量、删除。开始、暂停/继续、停止当前、清空已完成在页面顶部。 -->
-          <controls:Card x:Name="QueueCard" CardId="queue" Title="{Binding QueueTitle}" TitleTip="{Binding QueueTip}" Size="FullWidth" AllowedSizes="TwoByAuto">
+          <controls:Card x:Name="QueueCard" CardId="queue" Title="{Binding QueueTitle}" TitleTip="{Binding QueueTip}" Size="FullWidth" AllowedSizes="TwoByAuto"
+                         RemembersExpanded="False">
             <controls:Card.Icon>
               <controls:IconTile Slot="life.queue" Fallback="队" Accent="{StaticResource LifeAccentBrush}" />
             </controls:Card.Icon>
@@ -488,6 +497,9 @@
           </ItemsControl>
           <CheckBox x:Name="SlotAutoCollectBox" IsChecked="{Binding SlotAutoCollect, Mode=TwoWay}" IsVisible="{Binding ShowSlotAutoCollect}">
             <TextBlock TextWrapping="Wrap" Text="{Binding SlotAutoCollectText}" />
+          </CheckBox>
+          <CheckBox x:Name="AutoConfirmRunLimitBox" IsChecked="{Binding AutoConfirmRunLimit, Mode=TwoWay}" IsVisible="{Binding ShowAutoConfirmRunLimit}">
+            <TextBlock TextWrapping="Wrap" Text="{Binding AutoConfirmRunLimitText}" />
           </CheckBox>
           <CheckBox x:Name="RememberBox" Content="{Binding RememberText}" IsChecked="{Binding ConfirmRemember, Mode=TwoWay}" />
           <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">

@@ -15,9 +15,11 @@ public sealed record RoomPreferences(UInt64String Revision, string Endpoint, str
     IReadOnlyDictionary<string, ModeInputPreferences> Bindings, IReadOnlyDictionary<string, int> StartInputKinds,
     bool RequiresGameBinding, string LocalStopActionId)
 {
-    /// <summary>原工具内置的服务器直连入口，使用系统默认证书校验。</summary>
-    public const string BuiltInCommunityEndpoint = "wss://47.111.3.134/";
-    public string CommunityEndpoint => BuiltInCommunityEndpoint;
+    /// <summary>
+    /// 服务器直连入口（<c>wss://</c>，系统默认证书校验）。由发行身份 <c>rooms.communityEndpoint</c> 提供，宿主在偏好接口返回时填入、
+    /// 保存偏好时清空，不写入数据库；没有登记（例如从源码构建）时为空，前端写明需在高级连接填写服务地址。
+    /// </summary>
+    public string CommunityEndpoint { get; init; } = "";
     public static RoomPreferences Default => new(new(0), "", "community", "", "", 5000, 0, 30000, 0,
         global::MabiTool.Contracts.MusicStopRule.FirstCycle, false, .9,
         new Dictionary<string, ModeInputPreferences> { ["emote"] = new(null, null, false),

@@ -31,6 +31,13 @@ internal sealed class ReleaseIdentity
     [DataMember(Name = "builtAt")] public string BuiltAt { get; set; } = "";
     [DataMember(Name = "entry")] public ReleaseFile? Entry { get; set; }
     [DataMember(Name = "components")] public ReleaseComponent[]? Components { get; set; }
+    /// <summary>
+    /// 可选的国内源登记（地址与验签公钥），没有登记时为空。这里不校验内容：替换器与包根入口用不到它，
+    /// 宿主按登记规则核对，不合规时视为未登记。0.2.0 及更早版本的读取器忽略这个字段。
+    /// </summary>
+    [DataMember(Name = "mirror", IsRequired = false, EmitDefaultValue = false)] public ReleaseMirror? Mirror { get; set; }
+    /// <summary>可选的服务器直连地址（发行者本地配置，打包时写入，不进仓库）；宿主按规则核对，不合规时视为没有登记。</summary>
+    [DataMember(Name = "rooms", IsRequired = false, EmitDefaultValue = false)] public ReleaseRooms? Rooms { get; set; }
 
     /// <summary>读取包根下的发行身份；文件缺失时返回空，内容无效时抛出 <see cref="InvalidDataException"/>。</summary>
     internal static ReleaseIdentity? Read(string packageRoot)
@@ -143,4 +150,27 @@ internal sealed class ReleaseComponent
     [DataMember(Name = "id")] public string Id { get; set; } = "";
     [DataMember(Name = "files")] public int Files { get; set; }
     [DataMember(Name = "treeSha256")] public string TreeSha256 { get; set; } = "";
+}
+
+/// <summary>国内源登记：<c>baseUri</c> 为存储桶地址（以 <c>/</c> 结尾），<c>keys</c> 为签名索引的验签公钥。</summary>
+[DataContract]
+internal sealed class ReleaseMirror
+{
+    [DataMember(Name = "baseUri")] public string? BaseUri { get; set; }
+    [DataMember(Name = "keys")] public ReleaseMirrorKey[]? Keys { get; set; }
+}
+
+/// <summary>验签公钥：<c>publicKey</c> 为 ECDSA P-256 SubjectPublicKeyInfo（DER）的 Base64。</summary>
+[DataContract]
+internal sealed class ReleaseMirrorKey
+{
+    [DataMember(Name = "id")] public string? Id { get; set; }
+    [DataMember(Name = "publicKey")] public string? PublicKey { get; set; }
+}
+
+/// <summary>房间相关的发行登记：<c>communityEndpoint</c> 为服务器直连的 <c>wss://</c> 地址。</summary>
+[DataContract]
+internal sealed class ReleaseRooms
+{
+    [DataMember(Name = "communityEndpoint")] public string? CommunityEndpoint { get; set; }
 }

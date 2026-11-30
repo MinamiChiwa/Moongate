@@ -16,6 +16,8 @@ public static class LifeText
         ["gameCli.continuousRunLimit"] = ("CLI 工具已连续运行 1 小时，游戏弹出了确认框（台服界面只显示“AI”与数字），请在游戏里按“確認”后点继续",
             "CLI 工具已連續執行 1 小時，遊戲跳出了確認框（台服介面只顯示「AI」與數字），請在遊戲裡按「確認」後點繼續"),
         ["gameCli.blocked"] = ("游戏里有界面或状态需要你处理，处理后请重新执行", "遊戲裡有介面或狀態需要你處理，處理後請重新執行"),
+        ["life.runLimitConfirmFailed"] = ("游戏每小时的确认框没能自动确认", "遊戲每小時的確認框沒能自動確認"),
+        ["life.runLimitRepeated"] = ("按空格确认后游戏仍然弹出确认框", "按空白鍵確認後遊戲仍然跳出確認框"),
         ["gameCli.overweight"] = ("背包超重，请先整理", "背包超重，請先整理"),
         ["gameCli.toolMissing"] = ("没有所需的工具", "沒有所需的工具"),
         ["gameCli.toolBroken"] = ("工具耐久为 0，已不能使用", "工具耐久為 0，已不能使用"),
@@ -147,6 +149,11 @@ public static class LifeText
     public static IReadOnlyCollection<string> KnownReasons => Reasons.Keys;
 
     /// <summary><c>blocked</c> 带的界面或状态种类：已知种类写具体做法，其余写通用说明（不显示英文代码）。</summary>
+    /// <summary>自动确认每小时确认框失败：写明原因（后台输入不可用、绑定变化、按键后仍被拒绝等）与手动处理方法。</summary>
+    public static string RunLimitConfirmFailed(string? detail) =>
+        Reason("life.runLimitConfirmFailed") + (detail is { Length: > 0 } ? Pick("（", "（") + Reason(detail) + Pick("）", "）") : string.Empty)
+        + Pick("，请在游戏里按“確認”后点继续", "，請在遊戲裡按「確認」後點繼續");
+
     public static string Blocked(string? kind) => kind switch
     {
         "unknown_modal" => Pick("游戏画面上有窗口挡住，请关闭后重试", "遊戲畫面上有視窗擋住，請關閉後重試"),

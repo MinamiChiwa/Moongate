@@ -1,12 +1,16 @@
 """按实际目录包生成发行身份、来源、许可与 SPDX 2.3 清单。"""
 import argparse
+import base64
+import binascii
 from datetime import datetime, timezone
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+from urllib.parse import urlsplit
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -73,17 +77,94 @@ def verify_life_vision(repository, component):
     return lock
 
 
-def write_release_identity(package, components_root, component_ids, arguments):
-    """components/release.json：宿主据此得知自己的版本，更新时用它核对下载包与暂存目录。"""
+# ECDSA P-256 公钥的 SubjectPublicKeyInfo 必含的两个 OID：id-ecPublicKey 与 prime256v1。
+EC_PUBLIC_KEY_OID = bytes.fromhex("06072a8648ce3d0201")
+P256_CURVE_OID = bytes.fromhex("06082a8648ce3d030107")
+
+
+def read_update_mirror(repository):
+    """packaging/update-mirror.json：国内源地址与验签公钥。
+    文件不存在、baseUri 为空或 keys 为空时视为未登记，返回 None；登记内容不合规时停止打包。"""
+    path = repository / "packaging/update-mirror.json"
+    if not path.is_file():
+        return None
+    value = read(path)
+    if not isinstance(value, dict) or set(value) - {"baseUri", "keys"}:
+        raise ValueError("国内源登记只能包含 baseUri 与 keys")
+    base, keys = value.get("baseUri", ""), value.get("keys", [])
+    if not isinstance(base, str) or not isinstance(keys, list):
+        raise ValueError("国内源登记的 baseUri 须为字符串、keys 须为数组")
+    if not base or not keys:
+        return None
+    parts = urlsplit(base)
+    try:
+        port = parts.port
+    except ValueError:
+        raise ValueError("国内源地址的端口无效") from None
+    host = parts.hostname or ""
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        literal_ip = True
+    except ValueError:
+        literal_ip = False
+    if (parts.scheme != "https" or port not in (None, 443) or "@" in parts.netloc or "?" in base or "#" in base
+            or not parts.path.endswith("/") or not host or literal_ip or host == "localhost" or host.endswith(".localhost")):
+        raise ValueError("国内源地址须为 https、默认端口、不带用户信息、查询与片段、路径以 / 结尾、主机名不是 IP 或 localhost：" + base)
+    entries, seen = [], set()
+    for key in keys:
+        if not isinstance(key, dict) or set(key) != {"id", "publicKey"}:
+            raise ValueError("国内源公钥须为 {id, publicKey}")
+        key_id, public_key = key["id"], key["publicKey"]
+        if not isinstance(key_id, str) or not re.fullmatch(r"[a-z0-9-]{1,32}", key_id) or key_id in seen:
+            raise ValueError(f"国内源公钥 id 须为 1–32 个小写字母、数字或连字符且不重复：{key_id}")
+        try:
+            der = base64.b64decode(public_key, validate=True) if isinstance(public_key, str) else b""
+        except binascii.Error:
+            der = b""
+        if not 59 <= len(der) <= 160 or der[0] != 0x30 or EC_PUBLIC_KEY_OID not in der or P256_CURVE_OID not in der:
+            raise ValueError(f"国内源公钥 {key_id} 不是 ECDSA P-256 SubjectPublicKeyInfo 的 Base64")
+        seen.add(key_id)
+        entries.append(dict(id=key_id, publicKey=public_key))
+    return dict(baseUri=base, keys=entries)
+
+
+def read_rooms_config(path):
+    r"""发行者本地的服务器直连配置（默认 %USERPROFILE%\.moongate-release\rooms.json，不进仓库）：{"communityEndpoint": "wss://…/"}。
+    没有给出或文件不存在时返回 None；内容不合规时停止打包。地址不打印到输出里。"""
+    if path is None or not path.is_file():
+        return None
+    value = read(path)
+    if not isinstance(value, dict) or set(value) != {"communityEndpoint"} or not isinstance(value["communityEndpoint"], str):
+        raise ValueError("服务器直连配置只能包含字符串 communityEndpoint")
+    endpoint = value["communityEndpoint"]
+    parts = urlsplit(endpoint)
+    try:
+        port = parts.port
+    except ValueError:
+        raise ValueError("服务器直连地址的端口无效") from None
+    if (parts.scheme != "wss" or not parts.hostname or "@" in parts.netloc or parts.query or parts.fragment
+            or "?" in endpoint or "#" in endpoint or len(endpoint) > 256 or (port is not None and not 0 < port < 65536)):
+        raise ValueError("服务器直连地址须为不带用户信息、查询与片段的 wss:// 地址")
+    return dict(communityEndpoint=endpoint)
+
+
+def write_release_identity(package, components_root, component_ids, arguments, mirror=None, rooms=None):
+    """components/release.json：宿主据此得知自己的版本，更新时用它核对下载包与暂存目录。
+    登记了国内源时另写可选字段 mirror（地址与验签公钥）；0.2.0 及更早版本读取时忽略该字段。"""
     components = []
     for component in component_ids:
         tree, count = tree_sha256(components_root / component)
         components.append(dict(id=component, files=count, treeSha256=tree))
     display = arguments.version + ("-preview" if arguments.channel == "preview" else "")
-    write(components_root / "release.json", dict(
+    identity = dict(
         schemaVersion=1, product="Moongate", version=arguments.version, channel=arguments.channel, displayVersion=display,
         repository=arguments.repository_name, builtAt=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        entry=dict(path="Moongate.exe", sha256=digest(package / "Moongate.exe")), components=components))
+        entry=dict(path="Moongate.exe", sha256=digest(package / "Moongate.exe")), components=components)
+    if mirror:
+        identity["mirror"] = mirror
+    if rooms:
+        identity["rooms"] = rooms
+    write(components_root / "release.json", identity)
 
 
 def inventory(repository, package, arguments):
@@ -95,6 +176,8 @@ def inventory(repository, package, arguments):
         raise ValueError("发行仓库须为 owner/name")
     if not package.is_relative_to(repository / "artifacts"):
         raise ValueError("发行输出须位于仓库 artifacts")
+    mirror = read_update_mirror(repository)
+    rooms = read_rooms_config(arguments.rooms_config)
     for path in (package, *package.parents):
         if path.is_symlink() or path.is_junction():
             raise ValueError("发行输出包含链接目录")
@@ -331,7 +414,7 @@ def inventory(repository, package, arguments):
           "runtimeDistributions": [dict(componentId="dotnet-runtime", version=arguments.runtime_version, runtimeMode="framework-dependent")],
           "externalDependencies": [{"id": "npcap", "bundled": False}] if "observation-worker" in component_ids else []})
     # 发行身份写在 SBOM 之前，自身也列入 SBOM；树哈希只覆盖组件目录，不含身份文件本身。
-    write_release_identity(package, components_root, component_ids, arguments)
+    write_release_identity(package, components_root, component_ids, arguments, mirror, rooms)
     files = []
     for path in [launcher, *sorted(components_root.rglob("*"))]:
         if path.is_symlink() or path.is_junction():
@@ -349,7 +432,9 @@ def inventory(repository, package, arguments):
           name=arguments.release_id, documentNamespace=f"https://mabitool.local/spdx/{arguments.release_id}/{uuid.uuid4()}",
           creationInfo=dict(creators=["Tool: MabiTool-package-inventory"], created=now), packages=packages,
           files=files, relationships=relationships, hasExtractedLicensingInfos=extracted))
-    print(f"已登记 {len(component_ids)} 个组件、{len(packages)} 项来源/依赖和 {len(files)} 个发行文件")
+    print(f"已登记 {len(component_ids)} 个组件、{len(packages)} 项来源/依赖和 {len(files)} 个发行文件"
+          + (f"；国内源 {mirror['baseUri']}（公钥 {'、'.join(key['id'] for key in mirror['keys'])}）" if mirror else "；未登记国内源")
+          + ("；已登记服务器直连地址" if rooms else "；未登记服务器直连地址"))
 
 
 def main():
@@ -361,6 +446,7 @@ def main():
     parser.add_argument("--release-id", required=True)
     parser.add_argument("--channel", required=True)
     parser.add_argument("--repository-name", default="MinamiChiwa/Moongate")
+    parser.add_argument("--rooms-config", type=Path, default=None)
     parser.add_argument("--nuget-packages", type=Path, default=Path(os.environ.get("NUGET_PACKAGES", Path.home() / ".nuget/packages")))
     arguments = parser.parse_args()
     inventory(arguments.repository.resolve(), arguments.package.resolve(), arguments)

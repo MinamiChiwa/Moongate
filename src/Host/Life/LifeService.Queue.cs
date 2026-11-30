@@ -317,7 +317,7 @@ public sealed partial class LifeService
     {
         switch (request?.Action)
         {
-            case "start": await StartQueueAsync(request.ExpectedCostCeiling, request.AutoCollect ?? true, ct).ConfigureAwait(false); break;
+            case "start": await StartQueueAsync(request.ExpectedCostCeiling, request.AutoCollect ?? true, request.AutoConfirmRunLimit ?? true, ct).ConfigureAwait(false); break;
             case "pause":
                 lock (gate)
                 {
@@ -341,7 +341,7 @@ public sealed partial class LifeService
     private int Ceiling(TwCliCatalog? catalog) =>
         (int)Math.Min(int.MaxValue, active.Where(x => !x.Immediate).Sum(task => (long)task.RemainingCalls * (UnitCost(catalog, task.Kind)?.Amount ?? 0)));
 
-    private async Task StartQueueAsync(int? expectedCeiling, bool autoCollect, CancellationToken ct)
+    private async Task StartQueueAsync(int? expectedCeiling, bool autoCollect, bool autoConfirmRunLimit, CancellationToken ct)
     {
         var status = connector.Current;
         if (status.Status.KnownValue != GameConnectorStatus.Connected)
@@ -360,7 +360,7 @@ public sealed partial class LifeService
                 throw new OperationException("life.costChanged", "整队花费与确认时不同，请按当前花费重新确认", new Dictionary<string, JsonElement>
                 { ["ceiling"] = JsonSerializer.SerializeToElement(ceiling) });
         }
-        Launch(null, ceiling, Kinds.Select(kind => UnitCost(catalog, kind)?.Currency).FirstOrDefault(x => x is not null), autoCollect);
+        Launch(null, ceiling, Kinds.Select(kind => UnitCost(catalog, kind)?.Currency).FirstOrDefault(x => x is not null), autoCollect, autoConfirmRunLimit);
     }
 
     // ───────────────────────── 旧版单项接口 ─────────────────────────

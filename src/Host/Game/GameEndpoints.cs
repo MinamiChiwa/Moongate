@@ -28,6 +28,7 @@ internal static class GameEndpoints
                 ?? throw new OperationException("capability.unavailable", "保存房间偏好需要持久存储");
             var value = await store.UpdateAsync(LocalApiMiddleware.Session(context).ClientId, request,
                 context.Request.Headers["Idempotency-Key"], context.Request.Headers.IfMatch, ct);
+            if (context.RequestServices.GetService<RoomCommunityEndpoint>() is { } community) value = community.Apply(value);
             context.Response.Headers.ETag = RoomPreferenceStore.ETag(value.Revision); return Results.Ok(value);
         }).WithMetadata(ApiContract.EditRoomPreferences);
         app.MapPost(ApiContract.ReleaseRoomInput.Path, async (string id, HttpContext context, RoomSessionManager rooms) =>

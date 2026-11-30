@@ -20,7 +20,8 @@ public sealed partial class RoomPreferenceStore
         if (key.Length is < 8 or > 128 || key.Any(x => !char.IsAsciiLetterOrDigit(x) && x is not ('.' or '_' or '-')))
             throw new OperationException("request.invalid", "幂等键无效");
         if (condition is null) throw new OperationException("revision.required", "保存房间偏好需要 If-Match");
-        value = JsonSerializer.Deserialize<RoomPreferences>(JsonSerializer.Serialize(value, ContractJson.Options), ContractJson.Options)!;
+        // 服务器直连入口由宿主按发行身份给出，不随偏好保存。
+        value = JsonSerializer.Deserialize<RoomPreferences>(JsonSerializer.Serialize(value, ContractJson.Options), ContractJson.Options)! with { CommunityEndpoint = "" };
         Validate(value);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new { value, condition }, ContractJson.Options);
         if (bytes.Length > 65536) throw new OperationException("resource.capacityExceeded", "房间偏好超过 64 KiB");

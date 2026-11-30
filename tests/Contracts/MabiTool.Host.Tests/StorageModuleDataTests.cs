@@ -149,6 +149,20 @@ public sealed class StorageModuleDataTests
     }
 
     [Fact]
+    public async Task CommunityEndpointIsNeverStoredWithRoomPreferences()
+    {
+        // 服务器直连地址来自发行身份：保存偏好时清空，旧快照里留下的地址读取时也不返回。
+        await using var area = new Area(); var preferences = new RoomPreferenceStore(area.Database);
+        var saved = await preferences.UpdateAsync("owner", RoomPreferences.Default with { Nickname = "房主", CommunityEndpoint = "wss://saved.invalid/" },
+            "save-community", RoomPreferenceStore.ETag(new(0)));
+        Assert.Equal(("房主", ""), (saved.Nickname, saved.CommunityEndpoint));
+        var snapshot = (string)area.Database.ReadScalar("SELECT snapshot FROM rooms_preferences WHERE owner='owner'")!;
+        Assert.DoesNotContain("saved.invalid", snapshot);
+        await area.Database.WriteAsync(tx => tx.Execute("UPDATE rooms_preferences SET snapshot=json_set(snapshot,'$.communityEndpoint','wss://old.invalid/')"));
+        Assert.Equal("", preferences.Read("owner").CommunityEndpoint);
+    }
+
+    [Fact]
     public async Task SavedTailHoldEqualToTheOldDefaultBecomesZeroOnce()
     {
         // 尾音保留缺省值由 1 秒改为 0 秒：恰为旧缺省 1000 ms 的保存值改为 0，其他值不动；迁移只执行一次，之后再存 1000 保留。

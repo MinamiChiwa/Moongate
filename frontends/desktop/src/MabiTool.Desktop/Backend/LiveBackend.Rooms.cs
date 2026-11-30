@@ -395,9 +395,9 @@ public sealed partial class LiveBackend
                 RoomInvitation invitation;
                 try { invitation = await api.GetRoomInvitationAsync(token); }
                 catch (MabiToolApiException) { invitation = await api.CreateRoomInvitationAsync(key, token); }
-                string? preferredLan;
-                lock (gate) preferredLan = roomExtras.Preferences?.LanEndpoint;
-                var text = RoomInvitationText.Format(ShareEndpoint(invitation.Endpoint, extras.Server, preferredLan), invitation.Code);
+                string? preferredLan, community;
+                lock (gate) { preferredLan = roomExtras.Preferences?.LanEndpoint; community = roomExtras.Preferences?.CommunityEndpoint; }
+                var text = InvitationText(ShareEndpoint(invitation.Endpoint, extras.Server, preferredLan), invitation.Code, community);
                 try
                 {
                     if (CopyText is not { } copy) throw new InvalidOperationException();
@@ -527,9 +527,16 @@ public sealed partial class LiveBackend
         throw new InvalidOperationException(Pick($"后端没有对应这个操作的接口：{intent}", $"後端沒有對應這個操作的介面：{intent}"));
     }
 
-    // 服务器直连的入口取本机设置给出的 communityEndpoint（后端只读字段）。
+    // 服务器直连的入口取后端按发行身份给出的 communityEndpoint；没有登记时不发请求。
     private static async Task<string> CommunityEndpointAsync(MabiToolClient api, RoomExtras extras, CancellationToken token) =>
-        (extras.Preferences ?? await api.GetRoomPreferencesAsync(token)).CommunityEndpoint;
+        (extras.Preferences ?? await api.GetRoomPreferencesAsync(token)).CommunityEndpoint is { Length: > 0 } endpoint ? endpoint
+            : throw new InvalidOperationException(Pick("这个版本没有内置服务器直连地址，请在高级连接里填写服务地址。", "這個版本沒有內建伺服器直連位址，請在進階連線裡填寫服務位址。"));
+
+    /// <summary>服务器直连房间的邀请只有房间码（不含服务地址）；其他房间为 <c>MabiSync/1|地址|房间码</c>。</summary>
+    internal static string InvitationText(string shared, string code, string? community) =>
+        !string.IsNullOrEmpty(community) && Uri.TryCreate(shared, UriKind.Absolute, out var room) && Uri.TryCreate(community, UriKind.Absolute, out var direct) &&
+        Uri.Compare(room, direct, UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0
+            ? code : RoomInvitationText.Format(shared, code);
 
     private void ResetInvitation()
     {

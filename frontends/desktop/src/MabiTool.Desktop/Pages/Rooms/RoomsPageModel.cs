@@ -225,11 +225,11 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
         "lan" => Pick("局域网：连接同一路由器，或先用组网软件互通。房主建房后分享邀请；成员也可填写房主地址与房间码加入。",
             "區域網路：連接同一路由器，或先用組網軟體互通。房主建房後分享邀請；成員也可填寫房主位址與房間碼加入。"),
         "cloudflare" => Pick("Cloudflare：创建临时公网地址，好友粘贴邀请即可加入。", "Cloudflare：建立臨時公網位址，好友貼上邀請即可加入。"),
-        _ => Pick($"服务器直连：{CommunityHost}。可创建房间，或输入六位房间码加入。", $"伺服器直連：{CommunityHost}。可建立房間，或輸入六位房間碼加入。")
+        // 服务器直连入口由后端按发行身份给出，界面不显示地址。
+        _ => string.IsNullOrEmpty(Settings?.CommunityEndpoint)
+            ? Pick("服务器直连：这个版本没有内置服务器地址，请在高级连接里填写服务地址。", "伺服器直連：這個版本沒有內建伺服器位址，請在進階連線裡填寫服務位址。")
+            : Pick("服务器直连：可创建房间，或输入六位房间码加入。", "伺服器直連：可建立房間，或輸入六位房間碼加入。")
     };
-
-    // 服务器直连入口取后端本机设置的只读字段 communityEndpoint。
-    private string CommunityHost => new Uri(Settings?.CommunityEndpoint ?? RoomPreferences.BuiltInCommunityEndpoint).Authority;
 
     public string CreateLabel => IsLan ? Pick("创建房间", "建立房間") : Pick("创建公网房间", "建立公網房間");
     public string JoinLabel => Provider == "cloudflare" ? Pick("加入邀请", "加入邀請") : Pick("加入房间", "加入房間");

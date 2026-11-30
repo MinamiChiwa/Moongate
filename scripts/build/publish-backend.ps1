@@ -186,7 +186,12 @@ try {
     foreach ($entry in @('launch-backend.ps1', 'launch-backend.cmd')) {
         Copy-Item -LiteralPath (Join-Path $repositoryRoot ('packaging/' + $entry)) -Destination (Join-Path $workRoot ('components/core/' + $entry))
     }
-    & $PythonExecutable -I -S -B -X utf8 scripts/build/package-inventory.py --repository $repositoryRoot --package $workRoot --version $Version --runtime-version $RuntimeVersion --release-id $ReleaseId --channel $Channel --repository-name $Repository
+    # 服务器直连地址只在发行者电脑的本地配置里（不进仓库）；没有这个文件时发行包不带内置服务器直连地址。
+    $inventoryArguments = @('--repository', $repositoryRoot, '--package', $workRoot, '--version', $Version, '--runtime-version', $RuntimeVersion,
+        '--release-id', $ReleaseId, '--channel', $Channel, '--repository-name', $Repository)
+    $roomsConfig = Join-Path $env:USERPROFILE '.moongate-release/rooms.json'
+    if ($env:USERPROFILE -and (Test-Path -LiteralPath $roomsConfig -PathType Leaf)) { $inventoryArguments += @('--rooms-config', $roomsConfig) }
+    & $PythonExecutable -I -S -B -X utf8 scripts/build/package-inventory.py @inventoryArguments
     if ($LASTEXITCODE -ne 0) { throw '发行身份、来源、许可或 SBOM 构建失败' }
     $buildRecord = [ordered]@{
         schemaVersion = 1

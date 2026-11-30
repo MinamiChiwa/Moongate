@@ -52,11 +52,15 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private LifeSnapshot? snapshot;
     private bool busy, disposed;
     private string message = string.Empty;
+    // 加入任务的反馈与它的消失时刻（Environment.TickCount64），例行重读不清掉它。
+    private string addedNotice = string.Empty;
+    private long addedUntil;
+    private static readonly TimeSpan AddedNoticeDuration = TimeSpan.FromSeconds(8);
     private bool messageFailed;
     private ConfirmKind confirm;
     private PendingAdd? pendingAdd;
     private int? pendingFishing;
-    private bool confirmRemember, fishingRunning, slotAutoCollect = true;
+    private bool confirmRemember, fishingRunning, slotAutoCollect = true, autoConfirmRunLimit = true;
     private LifePicker? picker;
     private long lastDueRefresh = long.MinValue;
 
@@ -99,6 +103,8 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
 
     /// <summary>采集物“钓鱼请使用专注钓鱼”的点按：视图把专注钓鱼卡片滚入视野。</summary>
     public event EventHandler? FishingFocusRequested;
+    /// <summary>宿主接受了一项新任务：页面据此展开总队列卡片。</summary>
+    public event EventHandler? TaskAdded;
 
     public ICommand RefreshCommand { get; }
     public ICommand StartCommand { get; }
@@ -138,6 +144,16 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public string CraftNote => Pick("点按设施选择配方；制作执行尚未经实机确认", "點按設施選擇配方；製作執行尚未經實機確認");
     public string GatherCountLabel => Pick("个", "個");
     // 总队列标题旁的说明：游戏的连续运行上限（CliForAi/ContinuousRunLimit）会让队列暂停。
+    // 游戏每小时的确认框：常驻在队列按钮下方；队列正因此暂停时由暂停原因说明，不重复。
+    public string LimitNotice => Pick("注意：CLI 工具连续运行 1 小时后，游戏会弹出确认框（台服只显示“AI”和数字）。开始时勾选了自动确认的，队列停顿约 2 秒后在后台按空格确认并继续；未勾选或自动确认没成功时队列暂停，请在游戏里按“確認”，再点上方的“继续”。",
+        "注意：CLI 工具連續執行 1 小時後，遊戲會跳出確認框（台服只顯示「AI」和數字）。開始時勾選了自動確認的，佇列停頓約 2 秒後在背景按空白鍵確認並繼續；未勾選或自動確認沒成功時佇列暫停，請在遊戲裡按「確認」，再點上方的「繼續」。");
+    public bool ShowLimitNotice => snapshot?.Tasks is not { State.KnownValue: LifeQueueState.Paused, PauseCode: "gameCli.continuousRunLimit" or "life.runLimitConfirmFailed" };
+    public string AutoConfirmRunLimitText => Pick("每小时确认框出现时自动确认并继续（停顿约 2 秒后在后台向游戏窗口按一次空格，不抢前台）",
+        "每小時確認框出現時自動確認並繼續（停頓約 2 秒後在背景向遊戲視窗按一次空白鍵，不搶前景）");
+    public bool AutoConfirmRunLimit { get => autoConfirmRunLimit; set => Set(ref autoConfirmRunLimit, value); }
+    public bool ShowAutoConfirmRunLimit => confirm == ConfirmKind.Start;
+    public string AddedNotice => addedNotice;
+    public bool HasAddedNotice => addedNotice.Length > 0;
     public string QueueTip => Pick("CLI 工具连续运行 1 小时后，游戏会弹出确认框（台服界面只显示“AI”和数字），队列随之暂停；在游戏里按“確認”后点“继续”。",
         "CLI 工具連續執行 1 小時後，遊戲會跳出確認框（台服介面只顯示「AI」和數字），佇列隨之暫停；在遊戲裡按「確認」後點「繼續」。");
     public string DragTip => Pick("拖动调整顺序", "拖動調整順序");
@@ -465,8 +481,19 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             if (reply.Code == "life.costChanged") LifeConfirmPolicy.Reset();
             Fail(reply);
         }
-        else { message = Pick("已加入队列：", "已加入佇列：") + title; messageFailed = false; }
-        if (!disposed) Apply(backend.GetLife());
+        if (disposed) return;
+        Apply(backend.GetLife());
+        if (reply.Ok)
+        {
+            if (messageFailed) { message = string.Empty; messageFailed = false; }
+            var count = snapshot?.Tasks?.Tasks.Count ?? 0;
+            addedNotice = count > 0
+                ? Pick($"已加入总队列第 {count} 项：{title}", $"已加入總佇列第 {count} 項：{title}")
+                : Pick("已加入总队列：", "已加入總佇列：") + title;
+            addedUntil = Environment.TickCount64 + (long)AddedNoticeDuration.TotalMilliseconds;
+            TaskAdded?.Invoke(this, EventArgs.Empty);
+            Raise(string.Empty);
+        }
     }
 
     private void RequestStart()
@@ -479,7 +506,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private async Task StartAsync(int ceiling)
     {
         message = string.Empty; messageFailed = false;
-        var reply = await backend.CommandLifeQueueAsync(new("start", ceiling, slotAutoCollect), CancellationToken.None);
+        var reply = await backend.CommandLifeQueueAsync(new("start", ceiling, slotAutoCollect, autoConfirmRunLimit), CancellationToken.None);
         if (!reply.Ok)
         {
             // 花费与确认时不同：恢复每次询问，重读后要求按新的花费确认。
@@ -650,6 +677,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private void OnTick(object? sender, EventArgs e)
     {
         if (disposed) return;
+        if (addedNotice.Length > 0 && Environment.TickCount64 >= addedUntil) { addedNotice = string.Empty; Raise(nameof(AddedNotice)); Raise(nameof(HasAddedNotice)); }
         Fishing.Tick();
         foreach (var tile in Facilities)
         {

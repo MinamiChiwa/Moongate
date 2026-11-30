@@ -51,7 +51,7 @@ public enum CardSize
 /// 无障碍上报告“已展开／已折叠”。折叠后只留标题行，操作区一并隐藏；内容区由 <see cref="ExpandPanel"/> 过渡，内容仍在逻辑树里、绑定不断。
 /// <para>
 /// 折叠状态按“页面标识（<see cref="PageIdProperty"/>，写在页面根上向下继承）+ 卡片标识（<see cref="CardId"/>）”存入
-/// <see cref="CardStateStore"/>；没有保存过时取 <see cref="DefaultExpanded"/>。两个标识不全时只在内存里。
+/// <see cref="CardStateStore"/>；没有保存过时取 <see cref="DefaultExpanded"/>。两个标识不全或 <see cref="RemembersExpanded"/> 关闭时只在内存里。
 /// </para>
 /// </summary>
 public sealed class Card : Control
@@ -69,6 +69,7 @@ public sealed class Card : Control
     public static readonly StyledProperty<Control?> BodyProperty = AvaloniaProperty.Register<Card, Control?>(nameof(Body));
     public static readonly StyledProperty<bool> IsCollapsibleProperty = AvaloniaProperty.Register<Card, bool>(nameof(IsCollapsible), true);
     public static readonly StyledProperty<bool> DefaultExpandedProperty = AvaloniaProperty.Register<Card, bool>(nameof(DefaultExpanded), true);
+    public static readonly StyledProperty<bool> RemembersExpandedProperty = AvaloniaProperty.Register<Card, bool>(nameof(RemembersExpanded), true);
     public static readonly StyledProperty<bool> IsExpandedProperty =
         AvaloniaProperty.Register<Card, bool>(nameof(IsExpanded), true, defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
     public static readonly StyledProperty<CardSize> SizeProperty = AvaloniaProperty.Register<Card, CardSize>(nameof(Size), CardSize.FullWidth);
@@ -150,6 +151,9 @@ public sealed class Card : Control
 
     /// <summary>没有保存过折叠状态时是否展开，缺省展开。</summary>
     public bool DefaultExpanded { get => GetValue(DefaultExpandedProperty); set => SetValue(DefaultExpandedProperty, value); }
+
+    /// <summary>缺省保存折叠状态；关闭后每次打开都取 <see cref="DefaultExpanded"/>，本次运行里的折叠不写入保存。</summary>
+    public bool RemembersExpanded { get => GetValue(RemembersExpandedProperty); set => SetValue(RemembersExpandedProperty, value); }
 
     public bool IsExpanded { get => GetValue(IsExpandedProperty); set => SetValue(IsExpandedProperty, value); }
 
@@ -248,11 +252,12 @@ public sealed class Card : Control
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == CardIdProperty || change.Property == PageIdProperty || change.Property == DefaultExpandedProperty) Resolve();
+        if (change.Property == CardIdProperty || change.Property == PageIdProperty || change.Property == DefaultExpandedProperty
+            || change.Property == RemembersExpandedProperty) Resolve();
         else if (change.Property == IsExpandedProperty)
         {
             Apply();
-            if (!resolving && IsCollapsible && GetPageId(this) is { Length: > 0 } page && CardId is { Length: > 0 } card)
+            if (!resolving && IsCollapsible && RemembersExpanded && GetPageId(this) is { Length: > 0 } page && CardId is { Length: > 0 } card)
                 CardStateStore.SetExpanded(page, card, IsExpanded, DefaultExpanded);
         }
         else if (change.Property == TitleProperty || change.Property == TitleTipProperty || change.Property == IconProperty
@@ -282,7 +287,7 @@ public sealed class Card : Control
     // 别处改了同一张卡片的状态（另一个窗口里的同一页）：跟上，照常过渡。
     private void OnStoreChanged(object? sender, string key)
     {
-        if (!IsCollapsible || GetPageId(this) is not { Length: > 0 } page || CardId is not { Length: > 0 } card) return;
+        if (!IsCollapsible || !RemembersExpanded || GetPageId(this) is not { Length: > 0 } page || CardId is not { Length: > 0 } card) return;
         if (key != CardStateStore.Key(page, card)) return;
         resolving = true;
         SetCurrentValue(IsExpandedProperty, CardStateStore.IsExpanded(page, card, DefaultExpanded));
@@ -293,7 +298,7 @@ public sealed class Card : Control
     private void Resolve()
     {
         if (!IsCollapsible) return;
-        var expanded = GetPageId(this) is { Length: > 0 } page && CardId is { Length: > 0 } card
+        var expanded = RemembersExpanded && GetPageId(this) is { Length: > 0 } page && CardId is { Length: > 0 } card
             ? CardStateStore.IsExpanded(page, card, DefaultExpanded)
             : DefaultExpanded;
         resolving = true;

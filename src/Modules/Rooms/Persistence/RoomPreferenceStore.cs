@@ -19,14 +19,15 @@ public sealed partial class RoomPreferenceStore(SqliteStore database, TimeProvid
     public static DatabaseMigration TailDefaultMigration { get; } = new("room-preferences", 3, """
         UPDATE rooms_preferences SET snapshot=json_set(snapshot,'$.musicTailHoldMs',0) WHERE json_extract(snapshot,'$.musicTailHoldMs')=1000;
         """);
+    /// <summary>读取保存的偏好；服务器直连入口不属于偏好（宿主按发行身份填入），旧快照里留下的值一律清空。</summary>
     public RoomPreferences Read(string owner) => database.ReadScalar("SELECT snapshot FROM rooms_preferences WHERE owner=$owner", ("$owner", owner)) is string json
-        ? JsonSerializer.Deserialize<RoomPreferences>(json, ContractJson.Options)! : RoomPreferences.Default;
+        ? JsonSerializer.Deserialize<RoomPreferences>(json, ContractJson.Options)! with { CommunityEndpoint = "" } : RoomPreferences.Default;
     public static UInt64String ImportRevision(DatabaseTransaction tx, string owner) => UInt64String.Parse(
         tx.Scalar("SELECT revision FROM rooms_preferences WHERE owner=$owner", ("$owner", owner)) as string ?? "0");
     public RoomPreferenceImport PrepareImport(string owner, UInt64String expectedRevision, RoomPreferences value)
     {
         if (expectedRevision.Value == ulong.MaxValue) throw new OperationException("resource.capacityExceeded", "房间偏好修订已耗尽");
-        var next = value with { Revision = new(expectedRevision.Value + 1), RequiresGameBinding = true, LocalStopActionId = "emergency-stop" };
+        var next = value with { Revision = new(expectedRevision.Value + 1), RequiresGameBinding = true, LocalStopActionId = "emergency-stop", CommunityEndpoint = "" };
         var json = JsonSerializer.Serialize(next, ContractJson.Options);
         if (System.Text.Encoding.UTF8.GetByteCount(json) > 65536) throw new OperationException("resource.capacityExceeded", "房间偏好超过 64 KiB");
         return new(owner, expectedRevision, next, json);

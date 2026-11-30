@@ -710,6 +710,7 @@ public static class CodeText
         ("update.metadataTimeout", "读取版本信息超时", "讀取版本資訊逾時"),
         ("update.networkUnavailable", "网络不可用", "網路不可用"),
         ("update.githubUnreachable", "连不上 GitHub", "連不上 GitHub"),
+        ("update.sourcesUnreachable", "GitHub 与国内源都连不上", "GitHub 與國內源都連不上"),
         ("update.manifestInvalid", "文件清单无效", "檔案清單無效"),
         ("update.deltaInvalid", "增量包无效", "增量包無效"),
         ("update.deltaIncomplete", "增量包缺少文件", "增量包缺少檔案"),

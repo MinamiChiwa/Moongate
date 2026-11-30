@@ -131,7 +131,7 @@ public sealed class RoomRoundApiTests
         {
             await app.StartAsync(); using var client = RoomInputApiTests.Client(app);
             var preferences = (await client.GetFromJsonAsync<RoomPreferences>(ApiContract.RoomPreferences.Path, ContractJson.Options))!;
-            Assert.Equal("community", preferences.PublicProvider); Assert.Equal("wss://47.111.3.134/", preferences.CommunityEndpoint);
+            Assert.Equal("community", preferences.PublicProvider); Assert.Equal("", preferences.CommunityEndpoint);
             Assert.True((await client.GetFromJsonAsync<RoomLifecycleSnapshot>(ApiContract.RoomSession.Path, ContractJson.Options))!.OperateGame);
             using (var off = await client.PutAsJsonAsync(ApiContract.SetRoomGameOperation.Path, new RoomGameOperationRequest(false), ContractJson.Options))
                 Assert.False((await off.Content.ReadFromJsonAsync<RoomLifecycleSnapshot>(ContractJson.Options))!.OperateGame);
