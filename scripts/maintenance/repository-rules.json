@@ -80,6 +80,8 @@
     "docs/release-notes-0.2.0.zh-TW.md",
     "docs/release-notes-0.2.1.md",
     "docs/release-notes-0.2.1.zh-TW.md",
+    "docs/release-notes-0.2.2.md",
+    "docs/release-notes-0.2.2.zh-TW.md",
     "docs/user-guide.md",
     "docs/user-guide.zh-TW.md"
   ],
@@ -110,6 +112,9 @@
     },
     {
       "lock": "frontends/desktop/src/MabiTool.Desktop/Assets/GameIcons/game-icons.lock.json"
+    },
+    {
+      "lock": "frontends/desktop/src/MabiTool.Desktop/Assets/Brand/brand-icons.lock.json"
     }
   ],
   "artifactPolicy": {

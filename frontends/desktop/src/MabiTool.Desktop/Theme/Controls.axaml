@@ -225,6 +225,11 @@
   <Style Selector="Button.window.updatebadge:pointerover">
     <Setter Property="Background" Value="{DynamicResource NoticeHoverBrush}" />
   </Style>
+  <!-- 窗口右上角的赞助入口：心形图标加文字，宽度随文字。 -->
+  <Style Selector="Button.window.sponsor">
+    <Setter Property="Width" Value="NaN" />
+    <Setter Property="Padding" Value="10,0" />
+  </Style>
   <Style Selector="Button.window.close:pointerover">
     <Setter Property="Background" Value="{DynamicResource StopBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource StopBrush}" />

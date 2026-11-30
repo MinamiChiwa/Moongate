@@ -106,6 +106,9 @@ public sealed record CapturePrearmCounters(UInt64String Buffered, UInt64String D
 /// <param name="NonPrimaryDamage">不是战斗主连接（没有个人数据或补足身份的初始化时点，或较新的连接已初始化）的流解析出而未发布的伤害事件。</param>
 /// <param name="RemotePortsReplaced">预缓冲远端端口已满时被新确认的端口替换。</param>
 /// <param name="HandoffFallbacks">更换过滤器时另开句柄失败而原地更换。</param>
+/// <param name="NonPrimaryLocalDamage">非主连接上由该连接自己确认的本机实体造成的伤害事件；旧 Worker 不报。</param>
+/// <param name="PrimaryPromotions">非主连接持续出现本机伤害而原主连接同期没有、因此接替为战斗主连接的次数；旧 Worker 不报。</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CaptureStreamCounters(UInt64String MidJoined, UInt64String Unseen, UInt64String Rejected, UInt64String Evicted,
-    UInt64String Failovers, UInt64String NonPrimaryDamage, UInt64String RemotePortsReplaced, UInt64String HandoffFallbacks);
+    UInt64String Failovers, UInt64String NonPrimaryDamage, UInt64String RemotePortsReplaced, UInt64String HandoffFallbacks,
+    UInt64String? NonPrimaryLocalDamage = null, UInt64String? PrimaryPromotions = null);

@@ -139,6 +139,28 @@ public sealed partial class MainWindow : Window
             (shell.CurrentFrame?.EnsureBuilt() as Pages.Settings.SettingsPage)?.Reveal("CapturePanel"), Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
+    // 赞助：窗口内的弹出层，平台按钮在浏览器里打开作者的赞助页面（地址在按钮的 Tag 上）。
+    private void OnSponsorClick(object? sender, RoutedEventArgs e)
+    {
+        SponsorLayer.IsVisible = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => SponsorAfdian.Focus(NavigationMethod.Tab), Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    private void OnSponsorBackClick(object? sender, RoutedEventArgs e) => SponsorLayer.IsVisible = false;
+
+    private void OnSponsorOutsidePressed(object? sender, PointerPressedEventArgs e)
+    {
+        SponsorLayer.IsVisible = false;
+        e.Handled = true;
+    }
+
+    private void OnSponsorLinkClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { Tag: string url }) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+    }
+
     // 更新提示：打开设置页并滚动到更新区。
     private void OnUpdateBadgeClick(object? sender, RoutedEventArgs e)
     {
@@ -198,6 +220,7 @@ public sealed partial class MainWindow : Window
     private void OnPickerKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape) return;
+        if (SponsorLayer.IsVisible) { SponsorLayer.IsVisible = false; e.Handled = true; return; }
         // 风险确认在最上层：Esc 等于取消，不发送任何请求。
         if (connector is { RiskOpen: true }) { connector.CancelRisk(); e.Handled = true; return; }
         if (updateConfirm is { IsOpen: true }) { updateConfirm.Close(); e.Handled = true; return; }

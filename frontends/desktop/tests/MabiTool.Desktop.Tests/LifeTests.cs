@@ -9,7 +9,7 @@ namespace MabiTool.Desktop.Tests;
 
 /// <summary>
 /// “生活”页与生活浮窗：加工倒计时、设施槽位圆点与领取、空槽与制作的二级菜单、采集折叠、总队列的确认与编辑、
-/// 阻塞与暂停原因的文字、停用条件、专注钓鱼与队列互斥、浮窗交互发出的命令。
+/// 阻塞与暂停原因的文字、停用条件、专心钓鱼与队列互斥、浮窗交互发出的命令。
 /// </summary>
 public sealed class LifeTests
 {
@@ -247,11 +247,19 @@ public sealed class LifeTests
         Assert.Equal("槽位已满", wood.FullNote);
         // 没有已完成的加工：“全部领取”仍在，停用并写明原因。
         Assert.Equal((false, "全部领取", "没有已完成的加工"), (wood.CollectEnabled, wood.CollectText, wood.CollectTip));
-        // 左上角状态给出完成提示（不弹窗、不响铃）；同一批完成不重复提示。
-        Assert.Equal("加工完成：皮革加工設備 1 项 待领取", backend.LastNotice);
-        backend.LastNotice = null;
-        backend.PublishLife(Snapshot(queue: works, tasks: tasks, facilities: facilities));
-        Assert.Null(backend.LastNotice);
+        // 左上角状态的完成提示由常驻的 LifeWatch 给出（不随生活页开关，不弹窗、不响铃）；同一批完成不重复提示。
+        using (var watch = new LifeWatch(backend))
+        {
+            Assert.Equal("加工完成：皮革加工設備 1 项 待领取", backend.LastNotice);
+            backend.LastNotice = null;
+            backend.PublishLife(Snapshot(queue: works, tasks: tasks, facilities: facilities));
+            Assert.Null(backend.LastNotice);
+            // 开启到点自动领取：领取有已完成加工的设施一次，同一批不再重复。
+            LifePreference.SetAutoCollect(true);
+            Assert.Equal(["皮革加工設備"], backend.LifeActions.Concat<object>(backend.LifeTaskAdds).Select(x => x is LifeActionRequest action ? action.Facility : ((LifeTaskAddRequest)x).Facility));
+            backend.PublishLife(Snapshot(queue: works, tasks: tasks, facilities: facilities));
+            Assert.Single(backend.LifeActions.Concat<object>(backend.LifeTaskAdds));
+        }
         // 刷新沿用同一个设施块（控件不重建）。
         Assert.Same(leather, model.Facilities[0]);
         Assert.False(model.ConfirmOpen);
@@ -330,7 +338,7 @@ public sealed class LifeTests
         Assert.Equal(("立即製作", "1 个配方 · 可制作 1"), (tile.Name, tile.Summary));
         tile.OpenCommand.Execute(null);
         var item = model.Picker!.Items.Single();
-        Assert.Contains("未经实机确认", model.Picker.Note);
+        Assert.Contains("每次最多制作 10 次", model.Picker.Note);
         Assert.Contains("成功率 95.5%", item.Status);
         Assert.Contains("原木 9/4", item.Materials);
         Assert.Equal("繽紛營火套組（版本 2）", item.Name);
@@ -342,6 +350,13 @@ public sealed class LifeTests
         item.AddCommand.Execute(item);
         var craft = backend.LifeTaskAdds[^1];
         Assert.Equal(("craft", "繽紛營火套組", 3, 2, "立即製作"), (craft.Kind, craft.DisplayName, craft.Count, craft.Variant, craft.Facility));
+    }
+
+    [Fact]
+    public void RewardsOfTheSameItemAreMergedInFirstSeenOrder()
+    {
+        // 十批制作各得 10 个繃帶写成一项合计，不逐批列出。
+        Assert.Equal("繃帶 ×100、止血帶 ×1", LifeText.Rewards([.. Enumerable.Repeat(new LifeReward("繃帶", 10), 9), new LifeReward("止血帶", 1), new LifeReward("繃帶", 10)]));
     }
 
     [AvaloniaFact]
@@ -401,7 +416,7 @@ public sealed class LifeTests
         var fishing = model.SkillGroups[1];
         fishing.ToggleCommand.Execute(null);
         var fish = fishing.Items.Single();
-        Assert.Equal((true, false, "钓鱼请使用专注钓鱼"), (fish.Fishing, fish.CanAdd, fish.ToolText));
+        Assert.Equal((true, false, "钓鱼请使用专心钓鱼"), (fish.Fishing, fish.CanAdd, fish.ToolText));
         var focused = 0;
         model.FishingFocusRequested += (_, _) => focused++;
         fish.FishingCommand.Execute(null);
@@ -409,11 +424,11 @@ public sealed class LifeTests
 
         model.SkillGroups[0].ToggleCommand.Execute(null);
         var tree = model.SkillGroups[0].Items.Single();
-        // 目标数量框默认 10 个（命令行每次以 10 个为目标）；超过 500 个在本地提示，不发出请求。
+        // 目标数量框默认 10 个（命令行每次以 10 个为目标）；超过 99,999 个在本地提示，不发出请求。
         Assert.Equal(("10", "个"), (tree.CountText, model.GatherCountLabel));
-        tree.CountText = "501";
+        tree.CountText = "100000";
         tree.AddCommand.Execute(tree);
-        Assert.Equal((true, "数量需要是 1 到 500 的整数"), (model.MessageFailed, model.Message));
+        Assert.Equal((true, "数量需要是 1 到 99999 的整数"), (model.MessageFailed, model.Message));
         Assert.Empty(backend.LifeTaskAdds);
         tree.CountText = "30";
         tree.AddCommand.Execute(tree);
@@ -529,7 +544,7 @@ public sealed class LifeTests
             Assert.Equal("總佇列", model.QueueTitle);
             Assert.Equal("伐木", model.SkillGroups[0].Name);
             Assert.Equal("1 項", model.SkillGroups[0].CountText);
-            Assert.Equal("專注釣魚", model.Fishing.Title);
+            Assert.Equal("專心釣魚", model.Fishing.Title);
         }
         finally { UiText.Apply(Avalonia.Application.Current!, UiLanguage.SimplifiedChinese); }
     }
@@ -649,7 +664,7 @@ public sealed class LifeTests
         model.Fishing.StartCommand.Execute(null);
         Assert.True(model.ConfirmOpen);
         Assert.Empty(backend.FishingCommands);
-        Assert.Contains("确认开始专注钓鱼", model.ConfirmTitle);
+        Assert.Contains("确认开始专心钓鱼", model.ConfirmTitle);
         Assert.Contains(model.ConfirmLines, text => text.Contains("F9"));
         Assert.Contains(model.ConfirmLines, text => text.Contains("合奏、演奏、染色"));
         // 取消不发请求。
@@ -703,7 +718,7 @@ public sealed class LifeTests
         backend.FishingState = backend.FishingState with { Run = FishingRun(clockStarted: true, elapsed: 3725.5, target: 7200) };
         backend.PublishLife(Snapshot(gather: gather, tasks: pending, occupied: new("life", true)));
         Assert.False(model.CanStart);
-        Assert.Contains("专注钓鱼进行中", model.Blocked);
+        Assert.Contains("专心钓鱼进行中", model.Blocked);
         Assert.True(model.Tasks.Single().CanEdit);
         Assert.Contains("已用 01:02", model.Fishing.ElapsedText);
         Assert.Contains("目标 02:00:00", model.Fishing.ElapsedText);

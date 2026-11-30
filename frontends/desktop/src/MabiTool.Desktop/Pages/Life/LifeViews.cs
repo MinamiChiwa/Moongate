@@ -67,13 +67,13 @@ public sealed class LifeFacilityTile : ObservableObject
         set { if (Set(ref completed, value)) { Raise(nameof(CollectEnabled)); Raise(nameof(CollectText)); Raise(nameof(CollectTip)); } }
     }
 
-    /// <summary>“全部领取”始终显示；没有已完成的加工，或领取不可用（CLI 工具、活动锁、专注钓鱼）时停用。</summary>
+    /// <summary>“全部领取”始终显示；没有已完成的加工，或领取不可用（CLI 工具、活动锁、专心钓鱼）时停用。</summary>
     public bool CollectEnabled => canCollect && completed > 0;
     public string CollectText => completed > 0 ? Localization.UiText.Pick($"全部领取 · {completed}", $"全部領取 · {completed}") : Localization.UiText.Pick("全部领取", "全部領取");
     /// <summary>停用原因：没有已完成的加工时写明；其余时候没有悬停提示。</summary>
     public string? CollectTip => completed > 0 ? null : LifeText.NothingToCollect;
 
-    /// <summary>领取是否可用（CLI 工具、活动锁、专注钓鱼与指令）；与已完成数一起决定“全部领取”是否可点。</summary>
+    /// <summary>领取是否可用（CLI 工具、活动锁、专心钓鱼与指令）；与已完成数一起决定“全部领取”是否可点。</summary>
     public bool CanCollect { get => canCollect; set { if (Set(ref canCollect, value)) Raise(nameof(CollectEnabled)); } }
     public bool CanArrange { get => canArrange; set => Set(ref canArrange, value); }
 }
@@ -125,7 +125,7 @@ public sealed class LifeSkillGroup : ObservableObject
 }
 
 /// <summary>
-/// 展开后的一个采集物：工具状态、目标数量框（个，默认 10：命令行每次以 10 个为目标采集）与“加入队列”；钓鱼类采集物没有加入按钮，指向专注钓鱼。
+/// 展开后的一个采集物：工具状态、目标数量框（个，默认 10：命令行每次以 10 个为目标采集）与“加入队列”；钓鱼类采集物没有加入按钮，指向专心钓鱼。
 /// </summary>
 public sealed class LifeGatherRow : ObservableObject
 {

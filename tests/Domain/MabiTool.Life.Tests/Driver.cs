@@ -17,17 +17,17 @@ internal sealed class Driver
     public Driver(int? duration = null, FishingOptions? options = null) => Machine = new(new(duration), options);
 
     public static FishingObservation Observation(ulong id, bool scene = false, bool dismount = false, bool full = false,
-        bool hook = false, double? gauge = null, string? dialog = null) => new(new(id), id * 100d, scene, dismount, full,
+        bool hook = false, double? gauge = null, string? dialog = null, string? mode = null) => new(new(id), id * 100d, scene, dismount, full,
         hook ? new FishingHookObservation(new(630, 371), .99) : null,
         gauge is { } value ? new FishingGaugeObservation(value, (int)Math.Round(value * 96), 96, hook ? "hook-track" : "located") : null,
-        dialog is null ? null : new FishingDialogObservation(dialog, new(752, 864), new(530, 864)), 3, 2);
+        dialog is null ? null : new FishingDialogObservation(dialog, new(752, 864), new(530, 864)), 3, 2, Mode: mode);
 
     /// <summary>推进 <paramref name="seconds"/> 秒后送入一帧。</summary>
     public FishingStep Frame(double seconds, bool scene = false, bool dismount = false, bool full = false, bool hook = false,
-        double? gauge = null, string? dialog = null)
+        double? gauge = null, string? dialog = null, string? mode = null)
     {
         Now += seconds;
-        var step = Machine.Step(Observation(++frame, scene, dismount, full, hook, gauge, dialog), Now);
+        var step = Machine.Step(Observation(++frame, scene, dismount, full, hook, gauge, dialog, mode), Now);
         if (step.Action is { } action)
         {
             Actions.Add(action);

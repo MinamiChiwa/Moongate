@@ -67,6 +67,20 @@ public sealed class TwCliLifeControl(TwCliService cli, Func<GameMusicAvailabilit
         return result.IsOk || result is { Kind: TwCliResultKind.Rejected, Error: "invalid_state" };
     }
 
+    /// <summary>
+    /// 游戏里是否还有动作在进行：读 <c>get_activity</c> 的 <c>Mode.MainButtonState</c>（进行中为 <c>Stop</c>）。
+    /// 连接器不可用、目录里没有该指令、读取失败或没有该字段时为空。
+    /// </summary>
+    public async ValueTask<bool?> ActionRunningAsync(CancellationToken ct)
+    {
+        if (!Availability.Available) return null;
+        if (await cli.CatalogAsync(ct).ConfigureAwait(false) is not { } catalog || catalog.Loading || !catalog.Has("get_activity")) return null;
+        var result = await cli.ExecuteAsync("get_activity", null, ct).ConfigureAwait(false);
+        if (!result.IsOk || result.Body is not { ValueKind: JsonValueKind.Object } body || !body.TryGetProperty("Mode", out var mode) ||
+            TwCliResponse.Text(mode, "MainButtonState") is not { Length: > 0 } state) return null;
+        return string.Equals(state, "Stop", StringComparison.Ordinal);
+    }
+
     private async ValueTask<TwCliRead<T>> ReadAsync<T>(string command, string? query, Func<JsonElement?, T?> parse, CancellationToken ct) where T : class
     {
         var state = Availability;

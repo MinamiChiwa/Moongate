@@ -43,6 +43,7 @@ public sealed class FishingRunOperationsTests
     public async Task UnsupportedClientSizeIsReportedAsCapabilityReasonAndRejectsStart()
     {
         using var area = new Area(); await using var app = area.Build(); await app.StartAsync(); using var http = Client(app);
+        var records = Records(app);
         area.Bindings.Update(new("TW", 100, area.Started, new(500), "offline", new(0, 0, 1920, 1080), 96, 96, false));
         var binding = area.Bindings.Current!.Session;
         var snapshot = (await http.GetFromJsonAsync<FishingSnapshot>(LifeApi.Fishing.Path, ContractJson.Options))!;
@@ -52,6 +53,9 @@ public sealed class FishingRunOperationsTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
         Assert.Equal("capability.unavailable", (await response.Content.ReadFromJsonAsync<ApiProblem>(ContractJson.Options))!.Code);
         Assert.Equal(0, area.Factory.Created);
+        // 诊断写出不可用原因与实际客户区尺寸，原因不变时不重复写。
+        var capability = Assert.Single(records, record => record.Event == "life.fishing.capability" && record.Fields!["reason"] == LifeFishingErrors.LayoutUnsupported).Fields!;
+        Assert.Equal(("1920", "1080"), (capability["width"], capability["height"]));
         await app.StopAsync();
     }
 
@@ -59,6 +63,7 @@ public sealed class FishingRunOperationsTests
     public async Task RunHoldsBackgroundLeaseWithoutForegroundInputAndStopsGracefully()
     {
         using var area = new Area(); await using var app = area.Build(); await app.StartAsync(); using var http = Client(app);
+        var records = Records(app);
         var binding = area.Bindings.Current!.Session;
         using var started = await Start(http, binding, "fishing-run-0001");
         Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
@@ -85,6 +90,12 @@ public sealed class FishingRunOperationsTests
         var final = (await http.GetFromJsonAsync<FishingRun>(LifeApi.FishingRun.Path.Replace("{id}", runId), ContractJson.Options))!;
         Assert.Equal("user-stop", final.Stop!.Reason);
         Assert.True(final.Stop.InputReleased);
+        // 结束事件在终态写入之后发出，等它出现再核对。
+        using (var wait = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            while (!records.Any(record => record.Event == "life.fishing.ended")) await Task.Delay(20, wait.Token);
+        var ended = Assert.Single(records, record => record.Event == "life.fishing.ended").Fields!;
+        Assert.Equal(("succeeded", "user-stop", final.Phase), (ended["state"], ended["stopReason"], ended["phase"]));
+        Assert.Equal(final.Rounds.Submitted.ToString(), ended["submitted"]);
         Assert.Empty((await http.GetFromJsonAsync<GameInputOwnershipSnapshot>(ApiContract.GameInputOwnership.Path, ContractJson.Options))!.Owners);
         Assert.Equal(1, area.Factory.Disposed);
         using var late = await http.PostAsJsonAsync(LifeApi.StopFishing.Path.Replace("{id}", runId), new { });
@@ -182,6 +193,13 @@ public sealed class FishingRunOperationsTests
             Assert.Equal(0, await store.RecoverOperationsAsync());
         }
         Assert.Equal(0, area.Factory.Created);
+    }
+
+    private static System.Collections.Concurrent.ConcurrentQueue<DiagnosticRecord> Records(WebApplication app)
+    {
+        var records = new System.Collections.Concurrent.ConcurrentQueue<DiagnosticRecord>();
+        app.Services.GetRequiredService<DiagnosticTrace>().AttachPersistence(record => { records.Enqueue(record); return true; });
+        return records;
     }
 
     private static Task<HttpResponseMessage> Start(HttpClient http, GameSession binding, string key, int? duration = null)

@@ -122,6 +122,9 @@ public partial interface IDesktopBackend
     /// <summary>绑定的游戏窗口当前是否最小化；没有绑定或不知道时为假。浮窗的“游戏最小化时隐藏”据此判断。</summary>
     bool IsGameMinimized() => false;
 
+    /// <summary>绑定的游戏窗口句柄；没有绑定时为 0。浮窗的“锁在游戏窗口上”据此把自己放在游戏窗口正上方。</summary>
+    nint GetGameWindowHandle() => 0;
+
     /// <summary>把只在前端发生的操作结果（浮窗显隐、全部上锁）写进活动胶囊；不连接后端时不显示。</summary>
     void ReportNotice(string text) { }
 

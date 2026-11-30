@@ -191,6 +191,8 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
 
     public bool IsGameMinimized() => Read().State.Binding?.Binding?.IsMinimized == true;
 
+    public nint GetGameWindowHandle() => Read().State.Binding?.Binding?.Session.WindowIdentity is { } window ? unchecked((nint)window.Value) : 0;
+
     public string? GetCapabilityNotice(string capabilityId)
     {
         var (current, _) = Read();

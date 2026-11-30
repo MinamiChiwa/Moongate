@@ -6,6 +6,13 @@
   <sys:String x:Key="S.ProductName">Moongate</sys:String>
   <sys:String x:Key="S.Language">语言</sys:String>
   <sys:String x:Key="S.Close">关闭窗口</sys:String>
+  <sys:String x:Key="S.Sponsor">赞助</sys:String>
+  <sys:String x:Key="S.SponsorTip">赞助作者</sys:String>
+  <sys:String x:Key="S.SponsorTitle">赞助作者</sys:String>
+  <sys:String x:Key="S.SponsorBody">赞助完全自愿，不解锁任何功能。感谢支持工具的开发与维护。</sys:String>
+  <sys:String x:Key="S.SponsorAfdian">爱发电</sys:String>
+  <sys:String x:Key="S.SponsorBack">返回</sys:String>
+  <sys:String x:Key="S.SponsorRepository">GitHub 仓库：MinamiChiwa/Moongate</sys:String>
   <sys:String x:Key="S.Minimize">最小化</sys:String>
   <sys:String x:Key="S.Maximize">最大化</sys:String>
   <sys:String x:Key="S.Restore">还原</sys:String>
@@ -73,6 +80,8 @@
   <sys:String x:Key="C.ColOverheal">溢出</sys:String>
   <sys:String x:Key="C.HealingDetail">治疗明细</sys:String>
   <sys:String x:Key="C.Uptime">时间占比</sys:String>
+  <sys:String x:Key="C.ExportTable">导出表格</sys:String>
+  <sys:String x:Key="C.ExportTableTip">按当前显示的列、筛选与排序保存为 CSV 文件（Excel 可直接打开）</sys:String>
   <sys:String x:Key="C.ColEffect">正面效果</sys:String>
   <sys:String x:Key="C.ColUptimeShare">时间占比</sys:String>
   <sys:String x:Key="C.ColUptimeActive">生效时长</sys:String>
@@ -292,6 +301,10 @@
   <sys:String x:Key="O.LockAll">全部上锁</sys:String>
   <sys:String x:Key="O.LockAllHint">上锁的元件在游戏浮窗上只有右上角的锁可以点，其余部分让鼠标落到游戏；解锁后可以在浮窗上直接拖动、缩放和操作元件。</sys:String>
   <sys:String x:Key="O.Lock">锁</sys:String>
+  <sys:String x:Key="O.LockTip">鼠标穿透</sys:String>
+  <sys:String x:Key="O.UnlockTip">取消鼠标穿透</sys:String>
+  <sys:String x:Key="O.ZoomInTip">放大</sys:String>
+  <sys:String x:Key="O.ZoomOutTip">缩小</sys:String>
   <sys:String x:Key="O.HideFromCapture">录屏时隐藏</sys:String>
   <sys:String x:Key="O.ScreenTitle">屏幕上摆放</sys:String>
   <sys:String x:Key="O.EditHint">元件直接显示在各显示器上，不论是否上锁都可以拖动、拖右下角改尺寸；完成后保存</sys:String>
@@ -538,6 +551,8 @@
   <sys:String x:Key="O.CloseWidget">关闭这个浮窗</sys:String>
   <sys:String x:Key="O.HideWithGame">游戏最小化时隐藏</sys:String>
   <sys:String x:Key="O.HideWithGameHint">关闭时浮窗始终显示，与游戏窗口无关</sys:String>
+  <sys:String x:Key="O.StayWithGame">锁在游戏窗口上</sys:String>
+  <sys:String x:Key="O.StayWithGameHint">开启后浮窗不再全局置顶，只显示在游戏窗口上方；切到其他窗口时随游戏一起被盖住，游戏最小化或未绑定时不显示</sys:String>
   <sys:String x:Key="O.StatusShort">在屏幕上摆放元件</sys:String>
   <sys:String x:Key="O.ColorsTitle">配色</sys:String>
   <sys:String x:Key="O.ColorsHint">整个浮窗共用的颜色，改动立即显示在游戏浮窗上；单个元件的底板与文字可以在所选元件的卡片里另设。</sys:String>

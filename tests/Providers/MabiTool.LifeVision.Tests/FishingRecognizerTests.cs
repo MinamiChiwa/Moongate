@@ -40,6 +40,33 @@ public sealed class FishingRecognizerTests
     }
 
     [Fact]
+    public void ModeButtonNeedsADiscWithAWhiteIconSoSameColouredScenesAreNotMistaken()
+    {
+        // 蓝色底白图标的圆按钮为悠闲钓鱼，绿色底为专心钓鱼；整片蓝色的场景、没有白色图标的圆都认不出（不能只看颜色）。
+        static RgbImage Frame(byte[] background, byte[]? disc, bool icon)
+        {
+            var frame = TestAssets.Solid(1280, 960, background[0], background[1], background[2]);
+            for (var y = 799 - 32; y <= 799 + 32; y++)
+                for (var x = 1119 - 32; x <= 1119 + 32; x++)
+                {
+                    var inside = (x - 1119) * (x - 1119) + (y - 799) * (y - 799) <= 32 * 32;
+                    var glyph = icon && Math.Abs(x - 1119) <= 9 && Math.Abs(y - 799) <= 12;
+                    byte[] color = glyph ? [250, 250, 250] : inside && disc is not null ? disc : background;
+                    var index = (y * 1280 + x) * 3;
+                    (frame.Pixels[index], frame.Pixels[index + 1], frame.Pixels[index + 2]) = (color[0], color[1], color[2]);
+                }
+            return frame;
+        }
+        byte[] gray = [90, 80, 70], blue = [90, 190, 235], green = [60, 200, 150];
+        Assert.Equal("leisure", NewRecognizer().Recognize(Frame(gray, blue, icon: true), 0).Mode);
+        Assert.Equal("focused", NewRecognizer().Recognize(Frame(gray, green, icon: true), 0).Mode);
+        Assert.Null(NewRecognizer().Recognize(Frame(blue, null, icon: true), 0).Mode);
+        Assert.Null(NewRecognizer().Recognize(Frame(gray, blue, icon: false), 0).Mode);
+        // 骑乘时同一位置是下坐骑按钮（也是绿色底白图标），不判断模式。
+        Assert.Null(NewRecognizer().Recognize(TestAssets.Fixture("fishing-mounted-current.png"), 0).Mode);
+    }
+
+    [Fact]
     public void HookAndGaugeAreReadFromTheTrackBelowTheIcon()
     {
         var observation = NewRecognizer().Recognize(TestAssets.HookFrame(hook: true, fill: 38), 0);

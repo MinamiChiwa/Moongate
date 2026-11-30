@@ -2,7 +2,7 @@ namespace MabiTool.Contracts;
 
 /// <summary>
 /// “生活”模块接口：采集、加工、制作的快照与读取，宿主总队列的编辑与命令，单项立即执行与停止（经游戏连接器，执行在后端异步进行），
-/// 以及原地专注钓鱼的快照、开始、读取与结束。
+/// 以及原地专心钓鱼的快照、开始、读取与结束。
 /// 写操作的权限是模块自己的控制权限 <see cref="ApiPermissions.LifeControl"/>。
 /// </summary>
 public static class LifeApi

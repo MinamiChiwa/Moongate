@@ -31,16 +31,19 @@ public sealed record FishingHookObservation(VisionPoint Center, double Score);
 /// </summary>
 public sealed record FishingGaugeObservation(double Value, int FillPixels, int TrackPixels, string Source);
 
-/// <summary>模式弹窗：<c>focused</c> 为“改为专注”的确认窗，<c>leisure</c> 为“改为悠闲”的确认窗；两个按钮的点击点随标题位置换算。</summary>
+/// <summary>模式弹窗：<c>focused</c> 为“改为专心”的确认窗，<c>leisure</c> 为“改为悠闲”的确认窗；两个按钮的点击点随标题位置换算。</summary>
 public sealed record FishingDialogObservation(string Kind, VisionPoint Confirm, VisionPoint Cancel);
 
 /// <summary>
 /// 一帧的类型化识别结果；整帧图像不离开 Worker 进程。<see cref="CapturedAtMilliseconds"/> 是 Worker 自己的单调毫秒，
 /// Host 只用它做帧间间隔，不与宿主时钟互相解释。<see cref="BackpackFull"/> 在检出满包提示后保持 1.5 秒。
 /// </summary>
+/// <param name="Luminance">整帧的平均亮度（0–255，按网格取样），用于在诊断里区分截到黑屏与界面没有匹配上；没有计算时为空。</param>
+/// <param name="Mode">右下角钓鱼模式按钮的状态：<c>leisure</c> 为悠闲钓鱼（蓝色按钮），<c>focused</c> 为专心钓鱼（绿色按钮）；
+/// 按钮不可见、骑乘或弹窗时为空。</param>
 public sealed record FishingObservation(UInt64String FrameId, double CapturedAtMilliseconds, bool SceneVisible, bool DismountVisible,
     bool BackpackFull, FishingHookObservation? Hook, FishingGaugeObservation? Gauge, FishingDialogObservation? Dialog,
-    double CaptureMilliseconds, double RecognizeMilliseconds);
+    double CaptureMilliseconds, double RecognizeMilliseconds, double? Luminance = null, string? Mode = null);
 
 /// <summary>Worker 事件帧的正文：只有一个属性 <c>observation</c>。</summary>
 public sealed record LifeVisionEvent(FishingObservation Observation);

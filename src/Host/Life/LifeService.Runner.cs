@@ -20,6 +20,9 @@ public sealed partial class LifeService
     // 每小时确认框的自动确认：被拒绝后停顿再按空格，按完再等一会儿重发；确认后这段时间内再被同一原因拒绝即判定确认没有生效。
     private static readonly TimeSpan RunLimitPause = TimeSpan.FromSeconds(2), RunLimitSettle = TimeSpan.FromMilliseconds(1500),
         RunLimitRepeat = TimeSpan.FromMinutes(2), RunLimitLease = TimeSpan.FromSeconds(30);
+    // 命令行等待超时后查看游戏里的动作：隔多久查一次（测试可调）、最多等多久。
+    internal static TimeSpan GameActionPoll { get; set; } = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan GameActionLimit = TimeSpan.FromMinutes(30);
     private const string RunLimitOwner = "life-run-limit";
     private const ushort SpaceKey = 0x20;
 
@@ -90,6 +93,7 @@ public sealed partial class LifeService
             {
                 QueueTask? task;
                 long unit;
+                var batch = 0;
                 var catalog = life.CachedCatalog();
                 var tables = client.Current();
                 var waitAll = false;
@@ -121,6 +125,8 @@ public sealed partial class LifeService
                     { halt = new(task, "life.costLimitReached", null, false); break; }
                     task.State = LifeTaskState.Running;
                     task.StartedAt ??= clock.GetUtcNow();
+                    // 制作这一次的次数：剩余次数与每次上限取小。
+                    batch = task.Kind == "craft" ? Math.Max(1, Math.Min(task.Count - task.Done, task.CraftBatch)) : 0;
                     run.Current = task;
                     Changed();
                 }
@@ -131,9 +137,35 @@ public sealed partial class LifeService
                 if (task.Kind == "collect")
                 {
                     lock (gate) workName = WorkToCollect(task.Facility!);
-                    if (workName is null) { halt = new(task, "life.nothingToCollect", null, false); break; }
+                    // 加工队列可能是旧的：重读一次再判断。仍没有已完成的加工（例如刚手动领过）时这项领取记为完成并注明，不暂停队列。
+                    if (workName is null)
+                    {
+                        await ReReadAsync("works", CancellationToken.None).ConfigureAwait(false);
+                        lock (gate) workName = WorkToCollect(task.Facility!);
+                    }
+                    if (workName is null)
+                    {
+                        lock (gate)
+                        {
+                            task.LastCode = "life.nothingToCollect";
+                            task.Done = task.Count;
+                            run.Current = null;
+                            Finish(task, LifeTaskState.Completed);
+                            lastAction = Describe(task, LifeActionPhase.Completed);
+                            Changed();
+                        }
+                        continue;
+                    }
                 }
-                var outcome = await ExecuteRoundAsync(task, workName, lease.Proof, ct).ConfigureAwait(false);
+                var outcome = await ExecuteRoundAsync(task, workName, batch, lease.Proof, ct).ConfigureAwait(false);
+                // 命令行在它的时限内没等到采集结束（采集一轮几分钟也正常，动作仍在游戏里进行）：不暂停，等游戏里这次采集结束，
+                // 按这一次的目标数量计入后继续；查不到游戏里的动作状态时照常按超时暂停。
+                if (task.Kind == "gather" && outcome.Kind != TwCliLifeKind.Interrupted && Code(outcome) == "gameCli.timeout")
+                {
+                    lock (gate) { task.LastCode = "life.waitingGameAction"; Changed(); }
+                    if (await WaitForGameActionAsync(ct).ConfigureAwait(false))
+                        outcome = new(TwCliLifeKind.Completed, "gameCli.timeoutRecovered", outcome.Message, Target: GatherPerCall, Cost: outcome.Cost);
+                }
                 var finished = false;
                 string? slotFull = null;
                 var confirmRunLimit = false;
@@ -150,7 +182,10 @@ public sealed partial class LifeService
                     if (queueFull && task.Facility is { } full && !run.Immediate) slotFull = full;
                     // 每小时确认框同样在执行前拒绝、不扣费：不计入预计花费，自动确认后重发这一项不会提前碰到花费上限。
                     var runLimit = outcome.Kind != TwCliLifeKind.Interrupted && Code(outcome) == TwCliCodes.ContinuousRunLimit;
-                    if (!outcome.NotSent && !queueFull && !runLimit) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
+                    // 制作次数超过游戏给出的单次上限：在执行前拒绝、不扣费，这项改按 maxCount 分批，紧接着重发。
+                    var smallerBatch = task.Kind == "craft" && outcome.Kind == TwCliLifeKind.Rejected && Code(outcome) == "gameCli.invalidCount"
+                        && outcome.MaxCount is { } allowed && allowed >= 1 && allowed < batch;
+                    if (!outcome.NotSent && !queueFull && !runLimit && !smallerBatch) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
                     var success = outcome.Kind switch
                     {
                         TwCliLifeKind.Completed => task.Kind is "gather" or "craft",
@@ -165,7 +200,9 @@ public sealed partial class LifeService
                     {
                         task.Done = task.Kind switch
                         {
-                            "craft" or "collect" => task.Count,
+                            "collect" => task.Count,
+                            // 制作按本次返回的次数累计（缺少或超出本次请求时按请求的次数）。
+                            "craft" => Math.Min(task.Count, task.Done + (outcome.CraftCount is { } made && made >= 1 && made <= batch ? (int)made : batch)),
                             // 采集按本次返回的获得数量累计（同一采集点的额外掉落计入同名物品，可能超过目标）。
                             "gather" => (int)Math.Min(int.MaxValue, task.Done + Math.Max(0L, outcome.Gained ?? outcome.Target ?? GatherPerCall)),
                             _ => task.Done + 1
@@ -175,6 +212,13 @@ public sealed partial class LifeService
                         run.Current = null;
                         if (task.Done >= task.Count) { Finish(task, LifeTaskState.Completed); finished = true; lastAction = Describe(task, LifeActionPhase.Completed); }
                         else task.State = LifeTaskState.Pending;
+                        Changed();
+                    }
+                    else if (smallerBatch)
+                    {
+                        task.CraftBatch = (int)outcome.MaxCount!.Value;
+                        task.State = LifeTaskState.Pending;
+                        run.Current = null;
                         Changed();
                     }
                     else if (slotFull is not null)
@@ -306,7 +350,7 @@ public sealed partial class LifeService
 
     /// <summary>
     /// 游戏每小时的确认框：停顿后经后台输入向绑定的游戏窗口发送一次空格（确认框的“確認”按键），
-    /// 不前置窗口、不移动鼠标；成功返回空，否则返回原因码。按键只用这一次的短租约，与专注钓鱼、合奏的输入租约互斥。
+    /// 不前置窗口、不移动鼠标；成功返回空，否则返回原因码。按键只用这一次的短租约，与专心钓鱼、合奏的输入租约互斥。
     /// </summary>
     private async Task<string?> ConfirmRunLimitAsync(Runner run, CancellationToken ct)
     {
@@ -335,7 +379,23 @@ public sealed partial class LifeService
         return null;
     }
 
-    private async Task<TwCliLifeOutcome> ExecuteRoundAsync(QueueTask task, string? workName, GameActivityProof proof, CancellationToken ct)
+    /// <summary>每隔一会儿读游戏里的动作状态，直到没有进行中的动作（真）；读不到状态或超过时限为假。</summary>
+    private async Task<bool> WaitForGameActionAsync(CancellationToken ct)
+    {
+        var started = clock.GetTimestamp();
+        while (clock.GetElapsedTime(started) < GameActionLimit)
+        {
+            switch (await life.ActionRunningAsync(ct).ConfigureAwait(false))
+            {
+                case null: return false;
+                case false: return true;
+            }
+            await Task.Delay(GameActionPoll, clock, ct).ConfigureAwait(false);
+        }
+        return false;
+    }
+
+    private async Task<TwCliLifeOutcome> ExecuteRoundAsync(QueueTask task, string? workName, int craftCount, GameActivityProof proof, CancellationToken ct)
     {
         switch (task.Kind)
         {
@@ -349,7 +409,7 @@ public sealed partial class LifeService
             {
                 var body = new Dictionary<string, object> { ["displayName"] = task.Target };
                 if (task.Variant is { } variant) body["variant"] = variant;
-                body["craftCount"] = task.Count;
+                body["craftCount"] = craftCount;
                 return await life.ExecuteAsync(proof, TwCliLifeControl.Craft, TwCliBody.Json(body), ct).ConfigureAwait(false);
             }
         }

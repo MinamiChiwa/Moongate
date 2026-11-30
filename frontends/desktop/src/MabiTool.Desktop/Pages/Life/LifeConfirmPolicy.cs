@@ -9,7 +9,7 @@ public static class LifeConfirmPolicy
     /// <summary>采集、加工、领取、制作共用的确认类别。</summary>
     public const string Actions = "actions";
 
-    /// <summary>专注钓鱼的确认类别：长时间后台发送按键，与命令行动作分开记住。</summary>
+    /// <summary>专心钓鱼的确认类别：长时间后台发送按键，与命令行动作分开记住。</summary>
     public const string Fishing = "fishing";
 
     private static readonly Dictionary<string, string?> remembered = new(StringComparer.Ordinal);

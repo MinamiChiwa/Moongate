@@ -315,6 +315,10 @@ public sealed record TargetHealthView(string EntityId, string Name, string NameT
     public string RedirectMark => Localization.UiText.Pick("同场首领", "同場首領");
     public string StaleMark => Localization.UiText.Pick("已过期", "已過期");
 
+    /// <summary>没有当前目标时的占位：名称写“没有攻击目标”，百分比与数值为“—”，血量槽不填充（DPS 浮窗的血量区块常驻占位）。</summary>
+    public static TargetHealthView NoTarget =>
+        new(string.Empty, Localization.UiText.Pick("没有攻击目标", "沒有攻擊目標"), string.Empty, "—", "—", 0, HealthTone.Empty);
+
     /// <summary>能力停用：整块只显示停用原因。</summary>
     public static TargetHealthView Unavailable(string text) =>
         new(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, 0, HealthTone.Empty) { Disabled = text };

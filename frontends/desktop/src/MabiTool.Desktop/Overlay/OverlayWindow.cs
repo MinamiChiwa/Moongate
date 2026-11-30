@@ -16,6 +16,8 @@ namespace MabiTool.Desktop.Overlay;
 /// 窗口横跨缩放不同的显示器时取到的比例不确定，浮窗错位、无法操作即源于此），所以不拦缩放消息、不另行换算。
 /// 画布拿到全部显示器（以本窗口为原点与比例）用来定位元件，只显示属于本显示器的元件（<see cref="OverlayCanvas.OwnMonitorKey"/>）；
 /// 元件记住的显示器不在了就回到主显示器。版面设置了“游戏最小化时隐藏”时，游戏窗口最小化期间浮窗不显示（缺省不隐藏）。
+/// 版面设置了“锁在游戏窗口上”时不置顶，只放在绑定游戏窗口的正上方（见 <see cref="ApplyStacking"/>）；有可见的游戏窗口时，
+/// 主显示器的窗口改为覆盖游戏客户区（<see cref="GameArea"/>），元件按各自的比例位置摆在游戏窗口里，随窗口移动与改尺寸，其余显示器的窗口关闭。
 /// </summary>
 public sealed class OverlayWindow : Window
 {
@@ -51,6 +53,11 @@ public sealed class OverlayWindow : Window
         // 显示器缩放改变（或窗口被系统移到别的显示器）后按新的比例重新铺满。
         ScalingChanged += (_, _) => { Follow(); UpdateRegions(); };
         cursorWatch.Tick += (_, _) => FollowCursor(true);
+        stackWatch.Tick += (_, _) =>
+        {
+            FollowGame();
+            KeepAboveGame();
+        };
         Opened += (_, _) =>
         {
             // 拖动的位置与松开按系统光标判定，不依赖指针事件是否送到本窗口（见 OverlayCanvas.CursorSource）。
@@ -62,7 +69,9 @@ public sealed class OverlayWindow : Window
         };
         Closed += (_, _) =>
         {
+            closed = true;
             cursorWatch.Stop();
+            stackWatch.Stop();
             backend.Changed -= OnBackendChanged;
             store.Changed -= OnStoreChanged;
             if (Screens is { } screens) screens.Changed -= OnScreensChanged;
@@ -89,7 +98,7 @@ public sealed class OverlayWindow : Window
     /// <summary>当前接收鼠标的物理像素矩形（窗口坐标）：已解锁元件的整块与已上锁元件的锁图标、关闭按钮。</summary>
     public IReadOnlyList<PixelRect> InteractiveRegion { get; private set; } = [];
 
-    // 后端变化只影响“游戏最小化时隐藏”；浮窗位置与游戏窗口无关。
+    // 后端变化只影响随游戏隐藏与“锁在游戏窗口上”的层级；元件位置与游戏窗口无关。
     private void OnBackendChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(UpdateVisibility);
 
     private void OnStoreChanged(object? sender, EventArgs e)
@@ -98,24 +107,137 @@ public sealed class OverlayWindow : Window
         UpdateVisibility();
     }
 
-    /// <summary>设置了“游戏最小化时隐藏”且游戏窗口已最小化时为真。</summary>
-    public bool HiddenWithGame => store.HideWhenGameMinimized && backend.IsGameMinimized();
+    /// <summary>
+    /// 随游戏隐藏：设置了“游戏最小化时隐藏”且游戏窗口已最小化；或“锁在游戏窗口上”生效（不在编辑位置）而没有绑定游戏窗口或游戏已最小化。
+    /// </summary>
+    public bool HiddenWithGame => StaysWithGame
+        ? backend.GetGameWindowHandle() == 0 || backend.IsGameMinimized()
+        : store.HideWhenGameMinimized && backend.IsGameMinimized();
+
+    /// <summary>“锁在游戏窗口上”正在生效：已开启且不在编辑位置（编辑时照常置顶，方便摆放）。</summary>
+    private bool StaysWithGame => store.StayWithGame && !store.IsEditing;
+
+    /// <summary>当前是否按“锁在游戏窗口上”不置顶、跟在游戏窗口之上，供测试核对。</summary>
+    public bool FollowsGame { get; private set; }
 
     private void UpdateVisibility()
     {
+        FollowGame();
         var visible = !HiddenWithGame;
-        if (canvas.IsVisible == visible) return;
-        canvas.IsVisible = visible;
+        if (canvas.IsVisible != visible)
+        {
+            canvas.IsVisible = visible;
+            UpdateRegions();
+        }
+        ApplyStacking();
+    }
+
+    // 锁在游戏窗口上：不置顶，每 100 ms 核对一次层级，不在游戏窗口正上方时放回去（只改层级，不激活、不移动）。
+    // 一次核对是从游戏窗口往上取几次相邻窗口；只在这项生效且浮窗有内容时运行。
+    private readonly DispatcherTimer stackWatch = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(100) };
+    private nint gameWindow;
+
+    /// <summary>
+    /// 层级：缺省置顶。“锁在游戏窗口上”生效且有绑定的游戏窗口时取消置顶、放在游戏窗口正上方，其他窗口切到前面时与游戏一起被盖住；
+    /// 游戏窗口本身置顶时浮窗保持置顶（不置顶就会一直在它下面）。
+    /// </summary>
+    private void ApplyStacking()
+    {
+        var handle = NativeHandle;
+        gameWindow = StaysWithGame && handle != IntPtr.Zero ? backend.GetGameWindowHandle() : 0;
+        var follow = gameWindow != 0 && canvas.IsVisible && IsWindow(gameWindow)
+            && (GetWindowLongPtr(gameWindow, ExtendedStyle).ToInt64() & TopmostStyle) == 0;
+        if (follow == FollowsGame) return;
+        FollowsGame = follow;
+        Topmost = !follow;
+        if (!follow) { stackWatch.Stop(); return; }
+        KeepAboveGame();
+        stackWatch.Start();
+    }
+
+    private void KeepAboveGame()
+    {
+        var handle = NativeHandle;
+        if (!FollowsGame || handle == IntPtr.Zero || gameWindow == 0 || !IsWindow(gameWindow)) return;
+        // 紧贴游戏窗口之上的一串本进程窗口（各显示器的浮窗、主窗口）里有本窗口，就已经在游戏正上方。
+        for (var above = GetWindow(gameWindow, PreviousWindow); above != 0 && OwnWindow(above); above = GetWindow(above, PreviousWindow))
+            if (above == handle) return;
+        var insertAfter = GetWindow(gameWindow, PreviousWindow);
+        SetWindowPos(handle, insertAfter == 0 ? 0 : insertAfter, 0, 0, 0, 0, NoMove | NoSize | NoActivateMove | NoOwnerOrder);
+    }
+
+    private static bool OwnWindow(nint window) => GetWindowThreadProcessId(window, out var process) != 0 && process == (uint)Environment.ProcessId;
+
+    /// <summary>“锁在游戏窗口上”且游戏窗口可见时本窗口覆盖的游戏客户区（物理像素）；其他情况为空，窗口铺满所在显示器。只有主显示器的窗口会进入。</summary>
+    public PixelRect? GameArea { get; private set; }
+
+    /// <summary>进入或离开覆盖游戏客户区的状态；控制器据此关闭或重开其余显示器的窗口。</summary>
+    public event EventHandler? GameAreaChanged;
+
+    /// <summary>游戏客户区当作“显示器”时的固定标识。</summary>
+    internal const string GameScreenKey = "game";
+
+    private PixelRect? WantedGameArea()
+    {
+        if (ScreenKey is not null || !store.StayWithGame) return null;
+        if (backend.GetGameWindowBounds() is { Width: > 0, Height: > 0 } bounds) return bounds;
+        // 游戏最小化期间保持原范围（内容按随游戏隐藏不画），恢复后不必重开其余显示器的窗口。
+        return backend.IsGameMinimized() ? GameArea : null;
+    }
+
+    // 游戏窗口移动、改尺寸、最小化或选项切换后重新铺开；没有变化时不动窗口。只是移动时立即挪窗口（画布不重排）；
+    // 改尺寸过程中宽高还在变时先不重排，尺寸停住 150 毫秒后再铺开一次，拖动窗口边缘时不会每一步都重排全部元件。
+    private static readonly TimeSpan SizeSettle = TimeSpan.FromMilliseconds(150);
+    private PixelRect? sizing;
+    private long sizingAt;
+
+    private bool closed;
+
+    private void FollowGame()
+    {
+        if (closed) return;
+        var wanted = WantedGameArea();
+        if (wanted == GameArea) { sizing = null; return; }
+        if (wanted is { } next && GameArea is { } current && (next.Width != current.Width || next.Height != current.Height))
+        {
+            if (sizing != next) { sizing = next; sizingAt = System.Diagnostics.Stopwatch.GetTimestamp(); DispatcherTimer.RunOnce(FollowGame, SizeSettle); return; }
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(sizingAt) < SizeSettle) return;
+        }
+        sizing = null;
+        Follow();
         UpdateRegions();
     }
 
     /// <summary>
     /// 铺满所在显示器：先把窗口移到这块显示器的左上角（窗口随之取这块显示器的比例），再按窗口实际的比例给出逻辑尺寸，
     /// 物理尺寸正好等于显示器；画布拿到以本显示器为原点与比例的全部显示器。读不到显示器时不动（测试按给定尺寸）。
+    /// 覆盖游戏客户区时把它当作唯一一块“显示器”：元件按记住的比例位置摆在游戏窗口里，拖动只在窗口内，不改记住的显示器。
     /// </summary>
     private void Follow()
     {
         var screens = OverlayArea.Describe(Screens);
+        var game = WantedGameArea();
+        var modeChanged = game.HasValue != GameArea.HasValue;
+        var previous = GameArea;
+        GameArea = game;
+        if (game is { } rect)
+        {
+            var scaling = screens.FirstOrDefault(item => item.Bounds.Contains(rect.Center))?.Scaling ?? RenderScaling;
+            // 固定标识：游戏窗口只是移动时显示器列表与所属不变，画布不重新缩放、不重排，只挪窗口；改尺寸或换了比例才重排。
+            var only = new ScreenInfo(rect, rect, scaling, true, GameScreenKey);
+            // 同一块显示器上移动时直接挪；换了显示器或刚进入时先缩小再移动，窗口取到新显示器的比例。
+            if (previous is null || Math.Abs(scaling - RenderScaling) > 0.001) { Width = 1; Height = 1; }
+            Position = rect.Position;
+            var confined = OverlayArea.ForScreen([only], only, RenderScaling);
+            Area = confined;
+            Width = confined.Logical.Width;
+            Height = confined.Logical.Height;
+            canvas.Area = confined;
+            canvas.OwnMonitorKey = only.Key;
+            if (modeChanged) GameAreaChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        if (modeChanged) Dispatcher.UIThread.Post(() => GameAreaChanged?.Invoke(this, EventArgs.Empty));
         var screen = screens.FirstOrDefault(item => item.Key == ScreenKey) ?? screens.FirstOrDefault(item => item.Primary) ?? screens.FirstOrDefault();
         if (screen is null) return;
         // 先缩到很小再移动，旧尺寸不会让窗口在移动时横跨别的显示器。
@@ -155,7 +277,8 @@ public sealed class OverlayWindow : Window
     /// <summary>系统是否支持把窗口排除出屏幕截图（录屏时隐藏、寻色期间排除自身窗口共用这一门槛）。</summary>
     public static bool CaptureExclusionSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
 
-    private const int ExtendedStyle = -20, Layered = 0x80000, Transparent = 0x20, NoActivate = 0x08000000, ToolWindow = 0x80;
+    private const int ExtendedStyle = -20, Layered = 0x80000, Transparent = 0x20, NoActivate = 0x08000000, ToolWindow = 0x80, TopmostStyle = 0x8;
+    private const uint PreviousWindow = 3, NoSize = 0x1, NoMove = 0x2, NoActivateMove = 0x10, NoOwnerOrder = 0x200;
     // 输入优先级：拖动时连续的指针消息与重绘不会把轮询挤到后面。
     private readonly DispatcherTimer cursorWatch = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(33) };
     private IReadOnlyList<PixelRect>? appliedRegion;
@@ -249,6 +372,20 @@ public sealed class OverlayWindow : Window
     [DllImport("user32.dll")]
     private static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
 
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint window, out uint process);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+
 
     [DllImport("user32.dll")]
     private static extern int SetWindowRgn(IntPtr window, IntPtr region, bool redraw);
@@ -291,6 +428,7 @@ public sealed class OverlayController(OverlayLayoutStore store, ModuleCatalog ca
         OverlayDragTrace.Environment = DescribeWindows;
         primary.Opened += (_, _) => SyncScreens();
         primary.ScreensChanged += (_, _) => SyncScreens();
+        primary.GameAreaChanged += (_, _) => SyncScreens();
         primary.Closed += (_, _) =>
         {
             primary = null;
@@ -318,6 +456,8 @@ public sealed class OverlayController(OverlayLayoutStore store, ModuleCatalog ca
     private void SyncScreens()
     {
         if (primary is null) return;
+        // 锁在游戏窗口上：只有覆盖游戏客户区的这一个窗口。
+        if (primary.GameArea is not null) { CloseOthers(); return; }
         var screens = OverlayArea.Describe(primary.Screens);
         var main = screens.FirstOrDefault(screen => screen.Primary) ?? screens.FirstOrDefault();
         var wanted = screens.Where(screen => screen != main).Select(screen => screen.Key).ToHashSet(StringComparer.Ordinal);

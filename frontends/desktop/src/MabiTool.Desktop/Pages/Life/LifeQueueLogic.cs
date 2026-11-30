@@ -22,19 +22,23 @@ public static class LifeQueueLogic
     public static IReadOnlyList<LifeTask> Pending(LifeSnapshot? snapshot) =>
         snapshot?.Tasks?.Tasks.Where(x => !x.Immediate && x.State.KnownValue is LifeTaskState.Pending or LifeTaskState.Running).ToList() ?? [];
 
-    /// <summary>命令行每次采集以 10 个为目标，实得可能更多。</summary>
-    public const int GatherPerCall = 10;
+    /// <summary>命令行每次采集以 10 个为目标，实得可能更多；每次制作至多 10 次（超过游戏报错），制作按此分批。</summary>
+    public const int GatherPerCall = 10, CraftPerCall = 10;
 
-    /// <summary>剩余命令次数（与后端相同）：采集按剩余数量 ÷ 10 向上取整估算，加工每项一次，制作与领取一次。</summary>
+    /// <summary>剩余命令次数（与后端相同）：采集按剩余数量 ÷ 10 向上取整估算，制作按剩余次数 ÷ 10 向上取整，加工每项一次，领取一次。</summary>
     public static int RemainingCalls(LifeTask task) => task.Kind switch
     {
-        "craft" or "collect" => task.Done >= task.Count ? 0 : 1,
+        "collect" => task.Done >= task.Count ? 0 : 1,
+        "craft" => CraftCalls(task.Count - task.Done),
         "gather" => GatherCalls(task.Count - task.Done),
         _ => Math.Max(0, task.Count - task.Done)
     };
 
     /// <summary>采集剩余 <paramref name="remaining"/> 个时估算的命令次数。</summary>
     public static int GatherCalls(int remaining) => remaining <= 0 ? 0 : (int)(((long)remaining + GatherPerCall - 1) / GatherPerCall);
+
+    /// <summary>制作剩余 <paramref name="remaining"/> 次时的命令次数（每次至多 10 次）。</summary>
+    public static int CraftCalls(int remaining) => remaining <= 0 ? 0 : (int)(((long)remaining + CraftPerCall - 1) / CraftPerCall);
 
     /// <summary>整队花费上限：与后端核对的数值相同。</summary>
     public static int Ceiling(LifeSnapshot snapshot) =>
@@ -74,7 +78,8 @@ public static class LifeQueueLogic
             }
             else if (info?.CostAmount is { } amount)
                 cost = task.Kind == "craft"
-                    ? Pick($"制作 {task.Count} 次是一条命令，花费 {info.CostText}（制作尚未经实机确认）", $"製作 {task.Count} 次是一條命令，花費 {info.CostText}（製作尚未經實機確認）")
+                    ? Pick($"制作 {task.Count - task.Done} 次，每次调用至多 {CraftPerCall} 次，共 {calls} 次调用 × 每次 {info.CostText} = {calls * (long)amount} {info.CostCurrency}",
+                        $"製作 {task.Count - task.Done} 次，每次呼叫至多 {CraftPerCall} 次，共 {calls} 次呼叫 × 每次 {info.CostText} = {calls * (long)amount} {info.CostCurrency}")
                     : Pick($"剩余 {calls} 轮 × 每次 {info.CostText} = {calls * (long)amount} {info.CostCurrency}", $"剩餘 {calls} 輪 × 每次 {info.CostText} = {calls * (long)amount} {info.CostCurrency}");
             else cost = Pick("游戏目录没有写明花费，实际花费以游戏返回为准", "遊戲目錄沒有寫明花費，實際花費以遊戲回傳為準");
             lines.Add(head + "：" + cost);
@@ -93,7 +98,7 @@ public static class LifeQueueLogic
     public static IReadOnlyList<string> AddLines(LifeSnapshot snapshot, string kind, string title, int count)
     {
         var info = Info(snapshot, kind);
-        var calls = kind switch { "craft" or "collect" => 1, "gather" => GatherCalls(count), _ => count };
+        var calls = kind switch { "collect" => 1, "craft" => CraftCalls(count), "gather" => GatherCalls(count), _ => count };
         var lines = new List<string> { KindName(kind) + "：" + title };
         if (kind == "collect") lines.Add(Pick("领取没有精靈之翼花费。", "領取沒有精靈之翼花費。"));
         else if (kind == "gather" && info?.CostAmount is { } each)
@@ -104,7 +109,6 @@ public static class LifeQueueLogic
                 $"每次花費 {info.CostText}，共 {calls} 次，併入佇列的花費上限 {calls * (long)amount} {info.CostCurrency}"));
         else lines.Add(Pick("游戏目录没有写明花费，实际花费以游戏返回为准。", "遊戲目錄沒有寫明花費，實際花費以遊戲回傳為準。"));
         lines.Add(Pick("队列正在执行，这项任务排到最后，按顺序执行，会自动移动角色。", "佇列正在執行，這項任務排到最後，按順序執行，會自動移動角色。"));
-        if (kind == "craft") lines.Add(Pick("制作执行尚未经实机确认。", "製作執行尚未經實機確認。"));
         return lines;
     }
 
@@ -167,8 +171,8 @@ public static class LifeQueueLogic
         var when = wait.Until is { } until
             ? Pick($"；约 {until.ToLocalTime():HH:mm} 重新读取", $"；約 {until.ToLocalTime():HH:mm} 重新讀取")
             : string.Empty;
-        return Pick($"{places}槽位已满，{then}{when}。等待期间活动锁已释放，可以使用合奏、演奏、染色或专注钓鱼。",
-            $"{places}槽位已滿，{then}{when}。等待期間活動鎖已釋放，可以使用合奏、演奏、染色或專注釣魚。");
+        return Pick($"{places}槽位已满，{then}{when}。等待期间活动锁已释放，可以使用合奏、演奏、染色或专心钓鱼。",
+            $"{places}槽位已滿，{then}{when}。等待期間活動鎖已釋放，可以使用合奏、演奏、染色或專心釣魚。");
     }
 
     /// <summary>暂停原因（含 blocked 的界面种类）与停在哪一项；没有暂停时为空。</summary>

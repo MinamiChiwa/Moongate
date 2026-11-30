@@ -92,7 +92,11 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         backend.Changed += OnBackendChanged;
         backend.ShortcutTriggered += OnShortcutTriggered;
         catalog.Changed += OnCatalogChanged;
+        lifeWatch = new Pages.Life.LifeWatch(backend);
     }
+
+    // 生活的常驻提醒（加工完成提示与到点自动领取），与生活页是否打开无关。
+    private readonly Pages.Life.LifeWatch lifeWatch;
 
     // 运行中扩展提供的页面随扩展启停出现或消失：只增删扩展分组里的入口，保留已有入口与其排序；当前页所属扩展消失时回到默认页。
     private void OnCatalogChanged(object? sender, EventArgs e)
@@ -434,6 +438,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         IconRegistry.Changed -= OnPackChanged;
         backend.Changed -= OnBackendChanged;
         backend.ShortcutTriggered -= OnShortcutTriggered;
+        lifeWatch.Dispose();
         ShellRequests.NpcapGuideRequested -= NpcapGuide.Show;
         Connector.Dispose();
         ShellRequests.UpdateDownloadRequested -= UpdateConfirm.Open;

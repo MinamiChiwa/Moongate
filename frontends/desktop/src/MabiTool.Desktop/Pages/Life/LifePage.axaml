@@ -6,7 +6,7 @@
              x:DataType="life:LifePageModel"
              controls:Card.PageId="life">
   <!--
-    “生活”页：四层卡片（加工设施、制作、采集、总队列）与专注钓鱼卡片，放在与其他页相同的卡片网格里，可在“编辑布局”里调整顺序与尺寸档。
+    “生活”页：四层卡片（加工设施、制作、采集、总队列）与专心钓鱼卡片，放在与其他页相同的卡片网格里，可在“编辑布局”里调整顺序与尺寸档。
     设施块按游戏加工设施界面的样子排：图标、名称、一排槽位圆点（已完成、加工中、已安排、空槽）、全部领取；
     制作按设施分成小块，点按弹出配方菜单；采集按技能折叠，展开时才生成行；总队列卡片可拖动排序、改数量、删除，
     开始、暂停/继续、停止当前与清空已完成固定在页面顶部的状态行之下。
@@ -277,7 +277,7 @@
             </StackPanel>
           </controls:Card>
 
-          <!-- 采集：按生活技能分组，默认折叠，展开后每项可设目标数量加入队列；钓鱼类指向专注钓鱼卡片。 -->
+          <!-- 采集：按生活技能分组，默认折叠，展开后每项可设目标数量加入队列；钓鱼类指向专心钓鱼卡片。 -->
           <controls:Card x:Name="GatherCard" CardId="gather" Title="{Binding GatherTitle}" Size="TwoByAuto" AllowedSizes="FullWidth,OneByAuto">
             <controls:Card.Icon>
               <controls:IconTile Slot="life.skill.daily" Fallback="采" Accent="{StaticResource LifeAccentBrush}" />
@@ -312,7 +312,7 @@
                                 <TextBlock Classes="note" Classes.unconfirmed="{Binding ToolProblem}" TextTrimming="CharacterEllipsis" Text="{Binding ToolText}"
                                            ToolTip.Tip="{Binding ToolText}" />
                                 <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding NotFishing}">
-                                  <TextBox Classes="field" Width="56" Text="{Binding CountText}" AutomationProperties.Name="{Binding Name}" />
+                                  <TextBox Classes="field" Width="64" Text="{Binding CountText}" AutomationProperties.Name="{Binding Name}" />
                                   <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding $parent[UserControl].((life:LifePageModel)DataContext).GatherCountLabel}" />
                                   <Button Classes="chip" Content="{Binding $parent[UserControl].((life:LifePageModel)DataContext).AddText}" Command="{Binding AddCommand}"
                                           CommandParameter="{Binding}" IsEnabled="{Binding CanAdd}" />
@@ -332,7 +332,7 @@
             </StackPanel>
           </controls:Card>
 
-          <!-- 专注钓鱼（原地）：能力不可用时开始按钮停用并写明原因；时长三个框留空为直到停止；运行与结束事实来自后端钓鱼状态。 -->
+          <!-- 专心钓鱼（原地）：能力不可用时开始按钮停用并写明原因；时长三个框留空为直到停止；运行与结束事实来自后端钓鱼状态。 -->
           <controls:Card x:Name="FishingCard" CardId="fishing" Title="{Binding Fishing.Title}" Size="OneByAuto" AllowedSizes="HalfByAuto,FullWidth">
             <controls:Card.Icon>
               <controls:IconTile Slot="life.skill.fishing" Fallback="钓" Accent="{StaticResource LifeAccentBrush}" />
@@ -413,7 +413,7 @@
                         <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                           <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding CanEdit}">
                             <Button Classes="mini" Content="−" Command="{Binding MinusCommand}" ToolTip.Tip="{Binding $parent[UserControl].((life:LifePageModel)DataContext).MinusTip}" />
-                            <TextBox Classes="field countbox" Width="48" Text="{Binding CountText}" AutomationProperties.Name="{Binding Title}" />
+                            <TextBox Classes="field countbox" Width="64" Text="{Binding CountText}" AutomationProperties.Name="{Binding Title}" />
                             <Button Classes="mini" Content="+" Command="{Binding PlusCommand}" ToolTip.Tip="{Binding $parent[UserControl].((life:LifePageModel)DataContext).PlusTip}" />
                           </StackPanel>
                           <Button Classes="mini" Content="↑" Command="{Binding UpCommand}" IsEnabled="{Binding CanUp}" IsVisible="{Binding CanMove}" ToolTip.Tip="{Binding $parent[UserControl].((life:LifePageModel)DataContext).UpTip}" />
@@ -467,7 +467,7 @@
                       <TextBlock Classes="note" TextWrapping="Wrap" Text="{Binding OverflowNote}" IsVisible="{Binding HasOverflowNote}" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="10,0,0,0" VerticalAlignment="Center">
-                      <TextBox Classes="field" Width="52" Text="{Binding CountText}" IsEnabled="{Binding CanAdd}" AutomationProperties.Name="{Binding Name}" />
+                      <TextBox Classes="field" Width="64" Text="{Binding CountText}" IsEnabled="{Binding CanAdd}" AutomationProperties.Name="{Binding Name}" />
                       <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding CountLabel}" />
                       <Button Classes="chip" Content="{Binding $parent[UserControl].((life:LifePageModel)DataContext).AddText}" Command="{Binding AddCommand}"
                               CommandParameter="{Binding}" IsEnabled="{Binding CanAdd}" />
@@ -481,7 +481,7 @@
       </Border>
     </Panel>
 
-    <!-- 确认：开始或继续队列（逐项花费与整队上限）、运行中加入任务、开始专注钓鱼；确认后才向后端发出。 -->
+    <!-- 确认：开始或继续队列（逐项花费与整队上限）、运行中加入任务、开始专心钓鱼；确认后才向后端发出。 -->
     <Panel x:Name="ConfirmLayer" IsVisible="{Binding ConfirmOpen}" KeyDown="OnConfirmKeyDown">
       <Border Background="Transparent" PointerPressed="OnConfirmOutsidePressed" />
       <Border x:Name="ConfirmPanel" Classes="panel popup" Classes.open="{Binding ConfirmOpen}" MaxWidth="520" Padding="20"

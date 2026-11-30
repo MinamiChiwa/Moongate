@@ -182,6 +182,24 @@ public sealed class LifeServiceTests
     }
 
     [Fact]
+    public async Task ResidentReadsLoadWorksOncePerSessionThenOnlyWhenAWorkIsDue()
+    {
+        using var rig = new Rig();
+        await rig.ReadyAsync();
+        // CLI 工具连接后（与生活页是否打开无关）读一次加工队列与配方；之后没有到点的加工就不再调用命令行。
+        Enqueue(rig, "get_altering_works", Works);
+        Assert.Equal(["works", "alter"], await rig.Life.WatchOnceAsync(CancellationToken.None));
+        Assert.Equal(LifeReadState.Loaded, rig.Life.Current().Works.State.KnownValue);
+        var calls = rig.Cli.Commands.Length;
+        Assert.Empty(await rig.Life.WatchOnceAsync(CancellationToken.None));
+        Assert.Equal(calls, rig.Cli.Commands.Length);
+        // CLI 工具未连接时不读。
+        using var down = new Rig(connect: false);
+        Assert.Empty(await down.Life.WatchOnceAsync(CancellationToken.None));
+        Assert.DoesNotContain("get_altering_works", down.Cli.Commands);
+    }
+
+    [Fact]
     public async Task TheHourlyConfirmationIsConfirmedWithABackgroundSpaceAndTheItemRetriedOnce()
     {
         const string limit = "{\"status\":\"rejected\",\"body\":{\"error\":\"continuous_run_limit\",\"message\":\"m\"}}";
@@ -555,19 +573,26 @@ public sealed class LifeServiceTests
     }
 
     [Fact]
-    public async Task CraftingSendsVariantAndCountAndReportsTheCatalogLimit()
+    public async Task CraftingRunsInBatchesOfTenAndAGameLimitShrinksTheBatchWithoutSpending()
     {
+        // 制作单次超过 10 次游戏会报错：25 次分 10、10、5 三次调用，每次带上配方版本。
         using var rig = new Rig { Tables = FixtureTables() };
-        Enqueue(rig, "execute_crafting", "{\"status\":\"rejected\",\"body\":{\"error\":\"invalid_count\",\"message\":\"m\",\"maxCount\":2}}",
-            "{\"result\":\"completed\",\"craftCount\":2,\"rewards\":[{\"Name\":\"繽紛營火套組\",\"Amount\":2}],\"criticalRewards\":[],\"cost\":\"精靈之翼 5 spent, 11515 left.\"}");
-        await rig.StartAsync("craft", "繽紛營火套組", 5, variant: 2);
-        var rejected = (await rig.FinishedAsync()).Action!;
-        Assert.Equal(("gameCli.invalidCount", 2), (rejected.StopCode, rejected.Results[0].MaxCount));
-        Assert.Equal(("execute_crafting", "{\"displayName\":\"繽紛營火套組\",\"variant\":2,\"craftCount\":5}"), rig.Cli.Executed.Single());
-        await rig.StartAsync("craft", "繽紛營火套組", 2);
+        static string Made(int count) => "{\"result\":\"completed\",\"craftCount\":" + count + ",\"rewards\":[],\"criticalRewards\":[],\"cost\":\"精靈之翼 5 spent, 11515 left.\"}";
+        static int Sent(string body) => System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("craftCount").GetInt32();
+        Enqueue(rig, "execute_crafting", Made(10), Made(10), Made(5));
+        await rig.StartAsync("craft", "繽紛營火套組", 25, variant: 2);
         var done = (await rig.FinishedAsync()).Action!;
-        Assert.Equal((LifeActionPhase.Completed, 2), (done.Phase.KnownValue, done.Results[0].CraftCount));
-        Assert.Equal("{\"displayName\":\"繽紛營火套組\",\"craftCount\":2}", rig.Cli.Executed[^1].Body);
+        Assert.Equal((LifeActionPhase.Completed, 3, 3), (done.Phase.KnownValue, done.Rounds, done.DoneRounds));
+        Assert.Equal([10, 10, 5], rig.Cli.Executed.Select(x => Sent(x.Body)));
+        Assert.All(rig.Cli.Executed, x => Assert.Contains("\"variant\":2", x.Body));
+
+        // 游戏给出更小的单次上限：被拒绝的那次不计花费，紧接着按 2 次一批重发；批数多于确认时估算的 1 次，到花费上限即暂停。
+        Enqueue(rig, "execute_crafting", "{\"status\":\"rejected\",\"body\":{\"error\":\"invalid_count\",\"message\":\"m\",\"maxCount\":2}}", Made(2), Made(2));
+        await rig.StartAsync("craft", "繽紛營火套組", 5);
+        var limited = (await rig.FinishedAsync()).Action!;
+        Assert.Equal(("gameCli.invalidCount", 2), (limited.Results[0].Code, limited.Results[0].MaxCount));
+        Assert.Equal([5, 2], rig.Cli.Executed.Skip(3).Select(x => Sent(x.Body)));
+        Assert.Equal((LifeActionPhase.Stopped, "life.costLimitReached"), (limited.Phase.KnownValue, limited.StopCode));
     }
 
     [Fact]
@@ -623,6 +648,39 @@ public sealed class LifeServiceTests
         for (var i = 0; i < 200 && !rig.Cli.Commands.Contains("get_alterable_items"); i++) await Task.Delay(10);
         Assert.Contains("get_altering_works", rig.Cli.Commands);
         Assert.Contains("get_alterable_items", rig.Cli.Commands);
+    }
+
+    [Fact]
+    public async Task ACollectWithNothingToCollectCompletesAndAGatherTimeoutWaitsForTheGameAction()
+    {
+        // 领取项轮到时没有已完成的加工（例如刚手动领过）：重读后记为完成并注明，不暂停队列。
+        // 采集被命令行以超时返回：等游戏里的动作结束（get_activity 的 MainButtonState 不再是 Stop），按这一次目标 10 个计入后继续。
+        var poll = LifeService.GameActionPoll;
+        LifeService.GameActionPoll = TimeSpan.FromMilliseconds(20);
+        try
+        {
+            using var rig = new Rig([.. Reads, .. Executes, "stop_action", "get_activity"]) { Tables = FixtureTables() };
+            rig.Cli.Defaults["get_altering_works"] = Works;
+            await rig.Life.RefreshAsync(new("works"));
+            await rig.AddAsync("collect", null, facility: "皮革加工設備");
+            await rig.AddAsync("gather", "原木", 20);
+            // 开始前皮革加工的成品已经领走：加工队列里没有该设施已完成的加工。
+            rig.Cli.Defaults["get_altering_works"] = "{\"completedCount\":0,\"works\":[]}";
+            await rig.Life.RefreshAsync(new("works"));
+            Enqueue(rig, "execute_gathering", "{\"error\":\"timeout\",\"message\":\"execute_gathering did not finish within 120 seconds.\"}", Completed);
+            Enqueue(rig, "get_activity", "{\"Mode\":{\"MainButtonState\":\"Stop\"}}", "{\"Mode\":{\"MainButtonState\":\"Gather\"}}");
+            await rig.RunQueueAsync(10);
+            var done = await rig.IdleAsync();
+            Assert.Equal((LifeQueueState.Idle, (string?)null), (done.Tasks!.State.KnownValue, done.Tasks.PauseCode));
+            Assert.Equal(["execute_gathering", "execute_gathering"], rig.Cli.Executed.Select(x => x.Command));
+            var collect = done.Tasks.Tasks.Single(x => x.Kind == "collect");
+            Assert.Equal((LifeTaskState.Completed, "life.nothingToCollect"), (collect.State.KnownValue, collect.LastCode));
+            var gather = done.Tasks.Tasks.Single(x => x.Kind == "gather");
+            Assert.Equal((LifeTaskState.Completed, 26), (gather.State.KnownValue, gather.Done));
+            Assert.Equal("gameCli.timeoutRecovered", gather.Results[0].Code);
+            Assert.Equal(2, rig.Cli.Commands.Count(x => x == "get_activity"));
+        }
+        finally { LifeService.GameActionPoll = poll; }
     }
 
     [Fact]

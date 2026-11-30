@@ -169,7 +169,8 @@ public static class BackendApplication
         builder.Services.AddSingleton(sp => new LifeClientSource(sp.GetRequiredService<GameConnectorService>(), clock ?? TimeProvider.System));
         builder.Services.AddSingleton(sp => new LifeQueueStore(sp.GetService<SqliteStore>()));
         builder.Services.AddSingleton(sp => new LifeService(sp.GetRequiredService<GameConnectorService>(), sp.GetRequiredService<GameControlContext>(), info,
-            sp.GetRequiredService<LifeClientSource>(), clock ?? TimeProvider.System, sp.GetRequiredService<DiagnosticTrace>(), sp.GetRequiredService<LifeQueueStore>()));
+            sp.GetRequiredService<LifeClientSource>(), clock ?? TimeProvider.System, sp.GetRequiredService<DiagnosticTrace>(), sp.GetRequiredService<LifeQueueStore>(),
+            residentRefresh: true));
         // 游戏数据读取（角色、货币、任务、环境、附近）与交易所查价：查询驱动、数据读取优先级、命令行不可用时回落抓包。
         builder.Services.AddSingleton(sp => new GameDataService(sp.GetRequiredService<GameConnectorService>(),
             GameCaptureFactsSource.From(sp.GetRequiredService<GameObservationService>(), () => sp.GetService<InventoryHistoryStore>()?.Resources()),
@@ -320,7 +321,7 @@ public static class BackendApplication
             builder.Services.AddSingleton(sp => new EquipmentTextSource(sp.GetRequiredService<GameControlContext>(), sp.GetRequiredService<TimeProvider>()));
             builder.Services.AddSingleton<InventoryOperations>();
             AddBackground(sp => sp.GetRequiredService<InventoryOperations>());
-            // 生活模块的原地专注钓鱼：识别由按需启动的 life-vision Worker 提供，输入走后台输入通道；组件缺失时能力表写明原因。
+            // 生活模块的原地专心钓鱼：识别由按需启动的 life-vision Worker 提供，输入走后台输入通道；组件缺失时能力表写明原因。
             builder.Services.AddSingleton(sp => fishingSessions?.Invoke(sp) ?? (IFishingSessionFactory)new WindowsFishingSessionFactory(
                 sp.GetRequiredService<GameControlContext>(),
                 WindowsFishingSessionFactory.FromEnvironment(() => Path.Combine(sp.GetRequiredService<PathService>().Temporary, "life-vision")),

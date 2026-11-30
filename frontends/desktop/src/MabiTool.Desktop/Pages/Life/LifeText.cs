@@ -11,6 +11,12 @@ namespace MabiTool.Desktop.Pages.Life;
 /// </summary>
 public static class LifeText
 {
+    /// <summary>获得的物品：同名物品合并数量（按首次出现的顺序），例如十次制作各得 10 个繃帶写成“繃帶 ×100”；没有数量的按出现次数计。</summary>
+    public static string Rewards(IReadOnlyList<LifeReward> rewards) => string.Join("、", rewards
+        .GroupBy(item => item.Name, StringComparer.Ordinal)
+        .Select(group => (group.Key, Amount: group.Sum(item => (long)(item.Amount ?? 1)), Counted: group.Any(item => item.Amount is not null) || group.Count() > 1))
+        .Select(item => item.Counted ? $"{item.Key} ×{item.Amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : item.Key));
+
     private static readonly Dictionary<string, (string Hans, string Hant)> Reasons = new(StringComparer.Ordinal)
     {
         ["gameCli.continuousRunLimit"] = ("CLI 工具已连续运行 1 小时，游戏弹出了确认框（台服界面只显示“AI”与数字），请在游戏里按“確認”后点继续",
@@ -40,6 +46,8 @@ public static class LifeText
         ["gameCli.facilityNotFound"] = ("找不到对应的设施", "找不到對應的設施"),
         ["gameCli.componentNotFound"] = ("找不到设施界面", "找不到設施介面"),
         ["gameCli.timeout"] = ("游戏里的动作超时", "遊戲裡的動作逾時"),
+        ["gameCli.timeoutRecovered"] = ("命令行等待超时，游戏里的采集已结束，按这次目标 10 个计入", "命令列等待逾時，遊戲裡的採集已結束，按這次目標 10 個計入"),
+        ["life.waitingGameAction"] = ("命令行等待超时，正在等游戏里的采集结束", "命令列等待逾時，正在等遊戲裡的採集結束"),
         ["gameCli.canceled"] = ("动作被新的命令取代", "動作被新的命令取代"),
         ["gameCli.craftingLocked"] = ("制作系统尚未解锁", "製作系統尚未解鎖"),
         ["gameCli.ambiguousRecipe"] = ("有多个同名配方，请选择配方版本", "有多個同名配方，請選擇配方版本"),
@@ -64,13 +72,13 @@ public static class LifeText
         ["life.actionRunning"] = ("生活队列正在执行，请等待结束或先暂停", "生活佇列正在執行，請等待結束或先暫停"),
         ["life.costChanged"] = ("花费与确认时不同，请按新的花费重新确认", "花費與確認時不同，請依新的花費重新確認"),
         ["life.nothingToCollect"] = ("该设施没有已完成的加工", "該設施沒有已完成的加工"),
-        ["life.fishingNotSupported"] = ("钓鱼类采集物请使用专注钓鱼", "釣魚類採集物請使用專注釣魚"),
+        ["life.fishingNotSupported"] = ("钓鱼类采集物请使用专心钓鱼", "釣魚類採集物請使用專心釣魚"),
         ["life.connectorUnavailable"] = ("CLI 工具未连接", "CLI 工具未連接"),
         ["life.commandUnavailable"] = ("游戏目录里没有这条指令", "遊戲目錄裡沒有這條指令"),
         ["revision.stale"] = ("队列已经变化，已按最新内容显示，请再操作一次", "佇列已經變化，已依最新內容顯示，請再操作一次"),
         ["input.activityLeaseRequired"] = ("游戏活动权限已被撤销（紧急停止或超时），已暂停", "遊戲活動權限已被撤銷（緊急停止或逾時），已暫停"),
         ["life.stoppedInGame"] = ("游戏里提前结束了动作", "遊戲裡提前結束了動作"),
-        ["life.fishingStarted"] = ("这是钓鱼类采集物，命令行只会开启悠闲钓鱼，已立即停止；钓鱼请使用专注钓鱼", "這是釣魚類採集物，命令列只會開啟悠閒釣魚，已立即停止；釣魚請使用專注釣魚"),
+        ["life.fishingStarted"] = ("这是钓鱼类采集物，命令行只会开启悠闲钓鱼，已立即停止；钓鱼请使用专心钓鱼", "這是釣魚類採集物，命令列只會開啟悠閒釣魚，已立即停止；釣魚請使用專心釣魚"),
         ["life.clientLoading"] = ("客户端表读取中", "用戶端表讀取中"),
         ["life.clientUnavailable"] = ("客户端表读取失败", "用戶端表讀取失敗"),
         ["life.clientDirectoryUnknown"] = ("未找到台服游戏目录", "未找到台服遊戲目錄"),
@@ -123,6 +131,8 @@ public static class LifeText
     public static string? FishingNote(string? reason) => reason switch
     {
         "cast_retry_no_response" => Pick("抛竿后 20 秒没有反应，已换向轻移重抛", "拋竿後 20 秒沒有反應，已換向輕移重拋"),
+        "scene_not_recognized" => Pick("没有识别到游戏场景界面（右下角的背包与地图按钮）：请让游戏画面不被遮挡、关掉打开的其他界面，持续 45 秒仍识别不到会停止",
+            "沒有辨識到遊戲場景介面（右下角的背包與地圖按鈕）：請讓遊戲畫面不被遮擋、關掉開啟的其他介面，持續 45 秒仍辨識不到會停止"),
         _ => null
     };
 

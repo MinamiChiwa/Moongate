@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using ShapePath = Avalonia.Controls.Shapes.Path;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
@@ -608,6 +609,10 @@ public sealed class OverlayCanvas : Panel
             ToolTip.SetTip(contentOpacity, this.TryFindResource("O.ContentOpacityTip", out var contentTip) ? contentTip : null);
             var minus = ZoomButton(MinusGlyph, "minus");
             var plus = ZoomButton(PlusGlyph, "plus");
+            Hint(backgroundOpacity, () => Text("O.BackgroundOpacityTip"));
+            Hint(contentOpacity, () => Text("O.ContentOpacityTip"));
+            Hint(minus, () => Text("O.ZoomOutTip"));
+            Hint(plus, () => Text("O.ZoomInTip"));
             var zoom = new LayoutTransformControl
             {
                 Child = new StackPanel
@@ -629,6 +634,7 @@ public sealed class OverlayCanvas : Panel
                 Child = ZoomButton(CloseGlyph, "close"), Cursor = new Cursor(StandardCursorType.Hand), Classes = { "overlaycontrol" }
             };
             ToolTip.SetTip(close, this.TryFindResource("O.CloseWidget", out var tip) ? tip : null);
+            Hint(close, () => Text("O.CloseWidget"));
             close.PointerPressed += OnClosePressed;
             close.PointerReleased += OnCloseReleased;
             // 编辑状态下“移到下一块显示器”：不需要拖过显示器边界也能换屏（远程桌面一次只显示一块屏幕时拖不过去）。
@@ -637,6 +643,7 @@ public sealed class OverlayCanvas : Panel
                 Child = ZoomButton(NextGlyph, "next"), Cursor = new Cursor(StandardCursorType.Hand), IsVisible = false, Classes = { "overlaycontrol" }
             };
             ToolTip.SetTip(next, Localization.UiText.Pick("移到下一块显示器", "移到下一塊顯示器"));
+            Hint(next, () => Localization.UiText.Pick("移到下一块显示器", "移到下一塊顯示器"));
             next.PointerPressed += OnNextPressed;
             next.PointerReleased += OnNextReleased;
             var slot = new Slot(placement, frame, plate, skin, outline, lockHost, face, handle, model, zoom,
@@ -655,6 +662,7 @@ public sealed class OverlayCanvas : Panel
             handle.PointerCaptureLost += OnCaptureLost;
             lockHost.PointerPressed += OnLockPressed;
             lockHost.PointerReleased += OnLockReleased;
+            Hint(lockHost, () => Text(slot.Placement.Locked ? "O.UnlockTip" : "O.LockTip"));
             slots.Add(slot);
             ApplyScale(slot);
         }
@@ -670,6 +678,21 @@ public sealed class OverlayCanvas : Panel
         builtPlacements = store.Active.Widgets.Select(placement => (placement, placement.Skin, placement.Image)).ToList();
         UpdateStates();
     }
+
+    // 右上角按钮的文字说明：浮窗窗口不激活，系统的悬停提示不一定弹出，因此指针进入时直接打开，离开或按下时关闭；拖动中不显示。
+    private void Hint(Control control, Func<string?> text)
+    {
+        control.PointerEntered += (_, _) =>
+        {
+            if (dragging is not null || text() is not { Length: > 0 } value) return;
+            ToolTip.SetTip(control, value);
+            ToolTip.SetIsOpen(control, true);
+        };
+        control.PointerExited += (_, _) => ToolTip.SetIsOpen(control, false);
+        control.AddHandler(PointerPressedEvent, (_, _) => ToolTip.SetIsOpen(control, false), RoutingStrategies.Tunnel);
+    }
+
+    private string? Text(string key) => this.TryFindResource(key, out var value) ? value as string : null;
 
     private static Border ZoomButton(Geometry glyph, string name, Geometry? fill = null)
     {

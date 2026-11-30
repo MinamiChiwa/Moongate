@@ -11,7 +11,7 @@ using static MabiTool.Desktop.Localization.UiText;
 namespace MabiTool.Desktop.Pages.Life;
 
 /// <summary>
-/// “生活”页模型：四层卡片（加工设施、制作、采集、总队列）与专注钓鱼卡片。数据来自后端的“生活”快照（<see cref="IDesktopBackend.GetLife"/>），
+/// “生活”页模型：四层卡片（加工设施、制作、采集、总队列）与专心钓鱼卡片。数据来自后端的“生活”快照（<see cref="IDesktopBackend.GetLife"/>），
 /// 页面显示时读取一次（进入页面、加工剩余时间到点、用户点刷新），任务执行由宿主的总队列进行，这里只排版、发出队列编辑与命令。
 /// 刷新时各卡片的项目按名称或任务标识就地更新，不重建控件；采集分组默认折叠、展开时才生成行，二级菜单打开时才生成。
 /// 开始或继续前弹出确认框写明逐项花费与整队上限，“本次运行期间不再询问”见 <see cref="LifeConfirmPolicy"/>。
@@ -19,24 +19,12 @@ namespace MabiTool.Desktop.Pages.Life;
 public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycle
 {
     public const string Surface = "life";
-    // 数量上限：加工的项数、制作次数（游戏没有给出上限时）、采集的目标数量（与后端相同）。
-    private const int MaximumRounds = 50, DefaultMaximumCount = 999, MaximumGatherCount = 500, ExtraScheduledDots = 6;
-    private static readonly TimeSpan DueRefreshGap = TimeSpan.FromSeconds(10);
-    private static string? notifiedCompletion;
-    private static readonly HashSet<string> autoTried = new(StringComparer.Ordinal);
+    // 数量上限：加工的项数、制作次数、采集的目标数量（与后端相同，几乎不设限，实际执行以确认的花费为限）。
+    private const int MaximumRounds = 99_999, MaximumCraftCount = 99_999, MaximumGatherCount = 99_999, ExtraScheduledDots = 6;
     // 采集分组的展开状态：本次运行内保持，默认折叠。
     private static readonly HashSet<string> expandedSkills = new(StringComparer.Ordinal);
-    // 目录以 invalid_count 拒绝制作时给出的次数上限，按配方名记住。
-    private static readonly Dictionary<string, int> craftLimits = new(StringComparer.Ordinal);
-
-    /// <summary>测试用：清掉本次运行里记下的完成提示、自动领取尝试、展开状态与次数上限。</summary>
-    internal static void ResetAnnouncements()
-    {
-        notifiedCompletion = null;
-        autoTried.Clear();
-        expandedSkills.Clear();
-        craftLimits.Clear();
-    }
+    /// <summary>测试用：清掉本次运行里记下的展开状态。</summary>
+    internal static void ResetAnnouncements() => expandedSkills.Clear();
 
     private enum ConfirmKind { None, Start, Add, Fishing }
 
@@ -62,7 +50,6 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private int? pendingFishing;
     private bool confirmRemember, fishingRunning, slotAutoCollect = true, autoConfirmRunLimit = true;
     private LifePicker? picker;
-    private long lastDueRefresh = long.MinValue;
 
     public LifePageModel(IDesktopBackend backend) : this(backend, null) { }
 
@@ -98,10 +85,10 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     void IPageLifecycle.Activate() { }
     void IPageLifecycle.Deactivate() { }
 
-    /// <summary>专注钓鱼卡片（原地专注钓鱼）。</summary>
+    /// <summary>专心钓鱼卡片（原地专心钓鱼）。</summary>
     public LifeFishingPanel Fishing { get; }
 
-    /// <summary>采集物“钓鱼请使用专注钓鱼”的点按：视图把专注钓鱼卡片滚入视野。</summary>
+    /// <summary>采集物“钓鱼请使用专心钓鱼”的点按：视图把专心钓鱼卡片滚入视野。</summary>
     public event EventHandler? FishingFocusRequested;
     /// <summary>宿主接受了一项新任务：页面据此展开总队列卡片。</summary>
     public event EventHandler? TaskAdded;
@@ -141,7 +128,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public string AddText => Pick("加入队列", "加入佇列");
     public string CloseText => Pick("关闭", "關閉");
     public string PickerSearchHint => Pick("搜索配方或材料", "搜尋配方或材料");
-    public string CraftNote => Pick("点按设施选择配方；制作执行尚未经实机确认", "點按設施選擇配方；製作執行尚未經實機確認");
+    public string CraftNote => Pick("点按设施选择配方", "點按設施選擇配方");
     public string GatherCountLabel => Pick("个", "個");
     // 总队列标题旁的说明：游戏的连续运行上限（CliForAi/ContinuousRunLimit）会让队列暂停。
     // 游戏每小时的确认框：常驻在队列按钮下方；队列正因此暂停时由暂停原因说明，不重复。
@@ -178,14 +165,14 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         }
     }
 
-    /// <summary>此刻队列不能开始的原因（CLI 工具、活动锁占用、专注钓鱼、缺少指令）；没有时为空。</summary>
+    /// <summary>此刻队列不能开始的原因（CLI 工具、活动锁占用、专心钓鱼、缺少指令）；没有时为空。</summary>
     public string Blocked
     {
         get
         {
             var notes = new List<string>();
             if (Fishing.IsRunning)
-                notes.Add(Pick("专注钓鱼进行中，队列暂时不能开始或继续", "專注釣魚進行中，佇列暫時不能開始或繼續"));
+                notes.Add(Pick("专心钓鱼进行中，队列暂时不能开始或继续", "專心釣魚進行中，佇列暫時不能開始或繼續"));
             if (snapshot is not null && snapshot.Connector.KnownValue == GameConnectorStatus.Connected)
             {
                 if (snapshot.Occupied is { Life: false } other)
@@ -217,7 +204,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     private bool Connected => snapshot?.Connector.KnownValue == GameConnectorStatus.Connected;
     private bool Executing => LifeQueueLogic.Executing(snapshot);
 
-    /// <summary>队列可以开始或继续：CLI 工具已连接、没有在执行、活动锁没有被其他功能占用、专注钓鱼没有进行、有待执行的任务。</summary>
+    /// <summary>队列可以开始或继续：CLI 工具已连接、没有在执行、活动锁没有被其他功能占用、专心钓鱼没有进行、有待执行的任务。</summary>
     public bool CanStart => Connected && !Executing && !Fishing.IsRunning && (snapshot?.Occupied is null or { Life: true }) && !busy
                             && LifeQueueLogic.Pending(snapshot).Count > 0;
 
@@ -228,7 +215,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public bool IsRunning => Executing;
     public bool CanRead => !busy && !Executing;
 
-    /// <summary>领取会移动角色：CLI 工具已连接、没有其他功能占用、专注钓鱼没有进行时可用（队列执行中排到当前任务之后）。</summary>
+    /// <summary>领取会移动角色：CLI 工具已连接、没有其他功能占用、专心钓鱼没有进行时可用（队列执行中排到当前任务之后）。</summary>
     private bool CanCollect => Connected && !Fishing.IsRunning && (snapshot?.Occupied is null or { Life: true })
                                && snapshot?.Commands.FirstOrDefault(x => x.Command == "complete_altering_work")?.Available == true;
 
@@ -238,7 +225,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
     public bool AutoCollect
     {
         get => LifePreference.AutoCollect;
-        set { LifePreference.SetAutoCollect(value); Raise(); if (value) AutoCollectNow(); }
+        set { LifePreference.SetAutoCollect(value); Raise(); }
     }
 
     public string FacilitiesStatus => Section(snapshot?.Works, snapshot?.Queue?.Works.Count);
@@ -291,7 +278,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
 
     public string ConfirmTitle => confirm switch
     {
-        ConfirmKind.Fishing => Pick("确认开始专注钓鱼", "確認開始專注釣魚"),
+        ConfirmKind.Fishing => Pick("确认开始专心钓鱼", "確認開始專心釣魚"),
         ConfirmKind.Add => Pick("确认加入队列", "確認加入佇列"),
         ConfirmKind.Start => StartText == Pick("继续", "繼續") ? Pick("确认继续队列", "確認繼續佇列") : Pick("确认开始队列", "確認開始佇列"),
         _ => string.Empty
@@ -310,7 +297,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
 
     private static IReadOnlyList<string> FishingConfirmText(int? seconds) =>
     [
-        Pick("专注钓鱼（原地）：目标时长 ", "專注釣魚（原地）：目標時長 ") + (seconds is { } total ? LifeText.Duration(total) : Pick("直到你停止", "直到你停止")),
+        Pick("专心钓鱼（原地）：目标时长 ", "專心釣魚（原地）：目標時長 ") + (seconds is { } total ? LifeText.Duration(total) : Pick("直到你停止", "直到你停止")),
         Pick("请先把角色停在可钓鱼位置。", "請先把角色停在可釣魚位置。"),
         Pick("运行期间工具会在后台向游戏窗口发送 W/S 与空格按键和点按。", "執行期間工具會在背景向遊戲視窗傳送 W/S 與空白鍵按鍵和點按。"),
         Pick("运行期间合奏、演奏、染色以及本页的总队列不能同时进行。", "執行期間合奏、演奏、染色以及本頁的總佇列不能同時進行。"),
@@ -381,21 +368,19 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             parts.Add(Pick("成功率 ", "成功率 ") + (recipe.SuccessRate is { } rate ? rate.ToString("0.#", CultureInfo.InvariantCulture) + "%" : Pick("未读取", "未讀取")));
             if (recipe.CriticalSuccessRate is { } critical) parts.Add(Pick("大成功 ", "大成功 ") + critical.ToString("0.#", CultureInfo.InvariantCulture) + "%");
             if (recipe.ProducedPerCraft is { } made) parts.Add(Pick($"每次产出 {made}", $"每次產出 {made}"));
-            var limit = craftLimits.GetValueOrDefault(recipe.Name, DefaultMaximumCount);
-            if (craftLimits.ContainsKey(recipe.Name)) parts.Add(Pick($"最多 {limit} 次", $"最多 {limit} 次"));
             return new LifePickRow
             {
                 Name = recipe.Name + LifeQueueLogic.Variant(recipe.Variant), Target = recipe.Name, Kind = "craft", Facility = facility, Variant = recipe.Variant,
                 Status = string.Join(" · ", parts), StatusProblem = !ok,
                 Materials = recipe.Ingredients.Count == 0 ? string.Empty : Pick("材料：", "材料：") + string.Join("、", recipe.Ingredients.Select(Material)),
                 MaterialNames = [.. recipe.Ingredients.Select(x => x.Name)],
-                CanAdd = ok && CanQueue, MaximumCount = limit, CountLabel = Pick("次", "次"), AddCommand = new RelayCommand(row => Add(row as LifePickRow))
+                CanAdd = ok && CanQueue, MaximumCount = MaximumCraftCount, CountLabel = Pick("次", "次"), AddCommand = new RelayCommand(row => Add(row as LifePickRow))
             };
         }).ToList();
         OpenPicker(new()
         {
             Title = (facility ?? Pick("其他", "其他")) + Pick(" · 制作", " · 製作"), All = rows,
-            Note = Pick("制作执行尚未经实机确认。选择配方与次数加入总队列。", "製作執行尚未經實機確認。選擇配方與次數加入總佇列。"),
+            Note = Pick("选择配方与次数加入总队列；每次最多制作 10 次，超过时分批执行。", "選擇配方與次數加入總佇列；每次最多製作 10 次，超過時分批執行。"),
             Empty = Pick("这个设施没有读到制作配方", "這個設施沒有讀到製作配方")
         });
     }
@@ -588,7 +573,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
 
     private static int Maximum(LifeTask task) => task.Kind switch
     {
-        "craft" => craftLimits.GetValueOrDefault(task.Target, DefaultMaximumCount),
+        "craft" => MaximumCraftCount,
         "gather" => MaximumGatherCount,
         _ => MaximumRounds
     };
@@ -655,23 +640,11 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         {
             snapshot = next;
             countdown.Update(next?.Queue?.Works ?? [], next?.Works?.ReadAt);
-            RememberLimits(next);
         }
         fishingRunning = Fishing.IsRunning;
         Build();
-        NotifyCompletion();
         Fishing.Invalidate();
         Raise(string.Empty);
-        AutoCollectNow();
-    }
-
-    // 制作被游戏以 invalid_count 拒绝时，结果里的 maxCount 作为该配方的次数上限。
-    private static void RememberLimits(LifeSnapshot? next)
-    {
-        foreach (var task in next?.Tasks?.Tasks ?? [])
-            if (task.Kind == "craft" && task.Results.LastOrDefault(x => x.MaxCount is not null) is { MaxCount: { } limit }) craftLimits[task.Target] = limit;
-        if (next?.Action is { Kind: "craft", Phase.RawValue: not "running" } action && action.Results.LastOrDefault(x => x.MaxCount is not null) is { MaxCount: { } max })
-            craftLimits[action.Target] = max;
     }
 
     private void OnTick(object? sender, EventArgs e)
@@ -684,38 +657,10 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             tile.Subtitle = FacilitySubtitle(tile.Name);
             foreach (var dot in tile.Dots) if (dot.Work is { } work) dot.Tip = WorkTip(work.Facility, work.Name, work.Ordinal, dot.State);
         }
-        // 只有加工中的一项会到点（排队项目的时长不减少）；到点后至多每 10 秒重读一次加工队列。
-        if (countdown.AnyDue && CanRead && Connected && Environment.TickCount64 - lastDueRefresh >= DueRefreshGap.TotalMilliseconds)
-        {
-            lastDueRefresh = Environment.TickCount64;
-            _ = RefreshAsync("works");
-        }
+        // 加工到点后的重读由宿主常驻进行（与本页是否打开无关），这里只更新倒计时的显示。
     }
 
-    // 加工完成提示：只写进左上角的活动状态，不弹窗不响铃；同一批完成的项目不重复提示。
-    private void NotifyCompletion()
-    {
-        var completed = Facilities.Where(x => x.Completed > 0).ToList();
-        var signature = string.Join('|', completed.Select(x => x.Name + "=" + x.Completed));
-        if (signature.Length == 0) { notifiedCompletion = null; return; }
-        if (signature == notifiedCompletion) return;
-        notifiedCompletion = signature;
-        backend.ReportNotice(Pick("加工完成：" + string.Join("、", completed.Select(x => $"{x.Name} {x.Completed} 项")) + " 待领取",
-            "加工完成：" + string.Join("、", completed.Select(x => $"{x.Name} {x.Completed} 項")) + " 待領取"));
-    }
-
-    // 自动领取（默认关闭）：每次只领一个设施，同一批完成的项目只尝试一次，失败不自动重试；队列执行中不插入。
-    private void AutoCollectNow()
-    {
-        if (!LifePreference.AutoCollect || !CanCollect || Executing || snapshot is null) return;
-        foreach (var tile in Facilities.Where(x => x.Completed > 0))
-        {
-            var key = snapshot.BackendEpoch + "|" + tile.Name + "|" + tile.Completed;
-            if (!autoTried.Add(key)) continue;
-            _ = SendAsync(LifeQueueLogic.CollectAsync(backend, snapshot, tile.Name));
-            return;
-        }
-    }
+    // 加工完成提示与到点自动领取常驻运行（见 LifeWatch），不随本页开关。
 
     // ───────────────────────── 排版 ─────────────────────────
 
@@ -875,7 +820,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
                 row = new LifeGatherRow
                 {
                     Name = member.Name, Fishing = member.Fishing, ToolProblem = member.ToolOk == false,
-                    ToolText = member.Fishing ? Pick("钓鱼请使用专注钓鱼", "釣魚請使用專注釣魚")
+                    ToolText = member.Fishing ? Pick("钓鱼请使用专心钓鱼", "釣魚請使用專心釣魚")
                         : member.ToolOk switch { true => Pick("工具可用", "工具可用"), false => Pick("缺少工具或工具已损坏", "缺少工具或工具已損壞"), _ => Pick("工具状态未知", "工具狀態未知") },
                     AddCommand = new RelayCommand(value => AddGather(value as LifeGatherRow)),
                     FishingCommand = new RelayCommand(_ => FishingFocusRequested?.Invoke(this, EventArgs.Empty))
@@ -966,8 +911,10 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             if (code == "gameCli.invalidCount" && task.Results.LastOrDefault()?.MaxCount is { } limit) reason += Pick($"（最多 {limit} 次）", $"（最多 {limit} 次）");
             return task.StateUnknown ? reason + Pick("；游戏里的结果未知", "；遊戲裡的結果未知") : reason;
         }
+        // 领取轮到时没有已完成的加工：记为完成，写明原因。
+        if (task.LastCode == "life.nothingToCollect") return LifeText.Reason(task.LastCode);
         if (task.Results.LastOrDefault() is not { } last) return string.Empty;
-        var got = last.Outcome.KnownValue switch
+        var got = last.Code == "gameCli.timeoutRecovered" ? LifeText.Reason(last.Code) : last.Outcome.KnownValue switch
         {
             LifeRoundOutcome.Completed => last.Gained is { } gained ? task.Kind == "gather" ? Pick($"获得 {gained} 个", $"獲得 {gained} 個") : Pick($"获得 {gained}", $"獲得 {gained}")
                 : last.CraftCount is { } crafted ? Pick($"完成 {crafted} 次制作", $"完成 {crafted} 次製作") : Pick("已完成", "已完成"),
@@ -975,8 +922,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             LifeRoundOutcome.Collected => Pick($"领取 {LifeText.Number(last.Collected)} 项", $"領取 {LifeText.Number(last.Collected)} 項"),
             _ => string.Empty
         };
-        var rewards = last.Rewards.Count == 0 ? string.Empty
-            : "：" + string.Join("、", last.Rewards.Select(item => item.Name + (item.Amount is { } amount ? " ×" + amount.ToString(CultureInfo.InvariantCulture) : string.Empty)));
+        var rewards = last.Rewards.Count == 0 ? string.Empty : "：" + LifeText.Rewards(last.Rewards);
         var cost = last.Spent is { } spent ? Pick($" · 花费 {spent}，剩余 {LifeText.Number(last.Left)} {last.CostCurrency}", $" · 花費 {spent}，剩餘 {LifeText.Number(last.Left)} {last.CostCurrency}")
             : last.Cost is { Length: > 0 } raw ? Pick(" · 花费：", " · 花費：") + raw : string.Empty;
         var head = task.Kind == "gather" ? Pick($"第 {last.Round} 次：", $"第 {last.Round} 次：") : Pick($"第 {last.Round} 轮：", $"第 {last.Round} 輪：");

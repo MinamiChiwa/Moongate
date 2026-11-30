@@ -215,6 +215,21 @@ public sealed partial class CombatDetailWindow : Window
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 
+    // 导出表格：按表格当前显示的列、筛选与排序写出 CSV（与右键菜单的“导出 CSV”同一流程，结果写在表格下方）。
+    // 文件名带表格种类、记录名（记录明细窗口）与导出时刻。
+    private void OnExportDetailClick(object? sender, RoutedEventArgs e) =>
+        Export(DetailTable, Localization.UiText.Pick("战斗明细", "戰鬥明細"));
+
+    private void OnExportUptimeClick(object? sender, RoutedEventArgs e) =>
+        Export(UptimeDetailTable, Localization.UiText.Pick("时间占比", "時間佔比"));
+
+    private void Export(Controls.Tables.DataTable table, string kind)
+    {
+        var record = DataContext is CombatPageModel { RecordLabel.Length: > 0 } model ? "-" + model.RecordLabel : string.Empty;
+        table.ExportFileName = $"Moongate-{kind}{record}-{DateTime.Now:yyyyMMdd-HHmmss}";
+        _ = table.ExportCsvAsync();
+    }
+
     private void OnResizePressed(object? sender, PointerPressedEventArgs e)
     {
         if (sender is Control { Tag: string edge } && Enum.TryParse<WindowEdge>(edge, out var windowEdge)

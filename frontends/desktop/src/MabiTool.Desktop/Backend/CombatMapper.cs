@@ -87,7 +87,7 @@ public static class CombatMapper
         return new(
             Status(state, observing),
             Kpis(workspace, shown, direct, measured, state.Range, state.RangeTarget is not null),
-            shown is null ? [] : Coverage(shown.Skills),
+            Coverage(shown?.Skills),
             shown is null ? [] : Attribution(shown),
             shown is null ? string.Empty : Pick("本人伤害配到队友技能时照常计入，技能列表标“（队友）”", "本人傷害配到隊友技能時照常計入，技能列表標「（隊友）」"),
             shown is null ? [] : Rows(shown.Skills, shown.Summary.AttributedDamage.Value, targets: false),
@@ -1015,13 +1015,15 @@ public static class CombatMapper
         ];
     }
 
-    private static IReadOnlyList<CoverageTile> Coverage(IReadOnlyList<CombatDamageGroup> skills)
+    // 四格始终给出（浮窗与 DPS 页按位置常驻）；还没有当前范围的伤害数据时为“—”并注明未读取。
+    private static IReadOnlyList<CoverageTile> Coverage(IReadOnlyList<CombatDamageGroup>? skills)
     {
         // 分母使用后端给出的可计入次数：暴击用 criticalEligibleCount，其余三项用 mainHitEligibleCount。
         CoverageTile Tile(string icon, Func<CombatDamageGroup, UInt64String?> count,
             Func<CombatDamageGroup, UInt64String?> eligible)
         {
             var name = ClientIconNames.Name(icon);
+            if (skills is null) return new(name, Dash, 0, Pick("未读取", "未讀取"), icon);
             var rows = skills.Where(group => count(group) is not null && (eligible(group) ?? group.HitCount) is not null).ToList();
             if (rows.Count == 0) return new(name, Dash, 0, Pick("不适用", "不適用"), icon);
             var hit = rows.Aggregate(0UL, (total, group) => total + count(group)!.Value.Value);

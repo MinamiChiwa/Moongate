@@ -285,6 +285,65 @@ public sealed class CurrentCombatStreamTests
         foreach (var report in reports) validate.Invoke(null, [report, profile.Source, "fixture-current"]);
     }
 
+    [Fact]
+    public void ArbiterPromotesOnlySustainedLocalDamageWhileThePrimaryHasNone()
+    {
+        var arbiter = new LocalDamageArbiter();
+        object primary = new(), other = new();
+        Assert.False(arbiter.Report(primary, 3, 0, primary: true));
+        // 主连接 3 秒内有本机伤害：其他连接的本机伤害（切图重叠）不接替。
+        Assert.False(arbiter.Report(other, 10, 2000, primary: false));
+        // 主连接已安静：需在 2 秒内累计 5 条才接替，只有零星几条不够。
+        Assert.False(arbiter.Report(other, 2, 3500, primary: false));
+        Assert.False(arbiter.Report(other, 2, 4500, primary: false));
+        Assert.True(arbiter.Report(other, 1, 5600, primary: false));
+        // 接替后原主连接重新计时，不会立刻被换回去。
+        Assert.False(arbiter.Report(primary, 5, 6000, primary: false));
+    }
+
+    [Fact]
+    public void ANonPrimaryStreamWithLocalDamageTakesOverWithANewGenerationAndKeepsItsLocalEntity()
+    {
+        List<CombatCaptureReport> reports = [];
+        var profile = new ObservationCombatProfile(Tw20261110CombatProtocol.Profile,
+            new("tw-combat-test", "1", "TW", "synthetic-current-layout"), Simulation: true);
+        var context = new ObservationCaptureContext([profile], _ => { }, reports.Add);
+        context.Configure(new(false, new(new string('a', 32), profile.Id, true, true, true)));
+        ulong generation = 0;
+        var promoted = false; var localHits = 0;
+        using var stream = new SharedGameStream("fixture-current", context, () => ++generation, primary: _ => promoted,
+            layout: CombatProtocolLayout.Tw20261110,
+            localDamage: (_, hits, _, primary) => { if (!primary) localHits += hits; return !primary && (promoted = true); });
+        const ulong actor = 0xabcdef0100000457;
+        using var fixture = JsonDocument.Parse(typeof(CurrentCombatStreamTests).Assembly.GetManifestResourceStream("MabiTool.CurrentCombatIdentity")!);
+        var self = Convert.FromBase64String(fixture.RootElement.GetProperty("personalBodyBase64").GetString()!);
+        var player = Convert.FromBase64String(fixture.RootElement.GetProperty("characterBodyBase64").GetString()!);
+        byte[] Hit(long amount)
+        {
+            var hit = new byte[53]; BinaryPrimitives.WriteUInt64LittleEndian(hit, actor);
+            BinaryPrimitives.WriteUInt64LittleEndian(hit.AsSpan(8), actor + 1);
+            BinaryPrimitives.WriteInt64LittleEndian(hit.AsSpan(16), amount);
+            return hit;
+        }
+        var at = new DateTimeOffset(2026, 11, 10, 0, 0, 0, TimeSpan.Zero);
+        var first = Frame(20590, self, true).Concat(Frame(20054, player, true)).Concat(Frame(21196, Hit(100))).ToArray();
+        stream.Feed(0, first, 0, 0, at);
+        stream.Tick(300, at.AddMilliseconds(300));
+        // 不是主连接时本机伤害不发布，交给仲裁；仲裁要求接替后以新代次重新开始，本机实体不变。
+        Assert.Equal(1, localHits);
+        Assert.Empty(reports.SelectMany(x => x.Frame.Damage));
+        var local = stream.LocalEntity!.Key;
+        Assert.Equal(actor, local.RawInstanceId.Value);
+        stream.Feed((uint)first.Length, Frame(21196, Hit(200)), 400, 400, at.AddMilliseconds(400));
+        stream.Tick(700, at.AddMilliseconds(700));
+        var damage = Assert.Single(reports.SelectMany(x => x.Frame.Damage));
+        Assert.Equal((200UL, local), (damage.Amount.Value, damage.SourceEntity));
+        // 接替后的帧带本机实体（宿主据此按新代次切换本机），代次晚于接替前。
+        var report = reports.Last(x => x.Frame.Damage.Count > 0);
+        Assert.Contains(report.Frame.Entities, x => x.Key == local && x.Role.KnownValue == CombatEntityRole.LocalPlayer);
+        Assert.True(report.Frame.Generation.Value > 1);
+    }
+
     [Theory]
     [InlineData(7)]
     [InlineData(61)]

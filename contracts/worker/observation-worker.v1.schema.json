@@ -1104,7 +1104,7 @@
           }
         },
         "streams": {
-          "description": "可选：连接切换（进图、换频道换用新连接）的累计次数，不含地址、端口或内容。midJoined 没收到开头（SYN）就确认的游戏流（含捕获开始时已建立的连接）；unseen 捕获开始后新列出的游戏进程连接满 5 秒仍没有任何包到达已打开的设备；rejected 判为非游戏流；evicted 容量满而让出；failovers 同一条流改由另一张设备接续；nonPrimaryDamage 非战斗主连接上解析出而未发布的伤害事件；remotePortsReplaced 预缓冲远端端口被替换；handoffFallbacks 更换过滤器时另开句柄失败而原地更换。",
+          "description": "可选：连接切换（进图、换频道换用新连接）的累计次数，不含地址、端口或内容。midJoined 没收到开头（SYN）就确认的游戏流（含捕获开始时已建立的连接）；unseen 捕获开始后新列出的游戏进程连接满 5 秒仍没有任何包到达已打开的设备；rejected 判为非游戏流；evicted 容量满而让出；failovers 同一条流改由另一张设备接续；nonPrimaryDamage 非战斗主连接上解析出而未发布的伤害事件；remotePortsReplaced 预缓冲远端端口被替换；handoffFallbacks 更换过滤器时另开句柄失败而原地更换；可选的 nonPrimaryLocalDamage 非主连接上由该连接自己确认的本机实体造成的伤害事件，primaryPromotions 非主连接持续出现本机伤害而原主连接同期没有、因此接替为战斗主连接的次数（旧 Worker 不报）。",
           "type": "object",
           "additionalProperties": false,
           "required": ["midJoined", "unseen", "rejected", "evicted", "failovers", "nonPrimaryDamage", "remotePortsReplaced", "handoffFallbacks"],
@@ -1116,7 +1116,9 @@
             "failovers": { "$ref": "#/$defs/uint64" },
             "nonPrimaryDamage": { "$ref": "#/$defs/uint64" },
             "remotePortsReplaced": { "$ref": "#/$defs/uint64" },
-            "handoffFallbacks": { "$ref": "#/$defs/uint64" }
+            "handoffFallbacks": { "$ref": "#/$defs/uint64" },
+            "nonPrimaryLocalDamage": { "$ref": "#/$defs/uint64" },
+            "primaryPromotions": { "$ref": "#/$defs/uint64" }
           }
         }
       }

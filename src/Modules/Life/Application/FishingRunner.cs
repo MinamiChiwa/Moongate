@@ -38,7 +38,14 @@ public interface IFishingInput
 
 /// <summary>运行的最终结果；<see cref="InputDispatched"/> 表示本次运行向游戏发出过输入，<see cref="EffectUnknown"/> 表示最后一次输入效果未知。</summary>
 public sealed record FishingOutcome(FishingEnd End, string StopReason, string? ProblemCode, OpenEnum<FishingPoseState> PoseLeft,
-    bool InputDispatched, bool EffectUnknown, FishingProgress Final);
+    bool InputDispatched, bool EffectUnknown, FishingProgress Final, FishingVisionStats? Vision = null);
+
+/// <summary>
+/// 一次运行收到的识别帧统计（只用于诊断）：帧数与其中认出场景（含上钩图标与进度条）、没认出任何界面、弹窗、骑乘的帧数，
+/// 平均亮度（Worker 报了才有）、平均截图耗时与开始到第一帧的毫秒数。
+/// </summary>
+public sealed record FishingVisionStats(int Frames, int SceneFrames, int UnknownFrames, int DialogFrames, int MountedFrames,
+    double? MeanLuminance, double? MeanCaptureMilliseconds, double? FirstFrameMilliseconds);
 
 public sealed record FishingRunnerOptions
 {
@@ -66,6 +73,23 @@ public sealed class FishingRunner(FishingPlan plan, IFishingVision vision, IFish
     public async Task<FishingOutcome> RunAsync(CancellationToken cancellationToken)
     {
         var machine = new FishingMachine(plan, settings.Machine);
+        var startedAt = clock.GetTimestamp();
+        int frames = 0, scene = 0, unknownPage = 0, dialogs = 0, mounted = 0, lit = 0;
+        double luminance = 0, capture = 0;
+        double? firstFrame = null;
+        FishingVisionStats Stats() => new(frames, scene, unknownPage, dialogs, mounted, lit == 0 ? null : Math.Round(luminance / lit, 1),
+            frames == 0 ? null : Math.Round(capture / frames, 1), firstFrame);
+        void Count(FishingObservation value)
+        {
+            frames++;
+            firstFrame ??= Math.Round(clock.GetElapsedTime(startedAt).TotalMilliseconds);
+            capture += value.CaptureMilliseconds;
+            if (value.Luminance is { } level) { luminance += level; lit++; }
+            if (value.Dialog is not null) dialogs++;
+            else if (value.DismountVisible) mounted++;
+            else if (value.SceneVisible || value.Hook is not null || value.Gauge is not null) scene++;
+            else unknownPage++;
+        }
         var dispatched = false;
         var unknown = false;
         var first = true;
@@ -82,7 +106,7 @@ public sealed class FishingRunner(FishingPlan plan, IFishingVision vision, IFish
             publish(progress);
         }
         FishingOutcome Outcome(FishingEnd end, string stopReason, string? problem, FishingPoseState pose) =>
-            new(end, stopReason, problem, pose, dispatched, unknown, machine.Progress);
+            new(end, stopReason, problem, pose, dispatched, unknown, machine.Progress, Stats());
 
         Publish(true);
         try
@@ -95,6 +119,7 @@ public sealed class FishingRunner(FishingPlan plan, IFishingVision vision, IFish
                 try { observation = await vision.NextAsync(first ? settings.FirstFrameTimeout : settings.FrameTimeout, cancellationToken).ConfigureAwait(false); }
                 catch (FishingVisionException error) { return Outcome(FishingEnd.Interrupted, error.Code, error.Code, FishingPoseState.Unconfirmed); }
                 first = false;
+                Count(observation);
                 // 取消在等待帧期间到达时，已取得的这一帧也不再决策，避免取消之后多发一个动作。
                 cancellationToken.ThrowIfCancellationRequested();
                 if (clock.GetElapsedTime(renewedAt) >= settings.LeaseRenewal)
@@ -118,7 +143,7 @@ public sealed class FishingRunner(FishingPlan plan, IFishingVision vision, IFish
                 if (step.Terminal is { } terminal)
                 {
                     Publish(true);
-                    return new(terminal.End, terminal.StopReason, terminal.ProblemCode, terminal.PoseLeft, dispatched, unknown, machine.Progress);
+                    return new(terminal.End, terminal.StopReason, terminal.ProblemCode, terminal.PoseLeft, dispatched, unknown, machine.Progress, Stats());
                 }
             }
         }

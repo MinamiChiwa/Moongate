@@ -85,7 +85,7 @@
     "observation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["frameId", "capturedAtMilliseconds", "sceneVisible", "dismountVisible", "backpackFull", "hook", "gauge", "dialog", "captureMilliseconds", "recognizeMilliseconds"],
+      "required": ["frameId", "capturedAtMilliseconds", "sceneVisible", "dismountVisible", "backpackFull", "hook", "gauge", "dialog", "captureMilliseconds", "recognizeMilliseconds", "luminance", "mode"],
       "properties": {
         "frameId": { "$ref": "#/$defs/uint64" },
         "capturedAtMilliseconds": { "type": "number", "minimum": 0 },
@@ -135,7 +135,9 @@
           ]
         },
         "captureMilliseconds": { "type": "number", "minimum": 0 },
-        "recognizeMilliseconds": { "type": "number", "minimum": 0 }
+        "recognizeMilliseconds": { "type": "number", "minimum": 0 },
+        "luminance": { "type": ["number", "null"], "minimum": 0, "maximum": 255 },
+        "mode": { "enum": ["leisure", "focused", null] }
       }
     },
     "failure": {

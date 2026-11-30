@@ -13,16 +13,17 @@ namespace MabiTool.Host.Life;
 /// <summary>
 /// “生活”模块：经游戏连接器读取可采物、加工配方与队列、制作配方，并按宿主维护的总队列依次执行采集、加工排队、领取与制作。
 /// 读取只在界面请求时进行（队列正在执行命令时拒绝，避免与执行类命令争用命令行单通道）；执行持有当前游戏会话的 <c>activity-control</c> 租约
-/// （所有者 <c>life</c>，与合奏、演奏、染色、专注钓鱼互斥），逐轮发出、遇任何拒绝、阻塞、不足或中断即暂停整队，不自动重发；
+/// （所有者 <c>life</c>，与合奏、演奏、染色、专心钓鱼互斥），逐轮发出、遇任何拒绝、阻塞、不足或中断即暂停整队，不自动重发；
 /// 队列在宿主持久保存，宿主重启后暂停。分类先取 MabiAgent 采集归类，再取客户端表，读不到的归入“其他”。
 /// </summary>
 public sealed partial class LifeService : IDisposable
 {
     /// <summary>
-    /// 数量上限：加工排队的项数（旧版单项接口的采集轮数同样以它为上限）、制作次数、采集的目标数量。
-    /// 命令行的 <c>execute_gathering</c> 每次以 <see cref="GatherPerCall"/> 个为目标采集，实得可能更多（2026-11-27 用户实测确认）。
+    /// 数量上限：加工排队的项数（旧版单项接口的采集轮数同样以它为上限）、制作次数、采集的目标数量；2026-11-30 起几乎不设限（各 99,999），
+    /// 实际执行以确认的花费为限。命令行的 <c>execute_gathering</c> 每次以 <see cref="GatherPerCall"/> 个为目标采集，实得可能更多（2026-11-27 用户实测确认）；
+    /// <c>execute_crafting</c> 每次至多 <see cref="CraftPerCall"/> 次（单次超过 10 次游戏报错），制作按此分批调用。
     /// </summary>
-    public const int MaximumRounds = 50, MaximumCraftCount = 999, MaximumGatherCount = 500, GatherPerCall = 10;
+    public const int MaximumRounds = 99_999, MaximumCraftCount = 99_999, MaximumGatherCount = 99_999, GatherPerCall = 10, CraftPerCall = 10;
     public const string OwnerId = "life";
     private static readonly string[] Sections = ["gather", "alter", "works", "craft", "all"];
     private static readonly string[] Kinds = ["gather", "alter", "collect", "craft"];
@@ -56,8 +57,9 @@ public sealed partial class LifeService : IDisposable
 
     private static LifeSectionStatus NotRead => new(LifeReadState.NotRead, null, null);
 
+    /// <param name="residentRefresh">宿主装配时开启常驻读取（见 LifeService.Watch）；测试按需单独调用。</param>
     public LifeService(GameConnectorService connector, GameControlContext controls, SystemInfo info, LifeClientSource client, TimeProvider? time = null,
-        DiagnosticTrace? trace = null, LifeQueueStore? store = null)
+        DiagnosticTrace? trace = null, LifeQueueStore? store = null, bool residentRefresh = false)
     {
         this.connector = connector; this.controls = controls; this.info = info; this.client = client;
         clock = time ?? TimeProvider.System; this.trace = trace;
@@ -68,6 +70,7 @@ public sealed partial class LifeService : IDisposable
         Restore(this.store.Read());
         client.Changed += Bump;
         connector.EmergencyStopped += OnEmergencyStop;
+        if (residentRefresh) StartWatch();
     }
 
     public static string ETag(LifeSnapshot value) => "\"life-" + value.BackendEpoch + "-" + value.Revision + "\"";
@@ -293,6 +296,7 @@ public sealed partial class LifeService : IDisposable
     {
         Runner? current;
         lock (gate) { if (disposed) return; disposed = true; current = runner; }
+        StopWatch();
         client.Changed -= Bump;
         connector.EmergencyStopped -= OnEmergencyStop;
         if (current is not null)

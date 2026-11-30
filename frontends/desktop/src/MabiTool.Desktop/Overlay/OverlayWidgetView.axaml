@@ -296,8 +296,8 @@
            未觉醒变暗，觉醒中亮起、显示徽章名与剩余时间并按设定颜色闪烁，冷却中显示冷却剩余。不排序，按在上面照常拖动元件。 -->
       <overlay:FavoriteBoardView x:Name="DpsAwakening" DockPanel.Dock="Top" Margin="0,2,0,0" Prominent="True" VerticalAlignment="Top"
                                  Items="{Binding AwakeningItems}" Alerts="{Binding AwakeningAlerts}" IsVisible="{Binding DpsAwakeningShown}" />
-      <!-- 当前攻击目标的血量：停靠在底部、位于比率行之下，始终可见；没有当前目标或在版面页关闭时收起，外框尺寸不变。
-           收起过程中仍显示最后一次的内容。 -->
+      <!-- 当前攻击目标的血量：停靠在底部、位于比率行之下，开关打开时常驻占位；没有当前目标时显示“没有攻击目标”，
+           只在版面页关闭“怪物血量”时收起，外框尺寸不变。 -->
       <controls:ExpandPanel x:Name="DpsHealthExpander" DockPanel.Dock="Bottom" IsExpanded="{Binding HealthExpanded, Mode=OneWay}">
         <combat:TargetHealthPanel x:Name="DpsHealth" Classes="overlay" Margin="0,6,0,0" DataContext="{Binding HealthShown}" />
       </controls:ExpandPanel>

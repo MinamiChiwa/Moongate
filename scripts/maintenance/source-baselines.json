@@ -2135,7 +2135,7 @@
         "dotnet/MabiAgent.Windows/ScreenFishingPort.cs",
         "dotnet/MabiAgent.Windows/ForegroundInputGuard.cs"
       ],
-      "acceptance": "原地专注钓鱼按画面观察循环：模式准备、抛竿（W/S 60 毫秒、等待 300 毫秒、空格 80 毫秒）、20 秒无响应换向轻移重抛、低点后回升收竿、收竿三秒动画与两秒续抛窗口、坐骑与满包处理、按时长或停止离开钓鱼姿态；取消与紧急停止后不再发送输入，宿主重启只标记中断。",
+      "acceptance": "原地专心钓鱼按画面观察循环：模式准备、抛竿（W/S 60 毫秒、等待 300 毫秒、空格 80 毫秒）、20 秒无响应换向轻移重抛、低点后回升收竿、收竿三秒动画与两秒续抛窗口、坐骑与满包处理、按时长或停止离开钓鱼姿态；取消与紧急停止后不再发送输入，宿主重启只标记中断。",
       "migrationStatus": "ported",
       "localEntries": [
         "src/Modules/Life/Domain/FishingMachine.cs",

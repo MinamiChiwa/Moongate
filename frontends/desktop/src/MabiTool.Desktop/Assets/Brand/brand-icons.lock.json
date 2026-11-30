@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "desktop-brand-icons",
+  "vendor": "爱发电（afdian.com）",
+  "copyright": "爱发电图标为爱发电平台的标识，权利归其所有，不适用 Moongate 的 MIT 许可；只用于在赞助入口指向作者在该平台的页面。",
+  "source": "爱发电官网站点图标 https://afdian.com/favicon.ico（32×32，2026-12-01 经用户同意下载），转为 PNG，像素不变。",
+  "distribution": "随 Moongate 仓库（frontends/desktop/src/MabiTool.Desktop/Assets/Brand/）与发行包（嵌入桌面程序资源）分发。",
+  "files": [
+    {
+      "path": "afdian.png",
+      "key": "afdian",
+      "role": "赞助入口的爱发电图标",
+      "width": 32,
+      "height": 32,
+      "length": 1231,
+      "sha256": "4e9af4e2de636759e5042c69fc61a5dcebfa81dc7a254adf8c8e5022fb6eac95",
+      "origin": "https://afdian.com/favicon.ico",
+      "author": "爱发电"
+    }
+  ]
+}

@@ -37,7 +37,8 @@ internal sealed class CapturePipeline : IDisposable
         this.context = context; this.layout = layout; this.localIdentities = localIdentities; this.maps = maps;
         this.mono = mono ?? Mono; this.utc = utc ?? (() => DateTimeOffset.UtcNow);
         Router = new CaptureStreamRouter(devices, signature, context.Diagnostics.Stream,
-            () => new(gameSessionId, context, () => checked((ulong)Interlocked.Increment(ref generation)), Primary, layout, InventoryPrimary, localIdentities, build),
+            () => new(gameSessionId, context, () => checked((ulong)Interlocked.Increment(ref generation)), Primary, layout, InventoryPrimary, localIdentities, build,
+                LocalDamage),
             context.Diagnostics);
     }
 
@@ -50,6 +51,9 @@ internal sealed class CapturePipeline : IDisposable
         if (latest is null || latest.InventoryInitializerAt < lastInventoryInitializer) return false;
         lastInventoryInitializer = latest.InventoryInitializerAt; return ReferenceEquals(latest, stream);
     }
+    private readonly LocalDamageArbiter arbiter = new();
+    private bool LocalDamage(SharedGameStream stream, int hits, double nowMs, bool primary) => arbiter.Report(stream, hits, nowMs, primary);
+
     private bool Primary(SharedGameStream stream)
     {
         var latest = Router.Parsers.Where(value => !double.IsNegativeInfinity(value.CombatInitializerAt))
@@ -168,4 +172,31 @@ internal sealed class CapturePipeline : IDisposable
     }
 
     public void Dispose() => context.Execute(Router.Dispose);
+}
+
+/// <summary>
+/// 本机伤害仲裁：同一角色可能同时出现在多条连接上（反复进同一副本时尤其如此），按初始化时点选出的主连接可能停在没有本机伤害的那条，
+/// 本机伤害只在另一条上解析出来而不发布（宿主只剩目标血量）。非主连接上该连接自己确认的本机实体在 <see cref="SpanMs"/> 内
+/// 累计至少 <see cref="Hits"/> 条伤害，且主连接 <see cref="QuietMs"/> 内没有本机伤害时，由它接替主连接。
+/// 切图时新旧连接短暂重叠的零星伤害达不到门槛。
+/// </summary>
+internal sealed class LocalDamageArbiter
+{
+    internal const double QuietMs = 3000, SpanMs = 2000;
+    internal const int Hits = 5;
+    private double primaryAt = double.NegativeInfinity, candidateSince;
+    private object? candidate;
+    private int candidateHits;
+
+    /// <summary>上报一批帧里的本机伤害条数；返回真表示 <paramref name="stream"/> 应接替为主连接。</summary>
+    public bool Report(object stream, int hits, double nowMs, bool primary)
+    {
+        if (primary) { primaryAt = Math.Max(primaryAt, nowMs); candidate = null; return false; }
+        if (nowMs - primaryAt < QuietMs) { candidate = null; return false; }
+        if (!ReferenceEquals(candidate, stream)) { candidate = stream; candidateSince = nowMs; candidateHits = 0; }
+        candidateHits += hits;
+        if (candidateHits < Hits || nowMs - candidateSince < SpanMs) return false;
+        candidate = null; primaryAt = nowMs;
+        return true;
+    }
 }

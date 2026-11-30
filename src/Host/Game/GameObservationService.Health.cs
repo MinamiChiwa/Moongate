@@ -164,6 +164,9 @@ public sealed partial class GameObservationService
             if (counters.Prearm is { } prearm)
                 connections.Count("prearmDelivered", prearm.Delivered.Value).Count("prearmExpired", prearm.Expired.Value).Count("prearmBudget", prearm.Budget.Value);
             events.Add((DiagnosticEvents.CaptureConnections, connections));
+            if (streams.NonPrimaryLocalDamage is { } localDamage)
+                events.Add((DiagnosticEvents.CapturePrimary, new DiagnosticFields().Count("elapsedSeconds", seconds)
+                    .Count("nonPrimaryLocalDamage", localDamage.Value).Count("primaryPromotions", streams.PrimaryPromotions?.Value ?? 0)));
         }
         events.AddRange(DeviceEvents(seconds, counters, writtenDevices));
         return events;

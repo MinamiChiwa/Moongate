@@ -5,8 +5,8 @@ using static MabiTool.Desktop.Localization.UiText;
 
 namespace MabiTool.Desktop.Backend;
 
-// “生活”：快照由页面的读取、队列编辑与命令的回应更新；生活页或生活浮窗元件显示时例行读取快照（队列执行中约每秒一次，平时五秒一次，
-// 快照读取不调用命令行），队列执行中即使界面不显示也继续跟踪到结束。执行结束后再查几次，取得后端重读的结果。
+// “生活”：快照由页面的读取、队列编辑与命令的回应更新，并常驻例行读取（队列执行中约每秒一次，平时五秒一次；快照读取只读宿主内存，
+// 不调用命令行）：加工队列由宿主常驻重读，加工完成提示与到点自动领取（LifeWatch）在生活页关闭时也要用到最新快照。执行结束后再查几次，取得后端重读的结果。
 public sealed partial class LiveBackend
 {
     private LifeSnapshot? life;
@@ -59,8 +59,8 @@ public sealed partial class LiveBackend
     // 调用方持有 gate。队列正在执行（有当前任务）时例行读取改为约每秒一次。
     private bool LifeRunning => life?.Tasks?.CurrentTaskId is not null || life?.Action?.Phase.KnownValue == LifeActionPhase.Running;
 
-    // 调用方持有 gate。生活页或生活浮窗显示，或队列正在执行时读取快照。
-    private bool LifeWanted => !surfacesReported || surfaces.GetValueOrDefault("life") > 0 || surfaces.GetValueOrDefault("overlay.life") > 0 || LifeRunning;
+    // 调用方持有 gate。快照常驻读取：完成提示与自动领取不随生活页开关（见文件头）。
+    private bool LifeWanted => true;
 
     /// <summary>例行读取生活快照（只读宿主内存，不调用命令行）；后端没有这个接口（旧宿主）时本次连接不再读取。</summary>
     private async Task RefreshLifeSnapshotAsync(MabiToolClient api, CancellationToken token)

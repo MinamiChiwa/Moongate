@@ -39,6 +39,11 @@ public sealed class CaptureDiagnostics
     /// <summary>同一连接内的重组重置使战斗解析整体重置（重传内容不一致）；宿主侧对应分段以 stream-reset 结束。</summary>
     internal void GapSceneReset() => Interlocked.Increment(ref gapSceneResets);
     private long midJoined, unseenConnections, rejectedStreams, evictedStreams, failovers, nonPrimaryDamage, remotePortsReplaced, handoffFallbacks;
+    private long nonPrimaryLocalDamage, primaryPromotions;
+    /// <summary>非主连接上由该连接自己确认的本机实体造成的伤害事件（多连接同时承载本机时主连接选错的信号）。</summary>
+    internal void NonPrimaryLocalDamage(int count) => Interlocked.Add(ref nonPrimaryLocalDamage, count);
+    /// <summary>非主连接因持续出现本机伤害而接替为战斗主连接的次数。</summary>
+    internal void PrimaryPromoted() => Interlocked.Increment(ref primaryPromotions);
     /// <summary>确认为游戏流时交付的第一段不是 SYN（连接开头没有收到）。</summary>
     internal void StreamMidJoined() => Interlocked.Increment(ref midJoined);
     /// <summary>捕获开始后新列出的游戏进程连接满宽限期仍没有任何包到达任何已打开的设备。</summary>
@@ -97,6 +102,7 @@ public sealed class CaptureDiagnostics
                 U(Interlocked.Read(ref prearmForeign)), U(Interlocked.Read(ref prearmBudget))), Volatile.Read(ref devices), Volatile.Read(ref read),
             new(U(Interlocked.Read(ref midJoined)), U(Interlocked.Read(ref unseenConnections)), U(Interlocked.Read(ref rejectedStreams)),
                 U(Interlocked.Read(ref evictedStreams)), U(Interlocked.Read(ref failovers)), U(Interlocked.Read(ref nonPrimaryDamage)),
-                U(Interlocked.Read(ref remotePortsReplaced)), U(Interlocked.Read(ref handoffFallbacks))));
+                U(Interlocked.Read(ref remotePortsReplaced)), U(Interlocked.Read(ref handoffFallbacks)),
+                U(Interlocked.Read(ref nonPrimaryLocalDamage)), U(Interlocked.Read(ref primaryPromotions))));
     }
 }

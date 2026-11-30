@@ -163,6 +163,7 @@ public sealed class OverlayLayoutStore
         public List<OverlayLayout> Layouts { get; set; } = [];
         public bool HideFromCapture { get; set; }
         public bool HideWhenGameMinimized { get; set; }
+        public bool StayWithGame { get; set; }
         /// <summary>整体配色里改过的项；全部为默认值时不写出。</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string, string>? Colors { get; set; }
@@ -183,6 +184,7 @@ public sealed class OverlayLayoutStore
         Active = Layouts.FirstOrDefault(layout => layout.Id == document.ActiveId) ?? Layouts[0];
         HideFromCapture = document.HideFromCapture;
         HideWhenGameMinimized = document.HideWhenGameMinimized;
+        StayWithGame = document.StayWithGame;
         Colors = OverlayColors.Normalize(document.Colors) ?? [];
         Awakening = document.Awakening ?? new();
         Awakening.Normalize();
@@ -212,6 +214,8 @@ public sealed class OverlayLayoutStore
     public bool HideFromCapture { get; set; }
     /// <summary>游戏窗口最小化时隐藏浮窗；缺省关闭，浮窗始终显示，与游戏窗口无关。</summary>
     public bool HideWhenGameMinimized { get; set; }
+    /// <summary>锁在游戏窗口上：浮窗不全局置顶，只显示在绑定游戏窗口的正上方，没有游戏窗口或游戏最小化时不显示；缺省关闭。</summary>
+    public bool StayWithGame { get; set; }
 
     /// <summary>整个浮窗共用的配色：只含改过的项（键见 <see cref="OverlayColors.Items"/>，值为 #RRGGBB），没有的项为原配色。各套版面共用。</summary>
     public Dictionary<string, string> Colors { get; private set; }
@@ -475,7 +479,7 @@ public sealed class OverlayLayoutStore
         if (path is null) return;
         LayoutFileWriter.For(path).Enqueue(JsonSerializer.SerializeToUtf8Bytes(new Document
         {
-            ActiveId = Active.Id, Layouts = Layouts, HideFromCapture = HideFromCapture, HideWhenGameMinimized = HideWhenGameMinimized,
+            ActiveId = Active.Id, Layouts = Layouts, HideFromCapture = HideFromCapture, HideWhenGameMinimized = HideWhenGameMinimized, StayWithGame = StayWithGame,
             Colors = Colors.Count > 0 ? Colors : null, Awakening = Awakening.IsDefault ? null : Awakening
         }, Json));
     }

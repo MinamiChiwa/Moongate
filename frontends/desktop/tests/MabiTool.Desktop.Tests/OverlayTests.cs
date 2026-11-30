@@ -1061,6 +1061,36 @@ public sealed class OverlayTests
             backend.RaiseChanged();
             LayoutProbe.Render(overlay);
             Assert.True(overlay.Canvas.IsVisible);
+
+            // 锁在游戏窗口上：没有绑定的游戏窗口时不显示，“游戏最小化时隐藏”停用；编辑位置期间照常显示。
+            Click(window, Named<Button>(window, "StayWithGameButton"));
+            LayoutProbe.Render(overlay);
+            Assert.True(store.StayWithGame);
+            Assert.False(overlay.Canvas.IsVisible);
+            Assert.False(option.IsEnabled);
+            store.BeginEdit();
+            LayoutProbe.Render(overlay);
+            Assert.True(overlay.Canvas.IsVisible);
+            store.EndEdit();
+            LayoutProbe.Render(overlay);
+            Assert.False(overlay.Canvas.IsVisible);
+
+            // 有游戏窗口时浮窗覆盖游戏客户区：元件按比例摆在游戏窗口里，游戏窗口移动后跟着移动；关闭选项后回到显示器范围。
+            var game = new PixelRect(200, 150, 640, 480);
+            backend.GameWindowBounds = game;
+            backend.RaiseChanged();
+            LayoutProbe.Render(overlay);
+            Assert.Equal((game, game), (overlay.GameArea!.Value, overlay.Area!.Pixels));
+            // 只是移动：画布的显示器列表不变（不重新缩放、不重排），只挪窗口。
+            var monitors = overlay.Canvas.Monitors;
+            backend.GameWindowBounds = new PixelRect(400, 300, 640, 480);
+            backend.RaiseChanged();
+            LayoutProbe.Render(overlay);
+            Assert.Equal(new PixelRect(400, 300, 640, 480), overlay.Area!.Pixels);
+            Assert.Same(monitors, overlay.Canvas.Monitors);
+            Click(window, Named<Button>(window, "StayWithGameButton"));
+            LayoutProbe.Render(overlay);
+            Assert.Null(overlay.GameArea);
         }
         finally
         {
@@ -1935,7 +1965,7 @@ public sealed class OverlayTests
     }
 
     [AvaloniaFact]
-    public void DpsWidgetHealthSwitchesTargetsAtOnceShowsTheDisabledReasonAndCollapsesWithoutResizing()
+    public void DpsWidgetHealthSwitchesTargetsAtOnceShowsTheDisabledReasonAndKeepsItsPlaceWithoutATarget()
     {
         var motion = UiMotion.Enabled;
         UiMotion.Enabled = true;
@@ -1977,13 +2007,16 @@ public sealed class OverlayTests
             LayoutProbe.Settle();
             Assert.Equal(["怪物血量暂不可用：客户端版本不支持"], VisibleTexts(Named<TargetHealthPanel>(view, "DpsHealth")));
 
-            // 没有当前目标：区块收起，外框尺寸不变。
+            // 没有当前目标：区块留在原位显示占位，血量槽不填充，外框尺寸不变。
             backend.CapabilityNotices = null;
             backend.SampleCurrentTarget = null;
             backend.RaiseChanged();
             LayoutProbe.Settle();
-            Assert.False(model.HealthExpanded);
-            Assert.False(Named<ExpandPanel>(view, "DpsHealthExpander").IsExpanded);
+            Assert.True(model.HealthExpanded);
+            Assert.True(Named<ExpandPanel>(view, "DpsHealthExpander").IsExpanded);
+            Assert.Equal(("没有攻击目标", "—", "—"),
+                (Named<TextBlock>(view, "HealthName").Text, Named<TextBlock>(view, "HealthPercent").Text, Named<TextBlock>(view, "HealthValue").Text));
+            Assert.Equal(0, gauge.Shown);
             Assert.Equal(frame.Size, window.Canvas.BoundsOf("combat.dps")!.Value.Size);
         }
         finally

@@ -164,6 +164,11 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
             Store.HideWhenGameMinimized = !Store.HideWhenGameMinimized;
             Store.Commit();
         });
+        ToggleStayWithGameCommand = new RelayCommand(_ =>
+        {
+            Store.StayWithGame = !Store.StayWithGame;
+            Store.Commit();
+        });
         EditCommand = new RelayCommand(_ =>
         {
             if (Store.IsEditing) controller.FinishEdit();
@@ -377,6 +382,7 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
     public ICommand ToggleLockCommand { get; }
     public ICommand ToggleCaptureCommand { get; }
     public ICommand ToggleHideWithGameCommand { get; }
+    public ICommand ToggleStayWithGameCommand { get; }
     public ICommand EditCommand { get; }
     public ICommand MoveAllToPrimaryCommand { get; }
     /// <summary>所选元件移到参数指定的显示器（比例位置不变，立即保存）；不需要拖动跨屏。</summary>
@@ -591,6 +597,12 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
         : UiText.Pick("需要 Windows 10 2004 或更新，当前系统不能让浮窗不进入录屏", "需要 Windows 10 2004 或更新，目前系統不能讓浮窗不進入錄影");
     /// <summary>“游戏最小化时隐藏”开关；缺省关闭，浮窗始终显示。</summary>
     public bool HideWithGame => Store.HideWhenGameMinimized;
+    /// <summary>“锁在游戏窗口上”开关；开启时浮窗总随游戏隐藏，“游戏最小化时隐藏”停用。</summary>
+    public bool StayWithGame => Store.StayWithGame;
+    public bool HideWithGameEditable => !Store.StayWithGame;
+    public string HideWithGameTip => Store.StayWithGame
+        ? UiText.Pick("已锁在游戏窗口上：游戏最小化或未绑定时浮窗总是不显示", "已鎖在遊戲視窗上：遊戲最小化或未綁定時浮窗總是不顯示")
+        : UiText.Pick("关闭时浮窗始终显示，与游戏窗口无关", "關閉時浮窗始終顯示，與遊戲視窗無關");
 
     public string StatusLine => IsEditing
         ? UiText.Pick("正在编辑：元件显示在各显示器上，拖动摆放，按元件上的箭头或下方“移到显示器”换屏，拖右下角改尺寸，对齐格线 8 px；完成后保存",

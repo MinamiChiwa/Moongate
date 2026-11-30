@@ -1,4 +1,4 @@
-// 移植自 MabiAgent 82bc0ef 的 dotnet/MabiAgent.Workflows/IdleFishingRunner.cs（原地专注钓鱼部分）与
+// 移植自 MabiAgent 82bc0ef 的 dotnet/MabiAgent.Workflows/IdleFishingRunner.cs（原地专心钓鱼部分）与
 // dotnet/MabiAgent.Windows/ScreenFishingPort.cs 的轮次推导（Decorate、ObserveFrame）（MIT，Copyright (c) 2026 MinamiChiwa（南千和））。
 // 修改原因：原实现把状态保存在 JSON 文件、与导航/背包/让位调度和屏幕端口缠在一起；这里去掉选点、导航、背包整理与让位，
 // 状态机改为纯同步、时间由调用方传入，识别由独立 Worker 提供类型化观察，输入由宿主按租约分发。
@@ -44,6 +44,11 @@ public sealed record FishingOptions
     public double RecastWindowSeconds { get; init; } = 2;
     public double MoveGuardSeconds { get; init; } = .25;
     public double ModeProbeSeconds { get; init; } = .5;
+    /// <summary>看到悠闲钓鱼按钮时，按一次模式按钮后等这么久再看是否已切到专心钓鱼；最多按 <see cref="ModeSwitchLimit"/> 次。</summary>
+    public double ModeSwitchSeconds { get; init; } = 2.5;
+    public int ModeSwitchLimit { get; init; } = 3;
+    /// <summary>连续这么多帧认出悠闲钓鱼按钮才去点，避免一两帧的误判点到场景。</summary>
+    public int LeisureFrames { get; init; } = 3;
     public double DismountSettleSeconds { get; init; } = 1;
     public double DialogRepeatSeconds { get; init; } = 1;
     public double InterfaceUnrecognizedSeconds { get; init; } = 45;
@@ -57,7 +62,7 @@ public sealed record FishingOptions
 }
 
 /// <summary>
-/// 原地专注钓鱼状态机。每帧观察经 <see cref="Step"/> 产生至多一个动作或终态；动作的分发由调用方完成后回报
+/// 原地专心钓鱼状态机。每帧观察经 <see cref="Step"/> 产生至多一个动作或终态；动作的分发由调用方完成后回报
 /// <see cref="Dispatched"/> 或 <see cref="Rejected"/>。意图在 Step 返回前已记录（抛竿、收竿、弹窗确认的待确认记录），
 /// 因此分发失败不会留下“已抛竿”的假象，也不会重放：被拒绝的动作只会由下一帧的新决策重新产生。
 /// 时间一律是调用方的单调秒；状态机不读时钟、不做 IO。
@@ -69,7 +74,8 @@ public sealed class FishingMachine
     private sealed record Pending(FishingActionKind Kind, ulong FrameId, double At, double Deadline);
 
     private sealed record Frame(Page Page, bool Stable, bool ModeConfirm, bool LeisureConfirm, bool Mounted, bool Compass, bool Cast,
-        bool RoundActive, bool Hook, double? Gauge, bool BackpackFull, VisionPoint? ConfirmPoint, VisionPoint? CancelPoint, ulong FrameId, bool SceneVisible);
+        bool RoundActive, bool Hook, double? Gauge, bool BackpackFull, VisionPoint? ConfirmPoint, VisionPoint? CancelPoint, ulong FrameId, bool SceneVisible,
+        string? Mode = null);
 
     private sealed class Stopping(FishingTerminal template)
     {
@@ -87,6 +93,11 @@ public sealed class FishingMachine
     private double elapsed;
     private double? lastAt;
     private string phase = "starting";
+    public const string LeisureMode = "leisure", FocusedMode = "focused";
+    private int modeClicks, leisureFrames;
+    /// <summary>持续这么久认不出场景界面时，进度原因写为 <see cref="SceneNotRecognized"/>。</summary>
+    private const double SceneHintSeconds = 2;
+    public const string SceneNotRecognized = "scene_not_recognized";
     private string? reason;
     private Pending? pending;
     private bool roundSeen, hookSeenInRound, reelIssuedInRound;
@@ -134,9 +145,12 @@ public sealed class FishingMachine
             unknownSince ??= now;
             if (now - unknownSince >= options.InterfaceUnrecognizedSeconds)
                 return Finish(FishingEnd.Failed, "interface-unrecognized", LifeFishingErrors.InterfaceUnrecognized, FishingPoseState.Unconfirmed);
+            // 持续认不出界面时给出提示，不让界面一直停在“正在启动”而看不出在等什么。
+            if (now - unknownSince >= SceneHintSeconds) reason = SceneNotRecognized;
             return FishingStep.None;
         }
         unknownSince = null;
+        if (reason == SceneNotRecognized) reason = null;
         if (!frame.Stable) return FishingStep.None;
 
         if (frame.BackpackFull) return BeginStop(FishingEnd.Failed, "backpack-full", LifeFishingErrors.BackpackFull, frame, now);
@@ -150,6 +164,20 @@ public sealed class FishingMachine
             return Dialog(FishingActionKind.ConfirmMode, frame.ConfirmPoint, frame, now, pend: true);
         }
         if (frame.LeisureConfirm) return Dialog(FishingActionKind.CancelMode, frame.CancelPoint, frame, now, pend: false);
+        // 模式按钮（只在认出场景时看）：专心钓鱼即已准备好，不再点它；连续几帧都是悠闲钓鱼时按它切到专心钓鱼，悠闲钓鱼下的抛竿与轮次一律作废，
+        // 避免把悠闲钓鱼的自动收竿当成专心钓鱼的轮次。认不出按钮时不点，沿用原来的模式准备。
+        leisureFrames = frame.SceneVisible && frame.Mode == LeisureMode && !frame.RoundActive ? leisureFrames + 1 : 0;
+        if (frame.SceneVisible && frame.Mode == FocusedMode) { modePrepared = true; modeProbeAt = null; modeClicks = 0; }
+        else if (leisureFrames >= options.LeisureFrames)
+        {
+            pending = null; roundSeen = false; ResetRoundSamples();
+            modePrepared = false; phase = "preparing-mode";
+            if (modeProbeAt is { } clicked && now - clicked < options.ModeSwitchSeconds) return FishingStep.None;
+            if (modeClicks >= options.ModeSwitchLimit)
+                return Finish(FishingEnd.Failed, "mode-not-focused", LifeFishingErrors.ModeNotFocused, FishingPoseState.Unconfirmed);
+            modeClicks++; modeProbeAt = now;
+            return new(new FishingAction(FishingActionKind.PrepareMode, options.ModeButton));
+        }
         if (!Reconcile(frame, now)) return FishingStep.None;
 
         if (roundSeen && RoundEnded(frame))
@@ -160,6 +188,8 @@ public sealed class FishingMachine
         {
             if (!modePrepared)
             {
+                // 刚看到悠闲钓鱼按钮、还没连续够几帧：先等，由上面的模式切换处理，不做盲点。
+                if (frame.Mode == LeisureMode) return FishingStep.None;
                 modeProbeAt = now; phase = "preparing-mode";
                 return new(new FishingAction(FishingActionKind.PrepareMode, options.ModeButton));
             }
@@ -361,11 +391,12 @@ public sealed class FishingMachine
     private Frame Derive(FishingObservation observation, double now)
     {
         Frame Build(Page page, bool modeConfirm = false, bool leisure = false, bool mounted = false, bool compass = false, bool cast = false,
-            bool active = false, bool hook = false, double? gauge = null, VisionPoint? confirm = null, VisionPoint? cancel = null, bool scene = false)
+            bool active = false, bool hook = false, double? gauge = null, VisionPoint? confirm = null, VisionPoint? cancel = null, bool scene = false,
+            string? mode = null)
         {
             var stable = previousPage == page;
             previousPage = page;
-            return new(page, stable, modeConfirm, leisure, mounted, compass, cast, active, hook, gauge, observation.BackpackFull, confirm, cancel, observation.FrameId.Value, scene);
+            return new(page, stable, modeConfirm, leisure, mounted, compass, cast, active, hook, gauge, observation.BackpackFull, confirm, cancel, observation.FrameId.Value, scene, mode);
         }
         if (observation.Dialog is { } dialog)
         {
@@ -393,7 +424,7 @@ public sealed class FishingMachine
         // 场景恢复且动画窗口已过：本轮的轨道记忆结束（recastUntil 保留到续抛窗口结束或下次抛竿）。
         if (!active && observation.SceneVisible) { reelIssued = false; roundObserved = false; clearSince = null; }
         var page = active ? Page.Fishing : observation.SceneVisible ? Page.Scene : Page.Unknown;
-        return Build(page, compass: compass, cast: cast, active: active, hook: hook, gauge: gauge, scene: observation.SceneVisible);
+        return Build(page, compass: compass, cast: cast, active: active, hook: hook, gauge: gauge, scene: observation.SceneVisible, mode: observation.Mode);
     }
 
     private FishingStep BeginStop(FishingEnd end, string stopReason, string? problem, Frame frame, double now)

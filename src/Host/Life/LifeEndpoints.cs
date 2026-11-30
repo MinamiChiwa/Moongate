@@ -65,7 +65,7 @@ public static class LifeEndpoints
             return Answer(context, await life.CommandAsync(request, ct));
         }).WithMetadata(LifeApi.QueueCommand);
 
-        // 原地专注钓鱼。
+        // 原地专心钓鱼。
         app.MapGet(LifeApi.Fishing.Path, async (HttpContext context, CancellationToken ct) =>
         {
             var session = LocalApiMiddleware.Session(context);

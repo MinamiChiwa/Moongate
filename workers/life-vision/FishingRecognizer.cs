@@ -41,6 +41,8 @@ internal sealed class FishingRecognizer
             return Compose(nowMilliseconds, sceneVisible: false, dismountVisible: false, backpackFull, null, null, dialog);
 
         var dismountVisible = matcher.Match(image, FishingProfile.Dismount) is not null;
+        // 模式按钮与下坐骑图标在同一位置：骑乘时不判断模式。
+        var mode = dismountVisible ? null : Mode(image);
         var sceneVisible = matcher.Match(image, FishingProfile.SceneBag, FishingProfile.SceneThreshold, true, FishingProfile.SceneThreshold) is not null &&
             matcher.Match(image, FishingProfile.SceneMap, FishingProfile.SceneThreshold, true, FishingProfile.SceneThreshold) is not null;
         // 骑乘时直接返回：不评估上钩图标与进度条。
@@ -50,7 +52,48 @@ internal sealed class FishingRecognizer
         var hit = matcher.Match(image, FishingProfile.Hook);
         FishingHookObservation? hook = hit is { } found ? new(new VisionPoint(found.Box.Center.X, found.Box.Center.Y), Math.Clamp(found.Score, 0, 1)) : null;
         var gauge = ReadGauge(image, hit?.Box, nowMilliseconds);
-        return Compose(nowMilliseconds, sceneVisible, false, backpackFull, hook, gauge, null);
+        return Compose(nowMilliseconds, sceneVisible, false, backpackFull, hook, gauge, null) with { Mode = mode };
+    }
+
+    /// <summary>
+    /// 右下角钓鱼模式按钮的状态。只看颜色会被同色的场景（天空、水面、草地）误判，所以同时核对按钮的形状：
+    /// 圆内（半径 0.72 倍以内）以某一底色为主（至少四分之一）且有白色图标（8%–70%），按钮边缘一圈（0.8–0.92 倍）至少六成是同一底色，
+    /// 圆外一圈（1.16–1.32 倍）同一底色不超过一半。蓝色底（色相 185–215°）为悠闲钓鱼，绿色底（135–170°）为专心钓鱼；都不满足时为空。
+    /// </summary>
+    internal static string? Mode(RgbImage image)
+    {
+        const int cx = FishingProfile.ModeButtonX, cy = FishingProfile.ModeButtonY, radius = FishingProfile.ModeButtonRadius;
+        Span<int> core = stackalloc int[4], ring = stackalloc int[4], outside = stackalloc int[4];
+        int coreTotal = 0, ringTotal = 0, outsideTotal = 0;
+        var reach = (int)Math.Ceiling(radius * 1.32);
+        for (var y = Math.Max(0, cy - reach); y <= Math.Min(image.Height - 1, cy + reach); y++)
+            for (var x = Math.Max(0, cx - reach); x <= Math.Min(image.Width - 1, cx + reach); x++)
+            {
+                var distance = Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / radius;
+                var kind = Classify(image, x, y);
+                if (distance <= .72) { core[kind]++; coreTotal++; }
+                else if (distance is >= .8 and <= .92) { ring[kind]++; ringTotal++; }
+                else if (distance is >= 1.16 and <= 1.32) { outside[kind]++; outsideTotal++; }
+            }
+        if (coreTotal == 0 || ringTotal == 0 || outsideTotal == 0) return null;
+        var white = core[White] / (double)coreTotal;
+        if (white is < .08 or > .7) return null;
+        foreach (var (color, mode) in new[] { (Blue, "leisure"), (Green, "focused") })
+            if (core[color] * 4 >= coreTotal && ring[color] >= ringTotal * .6 && outside[color] * 2 <= outsideTotal) return mode;
+        return null;
+    }
+
+    private const int Other = 0, White = 1, Blue = 2, Green = 3;
+
+    private static int Classify(RgbImage image, int x, int y)
+    {
+        var index = (y * image.Width + x) * 3;
+        double r = image.Pixels[index] / 255d, g = image.Pixels[index + 1] / 255d, b = image.Pixels[index + 2] / 255d;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), delta = max - min;
+        if (max > .85 && delta / max < .2) return White;
+        if (max < .5 || delta / max < .4) return Other;
+        var hue = max == r ? 60 * (((g - b) / delta + 6) % 6) : max == g ? 60 * ((b - r) / delta + 2) : 60 * ((r - g) / delta + 4);
+        return hue is >= 185 and <= 215 ? Blue : hue is >= 135 and <= 170 ? Green : Other;
     }
 
     private static FishingObservation Compose(double nowMilliseconds, bool sceneVisible, bool dismountVisible, bool backpackFull,

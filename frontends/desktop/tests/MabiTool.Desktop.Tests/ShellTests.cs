@@ -44,9 +44,11 @@ public sealed class ShellTests
         Assert.InRange(window.Bounds.Width - (origin.X + group.Bounds.Width), 0, 24);
         Assert.InRange(origin.Y, 0, 24);
 
-        // 三个窗口按钮按最小化、最大化、关闭排在最右；主题按钮在它们左侧，中间空隙比按钮间距大。
-        var all = group.GetVisualChildren().OfType<Button>().Where(button => button.IsVisible).ToList();
-        Assert.Equal(4, all.Count);
+        // 三个窗口按钮按最小化、最大化、关闭排在最右；主题按钮在它们左侧，中间空隙比按钮间距大；赞助在主题按钮左侧。
+        var visible = group.GetVisualChildren().OfType<Button>().Where(button => button.IsVisible).ToList();
+        Assert.Equal(5, visible.Count);
+        Assert.Equal("SponsorButton", visible[0].Name);
+        var all = visible.Skip(1).ToList();
         Assert.StartsWith("ThemeTo", all[0].Name);
         var buttons = all.Skip(1).ToList();
         Assert.Equal("MinimizeButton", buttons[0].Name);
@@ -198,11 +200,11 @@ public sealed class ShellTests
             LayoutProbe.Render(window);
             Assert.True(Badge(window).IsEffectivelyVisible);
             Assert.Equal("有新版本 1.2.0", ((ShellViewModel)window.DataContext!).UpdateLabel);
-            // 在主题按钮左侧，间隔与其他按钮相同。
-            var theme = Named<Button>(window, "ThemeToDarkButton");
+            // 在赞助按钮左侧，间隔与其他按钮相同。
+            var sponsor = Named<Button>(window, "SponsorButton");
             var badgeRight = Badge(window).TranslatePoint(new Point(Badge(window).Bounds.Width, 0), window)!.Value.X;
-            var themeLeft = theme.TranslatePoint(default, window)!.Value.X;
-            Assert.Equal(buttons.Spacing, themeLeft - badgeRight, 1);
+            var sponsorLeft = sponsor.TranslatePoint(default, window)!.Value.X;
+            Assert.Equal(buttons.Spacing, sponsorLeft - badgeRight, 1);
             Assert.True(buttons.Bounds.Width > narrow);
             // 页面标题不与按钮重叠。
             var title = window.GetVisualDescendants().OfType<TextBlock>().First(text => text.Classes.Contains("h1") && text.IsEffectivelyVisible);

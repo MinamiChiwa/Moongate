@@ -49,6 +49,10 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition CaptureConnections = new("observation.capture.connections", Observation, "observation.capture", DiagnosticLevel.Info,
         ["elapsedSeconds", "midJoined", "unseenConnections", "rejectedStreams", "evictedStreams", "failovers", "nonPrimaryDamage",
             "remotePortsReplaced", "handoffFallbacks", "prearmDelivered", "prearmExpired", "prearmBudget"]);
+    /// <summary>战斗主连接仲裁（与 <see cref="CaptureConnections"/> 同时写出，旧 Worker 不报时省略），均为累计次数：nonPrimaryLocalDamage 为非主连接上由该连接
+    /// 自己确认的本机实体造成的伤害事件，primaryPromotions 为非主连接持续出现本机伤害而原主连接同期没有、因此接替为主连接的次数。</summary>
+    public static readonly DiagnosticEventDefinition CapturePrimary = new("observation.capture.primary", Observation, "observation.capture", DiagnosticLevel.Info,
+        ["elapsedSeconds", "nonPrimaryLocalDamage", "primaryPromotions"]);
     /// <summary>流量摘要的按设备分项：每张设备只在首次摘要、打开结果／链路类型／主来源变化或计数自上次写出后变化时写一条，停止抓包时为计数有变化的设备补写；index 为设备序号，kind 为 physical/wintun/tap/hyperv/virtual/loopback，
     /// linkType 为链路类型值（未打开为 -1），opened 与 issue 为打开结果，primary 为是否主来源，packets、portPackets、gameStreams、frames
     /// 为收包、游戏端口包、确认的游戏流与分帧数，candidateDropped 为确认前超出候选缓冲而丢弃的字节。不含设备名与地址。</summary>
@@ -141,11 +145,26 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition GameCliData = new("gamecli.data.source", Observation, "game.cli", DiagnosticLevel.Info,
         ["topic", "source", "reason"]);
 
-    public static IReadOnlyList<DiagnosticEventDefinition> All { get; } = [BindingChanged, GameBuildChecked, AutomationChanged, ChannelSelected, CaptureSummary, CaptureParse, CaptureReassembly, CaptureConnections, CaptureDevice, WorkerStarted, WorkerStopped, WorkerFaulted, CaptureStarted,
+    /// <summary>专心钓鱼能力的原因变化（首次读取、原因改变或恢复可用时各一条）：reason 为原因码或 available，
+    /// width、height 为绑定游戏的客户区像素（没有绑定时省略）。</summary>
+    public static readonly DiagnosticEventDefinition LifeFishingCapability = new("life.fishing.capability", "life", "life.fishing", DiagnosticLevel.Info,
+        ["reason", "width", "height"]);
+    /// <summary>专心钓鱼运行结束：state 为 succeeded/failed/interrupted/cancelled，stopReason 与 code 为结束原因与错误码，phase 为结束时阶段，
+    /// submitted、reeled、depleted、noResponse 为轮次计数，noHookRounds 为连续没有识别到上钩的轮数，elapsedSeconds 为已计时秒数（未开始计时时省略）。</summary>
+    public static readonly DiagnosticEventDefinition LifeFishingEnded = new("life.fishing.ended", "life", "life.fishing", DiagnosticLevel.Info,
+        ["state", "stopReason", "code", "phase", "submitted", "reeled", "depleted", "noResponse", "noHookRounds", "elapsedSeconds"]);
+
+    /// <summary>专心钓鱼一次运行的识别帧统计（与 life.fishing.ended 同时写出）：frames 帧数，sceneFrames 认出场景、上钩图标或进度条，
+    /// unknownFrames 什么界面都没认出，dialogFrames 弹窗，mountedFrames 骑乘；luminance 平均亮度（0–255，接近 0 为截到黑屏），
+    /// captureMs 平均截图耗时，firstFrameMs 开始到第一帧的毫秒数。</summary>
+    public static readonly DiagnosticEventDefinition LifeFishingVision = new("life.fishing.vision", "life", "life.fishing", DiagnosticLevel.Info,
+        ["frames", "sceneFrames", "unknownFrames", "dialogFrames", "mountedFrames", "luminance", "captureMs", "firstFrameMs"]);
+
+    public static IReadOnlyList<DiagnosticEventDefinition> All { get; } = [BindingChanged, GameBuildChecked, AutomationChanged, ChannelSelected, CaptureSummary, CaptureParse, CaptureReassembly, CaptureConnections, CapturePrimary, CaptureDevice, WorkerStarted, WorkerStopped, WorkerFaulted, CaptureStarted,
         CaptureEnded, InventorySynced, InventoryFrameState, InventoryFrameRejected, SegmentStarted, SegmentEnded, CombatFrameRejected, CombatDisplayLatency, HostLog, ColorRunStarted, ColorRunEnded, RoomConnection, DebugCaptureStarted, DebugCaptureEnded, LegacyDataImported, HostPortFallback,
         FrameRejected, CaptureGap, InterestsChanged, SubscriptionChanged, ConnectionChanged, InventoryFrame,
         ChannelConnected, ChannelRequest, ChannelFault, ChannelClosed,
-        GameCliCall, GameCliCallFailed, GameCliState, GameCliAction, GameCliPerformance, GameCliRoom, GameCliData];
+        GameCliCall, GameCliCallFailed, GameCliState, GameCliAction, GameCliPerformance, GameCliRoom, GameCliData, LifeFishingCapability, LifeFishingEnded, LifeFishingVision];
     private static readonly Dictionary<string, DiagnosticEventDefinition> ByCode = All.ToDictionary(x => x.Code, StringComparer.Ordinal);
     public static DiagnosticEventDefinition? Find(string code) => ByCode.GetValueOrDefault(code);
     public static string LevelName(DiagnosticLevel level) => level switch

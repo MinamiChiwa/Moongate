@@ -22,6 +22,32 @@ public sealed class FishingMachineTests
     }
 
     [Fact]
+    public void LeisureButtonIsPressedUntilTheFocusedButtonShowsAndAFocusedButtonIsNeverPressed()
+    {
+        // 一开始就是专心钓鱼：不点模式按钮，直接抛竿。
+        var focused = new Driver();
+        for (var i = 0; i < 4; i++) focused.Frame(.1, scene: true, mode: "focused");
+        Assert.Equal([FishingActionKind.Cast], focused.Actions.Select(a => a.Kind));
+
+        // 悠闲钓鱼：页面稳定后连续 3 帧才按（第一帧只用来确认页面稳定），按后 2.5 秒内不重按；变为专心后照常抛竿。
+        var leisure = new Driver();
+        for (var i = 0; i < 3; i++) leisure.Frame(.1, scene: true, mode: "leisure");
+        Assert.Empty(leisure.Actions);
+        leisure.Frame(.1, scene: true, mode: "leisure");
+        Assert.Equal(FishingActionKind.PrepareMode, Assert.Single(leisure.Actions).Kind);
+        for (var i = 0; i < 10; i++) leisure.Frame(.2, scene: true, mode: "leisure");
+        Assert.Single(leisure.Actions);
+        for (var i = 0; i < 3; i++) leisure.Frame(.1, scene: true, mode: "focused");
+        Assert.Equal([FishingActionKind.PrepareMode, FishingActionKind.Cast], leisure.Actions.Select(a => a.Kind));
+
+        // 按了 3 次仍是悠闲钓鱼：停止并写明原因，不再点。
+        var stuck = new Driver();
+        for (var i = 0; i < 80 && stuck.Terminal is null; i++) stuck.Frame(.2, scene: true, mode: "leisure");
+        Assert.Equal(3, stuck.Actions.Count(a => a.Kind == FishingActionKind.PrepareMode));
+        Assert.Equal(LifeFishingErrors.ModeNotFocused, stuck.Terminal!.ProblemCode);
+    }
+
+    [Fact]
     public void FocusedDialogIsConfirmedAndLeisureDialogCancelled()
     {
         var driver = new Driver();

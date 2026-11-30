@@ -280,7 +280,11 @@
               <!-- 完整总表：全部列（含各标签的次数与伤害），与主页面同一套列设置。 -->
               <Border Classes="panel" x:Name="DetailTablePanel" IsVisible="{Binding ShowDetailContent}">
                 <StackPanel Spacing="8">
-                  <TextBlock Classes="note" TextWrapping="Wrap" Text="{x:Static combat:CombatPageModel.TagTip}" />
+                  <DockPanel>
+                    <Button x:Name="ExportDetailButton" DockPanel.Dock="Right" Classes="chip" Margin="12,0,0,0" VerticalAlignment="Top"
+                            Content="{DynamicResource C.ExportTable}" ToolTip.Tip="{DynamicResource C.ExportTableTip}" Click="OnExportDetailClick" />
+                    <TextBlock Classes="note" TextWrapping="Wrap" VerticalAlignment="Center" Text="{x:Static combat:CombatPageModel.TagTip}" />
+                  </DockPanel>
                   <tables:DataTable x:Name="DetailTable" TableId="{Binding DamageTableId}" ColumnsSource="{Binding DamageColumns}"
                                     ItemsSource="{Binding Rows}" EmptyText="{DynamicResource C.Empty}" BodyMaxHeight="560" CanExport="True" />
                 </StackPanel>
@@ -289,7 +293,11 @@
               <!-- 时间占比：窗口所选范围内每种正面效果的生效时长 ÷ 统计时长；与主页面同一张表（同一套列设置）。 -->
               <Border Classes="panel" x:Name="UptimeDetailPanel" IsVisible="{Binding HasUptime}">
                 <StackPanel Spacing="8">
-                  <TextBlock Classes="h2" FontSize="17" Text="{DynamicResource C.Uptime}" />
+                  <DockPanel>
+                    <Button x:Name="ExportUptimeButton" DockPanel.Dock="Right" Classes="chip" Margin="12,0,0,0" VerticalAlignment="Center"
+                            Content="{DynamicResource C.ExportTable}" ToolTip.Tip="{DynamicResource C.ExportTableTip}" Click="OnExportUptimeClick" />
+                    <TextBlock Classes="h2" FontSize="17" Text="{DynamicResource C.Uptime}" />
+                  </DockPanel>
                   <TextBlock Classes="note" TextWrapping="Wrap" Text="{Binding UptimeNote}" IsVisible="{Binding HasUptimeNote}" />
                   <tables:DataTable x:Name="UptimeDetailTable" TableId="combat.uptime" ItemsSource="{Binding UptimeRows}" EmptyText="{Binding UptimeEmpty}"
                                     BodyMaxHeight="320" CanExport="True">

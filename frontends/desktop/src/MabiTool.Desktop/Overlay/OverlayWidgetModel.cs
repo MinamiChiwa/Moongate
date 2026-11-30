@@ -273,12 +273,11 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>DPS 元件的血量区块展开：有当前目标（或能力停用说明）且开关打开。</summary>
-    public bool HealthExpanded => IsDps && showHealth && Combat.Health is not null;
+    /// <summary>DPS 元件的血量区块：开关打开时常驻占位，不随目标出现或消失展开、收起，上方指标的位置不变。</summary>
+    public bool HealthExpanded => IsDps && showHealth;
 
-    /// <summary>血量区块显示的内容：当前目标的血量；目标清空后的收起过程中保留最后一次的内容。</summary>
-    public TargetHealthView? HealthShown => Combat.Health ?? lastHealth;
-    private TargetHealthView? lastHealth;
+    /// <summary>血量区块显示的内容：当前目标的血量（或能力停用说明）；没有目标时为“没有攻击目标”占位。</summary>
+    public TargetHealthView HealthShown => Combat.Health ?? TargetHealthView.NoTarget;
     private bool showHealth = true;
     /// <summary>战斗状态标签（战斗中／战斗外／空闲／切图中／未观测），与 DPS检测页工具栏的状态标签同一来源。</summary>
     public string CombatState => Combat.Location?.Activity ?? string.Empty;
@@ -462,7 +461,6 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         {
             roomTiming = Rooms.Timing;
             roomStatus = null;
-            if (Combat?.Health is { } health) lastHealth = health;
         }
         return changed;
     }

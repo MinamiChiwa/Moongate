@@ -19,6 +19,9 @@ public sealed class SharedGameStream : IDisposable
     private readonly Func<ulong> generations;
     private readonly IDisposable registration;
     private readonly Func<SharedGameStream, bool> selected;
+    /// <summary>本机伤害仲裁（见 <see cref="CapturePipeline"/>）：上报本流一批帧里的本机伤害条数，返回真表示本流应接替为战斗主连接。</summary>
+    private readonly Func<SharedGameStream, int, double, bool, bool>? localDamage;
+    private bool promotePending;
     private readonly CombatProtocolLayout layout;
     private TwCombatObserver? combat;
     private InventoryProtocolObserver? inventory;
@@ -64,9 +67,10 @@ public sealed class SharedGameStream : IDisposable
     /// 核对不过的身份（含地图频道）、音乐与战斗解析分别停用：身份帧不解码，音乐兴趣不生效，战斗兴趣以 combat.buildUnsupported 拒绝。</param>
     public SharedGameStream(string gameSessionId, ObservationCaptureContext capture, Func<ulong> nextGeneration,
         Func<SharedGameStream, bool>? primary = null, CombatProtocolLayout layout = CombatProtocolLayout.MusicOnly,
-        Func<SharedGameStream, bool>? inventoryPrimary = null, LocalIdentityMemory? localIdentities = null, TwBuildVerdict? build = null)
+        Func<SharedGameStream, bool>? inventoryPrimary = null, LocalIdentityMemory? localIdentities = null, TwBuildVerdict? build = null,
+        Func<SharedGameStream, int, double, bool, bool>? localDamage = null)
     {
-        context = capture; gameSession = gameSessionId; generations = nextGeneration; selected = primary ?? (_ => true);
+        context = capture; gameSession = gameSessionId; generations = nextGeneration; selected = primary ?? (_ => true); this.localDamage = localDamage;
         identities = localIdentities ?? new();
         this.layout = layout;
         identityEnabled = build?.Identity.Enabled ?? true; musicEnabled = build?.Music.Enabled ?? true; combatEnabled = build?.Combat.Enabled ?? true;
@@ -101,6 +105,7 @@ public sealed class SharedGameStream : IDisposable
         context.Execute(() =>
         {
             now = monotonicMs; utc = observedAt; Stream.CheckGap(now); combat?.Tick(now, utc);
+            if (promotePending) PromoteCombat();
             if (inventory is not null && now - inventoryTickAt >= 200) { inventoryTickAt = now; var (m, u) = (now, utc); PostInventory(o => o.Tick(m, u), 0); }
         });
     }
@@ -159,11 +164,24 @@ public sealed class SharedGameStream : IDisposable
                 interestId = requested.Id;
                 combat = new(gameSession, profile.Source, frame =>
                 {
-                    if (selected(this)) context.Publish(LocalName(new CombatCaptureReport(1, interestId!, combat!.LocalEntity,
-                        frame with { Sequence = new(++delivered) }, Carry()),
-                        LocalIdentity(Music.Current.Identity, identities.Last, combat.LocalEntity, combat.LocalCharacterId)));
+                    if (selected(this))
+                    {
+                        context.Publish(LocalName(new CombatCaptureReport(1, interestId!, combat!.LocalEntity,
+                            frame with { Sequence = new(++delivered) }, Carry()),
+                            LocalIdentity(Music.Current.Identity, identities.Last, combat.LocalEntity, combat.LocalCharacterId)));
+                        if (LocalHits(frame) is > 0 and var hits) localDamage?.Invoke(this, hits, now, true);
+                    }
                     // 只有战斗主连接发布：新连接没有个人数据、也还没有补足身份时，它解析出的伤害记在诊断里，供判断进图后为何不统计。
-                    else if (frame.Damage.Count > 0) context.Diagnostics.NonPrimaryDamage(frame.Damage.Count);
+                    else if (frame.Damage.Count > 0)
+                    {
+                        context.Diagnostics.NonPrimaryDamage(frame.Damage.Count);
+                        // 本流自己确认的本机实体在出伤害：交给仲裁决定是否接替主连接（发布回调内不重建解析状态，接替在本次解析之后进行）。
+                        if (LocalHits(frame) is > 0 and var local)
+                        {
+                            context.Diagnostics.NonPrimaryLocalDamage(local);
+                            if (localDamage?.Invoke(this, local, now, false) == true) promotePending = true;
+                        }
+                    }
                 }, NextGeneration);
                 carrySeeded = false; carriedRevision = ulong.MaxValue;
                 SeedCombatIdentity();
@@ -212,6 +230,7 @@ public sealed class SharedGameStream : IDisposable
             // 只沿用角色 ID 的连接由本机自疗或本机出现帧确认本机实体：以确认时点作初始化时点，成为主连接。
             if (!hadLocal && combat.LocalEntity is not null && double.IsNegativeInfinity(CombatInitializerAt)) CombatInitializerAt = Stopwatch.GetTimestamp();
             if (known == Tw20261110CombatProtocol.PersonalData && combat.Generation != before) CombatInitializerAt = Stopwatch.GetTimestamp();
+            if (promotePending) PromoteCombat();
         }
         if (ObserveMusic(known))
         {
@@ -258,6 +277,27 @@ public sealed class SharedGameStream : IDisposable
         if (received is null) return now;
         if (lagSince is null || now - lagLast > MaximumCombatReceiptLagMs) { lagSince = now; combat?.CaptureLag(received.Value, now, utc); }
         lagLast = now; return now;
+    }
+    /// <summary>一批帧里本流本机实体（含其施放者键）造成的伤害条数；本流没有本机实体时为 0。</summary>
+    private int LocalHits(CombatFrame frame)
+    {
+        if (combat?.LocalEntity is not { } local) return 0;
+        var hits = 0;
+        foreach (var damage in frame.Damage) if (damage.SourceEntity == local.Key || damage.SkillCasterKey == local.Key) hits++;
+        return hits;
+    }
+    /// <summary>
+    /// 接替为战斗主连接：本流的本机实体持续出伤害而原主连接同期没有（多个连接同时承载同一角色时，主连接可能停在没有本机伤害的那条）。
+    /// 以最新初始化时点成为主连接，并以新代次重新开始、补回本机身份与实体：宿主丢弃代次早于当前的帧，换代次后按新代次切换本机。
+    /// </summary>
+    private void PromoteCombat()
+    {
+        promotePending = false;
+        if (combat?.LocalEntity is not { } local || combat.LocalCharacterId is not { } character || utc == default) return;
+        CombatInitializerAt = Stopwatch.GetTimestamp();
+        combat.Reset("combat.streamGap", now, utc, keepEntities: true);
+        combat.SeedLocal(character, local.Key.RawInstanceId.Value, now, utc);
+        context.Diagnostics.PrimaryPromoted();
     }
     /// <summary>异常筛选中记录战斗解析拒绝；返回 false，异常照常传给重组器。</summary>
     private bool RejectedCombat() { context.Diagnostics.Rejected("combat"); return false; }

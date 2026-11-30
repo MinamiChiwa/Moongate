@@ -5,10 +5,11 @@ using Avalonia.Controls;
 namespace MabiTool.Desktop.Overlay;
 
 /// <summary>一块显示器：整块范围、工作区（物理像素）、缩放比例与是否为主显示器。</summary>
-public sealed record ScreenInfo(PixelRect Bounds, PixelRect WorkingArea, double Scaling, bool Primary)
+/// <param name="FixedKey">固定的标识；为空时按范围与比例生成。游戏客户区当作“显示器”时用它，窗口移动时标识不变，画布不必重排。</param>
+public sealed record ScreenInfo(PixelRect Bounds, PixelRect WorkingArea, double Scaling, bool Primary, string? FixedKey = null)
 {
     /// <summary>记忆位置用的显示器标识：整块范围加缩放比例，例如 “0,0,1920,1080@1.5”。</summary>
-    public string Key => string.Create(CultureInfo.InvariantCulture,
+    public string Key => FixedKey ?? string.Create(CultureInfo.InvariantCulture,
         $"{Bounds.X},{Bounds.Y},{Bounds.Width},{Bounds.Height}@{Math.Round(Scaling, 2)}");
 }
 

@@ -246,6 +246,8 @@ public sealed class CaptureAutomationTests
         Assert.Equal(("wintun", "101", "link:113", "4096"), (perDevice["kind"], perDevice["linkType"], perDevice["issue"], perDevice["candidateDropped"]));
         var connections = records.Single(record => record.Event == "observation.capture.connections").Fields!;
         Assert.Equal(DiagnosticEvents.CaptureConnections.Fields.Count, connections.Count);
+        var primary = records.Single(record => record.Event == "observation.capture.primary").Fields!;
+        Assert.Equal(DiagnosticEvents.CapturePrimary.Fields.Count, primary.Count);
     }
 
     [Fact]

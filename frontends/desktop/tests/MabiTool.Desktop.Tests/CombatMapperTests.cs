@@ -401,7 +401,8 @@ public sealed class CombatMapperTests
     {
         var data = Map(null, connected: false);
         Assert.All(data.Kpis, tile => Assert.Equal("—", tile.Value));
-        Assert.Empty(data.Coverage);
+        Assert.Equal(4, data.Coverage.Count);
+        Assert.All(data.Coverage, tile => Assert.Equal(("—", "未读取"), (tile.Percent, tile.Note)));
         Assert.Empty(data.Skills);
         Assert.Contains("未连接后端", data.Status);
     }

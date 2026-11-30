@@ -66,7 +66,7 @@ public static class BuiltInModules
         ["presentation"] = ("为游戏浮窗元件提供附近演奏、环境等展示数据", "為遊戲浮窗元件提供附近演奏、環境等展示資料"),
         ["combat-observation"] = ("被动观测本机战斗，统计伤害、DPS、技能与目标、效果和定时测量", "被動觀測本機戰鬥，統計傷害、DPS、技能與目標、效果和定時測量"),
         ["inventory"] = ("读取各角色的背包与保管箱道具，汇总成透视表", "讀取各角色的背包與保管箱道具，彙總成樞紐表"),
-        ["life"] = ("经 CLI 工具采集、加工、制作，并提供原地专注钓鱼", "經 CLI 工具採集、加工、製作，並提供原地專注釣魚")
+        ["life"] = ("经 CLI 工具采集、加工、制作，并提供原地专心钓鱼", "經 CLI 工具採集、加工、製作，並提供原地專心釣魚")
     };
 
     private sealed class CoreModule : IAsyncDisposable

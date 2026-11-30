@@ -207,9 +207,13 @@
                         IsEnabled="{Binding CaptureSupported}" ToolTip.ShowOnDisabled="True"
                         ToolTip.Tip="{Binding CaptureHint}" />
                 <!-- 缺省关闭：浮窗是屏幕级的独立窗口，始终显示；开启后游戏窗口最小化期间整个浮窗不显示。 -->
-                <Button x:Name="HideWithGameButton" Classes="chip" Classes.active="{Binding HideWithGame}" Margin="0,0,0,6"
+                <Button x:Name="HideWithGameButton" Classes="chip" Classes.active="{Binding HideWithGame}" Margin="0,0,6,6"
                         Content="{DynamicResource O.HideWithGame}" Command="{Binding ToggleHideWithGameCommand}"
-                        ToolTip.Tip="{DynamicResource O.HideWithGameHint}" />
+                        IsEnabled="{Binding HideWithGameEditable}" ToolTip.ShowOnDisabled="True" ToolTip.Tip="{Binding HideWithGameTip}" />
+                <!-- 缺省关闭：开启后浮窗不全局置顶，只显示在游戏窗口正上方，切到其他窗口时随游戏一起被盖住。 -->
+                <Button x:Name="StayWithGameButton" Classes="chip" Classes.active="{Binding StayWithGame}" Margin="0,0,0,6"
+                        Content="{DynamicResource O.StayWithGame}" Command="{Binding ToggleStayWithGameCommand}"
+                        ToolTip.Tip="{DynamicResource O.StayWithGameHint}" />
               </WrapPanel>
             </StackPanel>
           </controls:Card>

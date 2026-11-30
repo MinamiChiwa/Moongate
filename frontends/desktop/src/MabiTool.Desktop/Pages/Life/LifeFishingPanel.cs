@@ -9,7 +9,7 @@ using static MabiTool.Desktop.Localization.UiText;
 namespace MabiTool.Desktop.Pages.Life;
 
 /// <summary>
-/// “生活”页的专注钓鱼区（原地钓鱼，变更 life-focused-fishing）。能力、运行与结束事实来自 <see cref="IDesktopBackend.GetFishing"/>；
+/// “生活”页的专心钓鱼区（原地钓鱼，变更 life-focused-fishing）。能力、运行与结束事实来自 <see cref="IDesktopBackend.GetFishing"/>；
 /// 时长用小时、分钟、秒三个框，全部留空表示直到停止，合计不足 60 秒或超过 24 小时在本地提示、不发请求。
 /// 开始前由页面弹出确认框（<see cref="StartRequested"/>）；“收竿结束”离开钓鱼姿态后正常结束，“立即停止”取消并释放输入。
 /// 与命令行动作的互斥由页面经 <c>startBlocked</c> 告知（命令行动作进行中、其他功能占用活动锁）；钓鱼进行中页面停用采集、加工、制作。
@@ -70,7 +70,7 @@ public sealed class LifeFishingPanel : ObservableObject
 
     // ───────────────────────── 文字 ─────────────────────────
 
-    public string Title => Pick("专注钓鱼", "專注釣魚");
+    public string Title => Pick("专心钓鱼", "專心釣魚");
     public string Conditions => Pick("需要：台服客户端、游戏客户区 1280×960、游戏内设置为 PC 界面形式且缩放比例 100%、窗口未最小化，并已选择游戏窗口。",
         "需要：台服用戶端、遊戲客戶區 1280×960、遊戲內設定為 PC 介面形式且縮放比例 100%、視窗未最小化，並已選擇遊戲視窗。");
     public string Hint => Pick("请先将角色停在可钓鱼位置。", "請先將角色停在可釣魚位置。");
@@ -88,7 +88,7 @@ public sealed class LifeFishingPanel : ObservableObject
     {
         FishingRead.Offline => Pick("未连接后端", "未連接後端"),
         FishingRead.NotRead => Pick("未读取", "未讀取"),
-        FishingRead.Unsupported => Pick("后端没有提供专注钓鱼", "後端沒有提供專注釣魚"),
+        FishingRead.Unsupported => Pick("后端没有提供专心钓鱼", "後端沒有提供專心釣魚"),
         _ => view.Available ? string.Empty : LifeText.Reason(view.UnavailableReason)
     };
 

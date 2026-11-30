@@ -176,7 +176,8 @@ public static class LifeVisionApplication
             {
                 FrameId = new UInt64String(++frameId),
                 CaptureMilliseconds = captured - started,
-                RecognizeMilliseconds = recognized - captured
+                RecognizeMilliseconds = recognized - captured,
+                Luminance = MeanLuminance(image)
             };
             var payload = JsonSerializer.SerializeToUtf8Bytes(new LifeVisionEvent(observation), ContractJson.Options);
             // 写帧用进程生命周期的令牌：取消请求不能打断写到一半的帧，否则会留下半个帧破坏后续的 cancelled。
@@ -192,6 +193,21 @@ public static class LifeVisionApplication
 
     private static string FailureCode(Exception error, string fallback) =>
         error is WorkerException { Code: var code } && FailureCodes.Contains(code) ? code : fallback;
+
+    /// <summary>整帧平均亮度（0–255）：每隔 8 个像素取一点按 (R+G+B)/3 平均，用于在诊断里区分黑屏与界面没有匹配上。</summary>
+    internal static double MeanLuminance(RgbImage image)
+    {
+        long sum = 0, count = 0;
+        var pixels = image.Pixels;
+        for (var y = 0; y < image.Height; y += 8)
+            for (var x = 0; x < image.Width; x += 8)
+            {
+                var index = (y * image.Width + x) * 3;
+                sum += pixels[index] + pixels[index + 1] + pixels[index + 2];
+                count++;
+            }
+        return count == 0 ? 0 : Math.Round(sum / (3.0 * count), 1);
+    }
 
     private sealed class Watch(WorkerFrame scope, CancellationTokenSource stop)
     {

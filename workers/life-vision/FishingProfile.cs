@@ -35,13 +35,13 @@ internal static class FishingProfile
     public static readonly TemplateSpec Hook = new("fishing_hook", "fishing_hook.png", TransformMode.LightText, 195, false, .93, .90,
         new(613, 354, 648, 389), new(550, 280, 750, 470), "上钩图标");
 
-    /// <summary>“改为专注”弹窗标题。配置键 ui.templates.fishing_mode_confirm。</summary>
+    /// <summary>“改为专心”弹窗标题。配置键 ui.templates.fishing_mode_confirm。</summary>
     public static readonly TemplateSpec FocusedDialog = new("focused_dialog_title", "focused_dialog_title.png", TransformMode.LightText, 200, false, .97, .97,
-        new(582, 693, 697, 725), new(576, 687, 703, 731), "“改为专注”弹窗标题");
+        new(582, 693, 697, 725), new(576, 687, 703, 731), "“改为专心”弹窗标题");
 
-    /// <summary>“改为专注”弹窗标题的用户实采变体。配置键 ui.templates.fishing_mode_confirm_current（anchor_variants.fishing_mode_confirm）。</summary>
+    /// <summary>“改为专心”弹窗标题的用户实采变体。配置键 ui.templates.fishing_mode_confirm_current（anchor_variants.fishing_mode_confirm）。</summary>
     public static readonly TemplateSpec FocusedDialogCurrent = new("focused_dialog_title_current", "focused_dialog_title_current.png", TransformMode.LightText, 200, false, .97, .97,
-        new(582, 689, 695, 718), new(400, 400, 900, 930), "“改为专注”弹窗标题（用户实采变体）");
+        new(582, 689, 695, 718), new(400, 400, 900, 930), "“改为专心”弹窗标题（用户实采变体）");
 
     /// <summary>“改为悠闲”弹窗标题。配置键 ui.templates.fishing_leisure_dialog_title。</summary>
     public static readonly TemplateSpec LeisureDialog = new("fishing_leisure_dialog_title", "fishing_leisure_dialog_title.png", TransformMode.LightText, 200, false, .97, .97,
@@ -68,6 +68,12 @@ internal static class FishingProfile
 
     /// <summary>弹窗确认按钮的期望框。配置键 ui.idle_fishing.controls.confirm_mode。</summary>
     public static readonly PixelBox ConfirmButton = new(729, 852, 775, 877);
+
+    /// <summary>
+    /// 钓鱼模式按钮的圆心与半径（与下坐骑按钮同一位置；1280×960 实采里按钮圆盘为 1087–1151 × 767–831）。
+    /// 悠闲钓鱼时是蓝色底、白色图标的按钮，专心钓鱼时是绿色底、白色图标的按钮（2026-12-01 用户截图）。
+    /// </summary>
+    public const int ModeButtonX = 1119, ModeButtonY = 799, ModeButtonRadius = 32;
 
     /// <summary>弹窗取消按钮的期望框。配置键 ui.templates.fishing_change_cancel.box。</summary>
     public static readonly PixelBox CancelButton = new(484, 852, 577, 877);

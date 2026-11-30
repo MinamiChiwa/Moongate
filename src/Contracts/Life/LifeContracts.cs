@@ -152,7 +152,7 @@ public sealed record LifeTaskUpdateRequest(UInt64String ExpectedRevision, int? C
 public sealed record LifeQueueCommand(string Action, int? ExpectedCostCeiling = null, bool? AutoCollect = null, bool? AutoConfirmRunLimit = null);
 
 /// <summary>
-/// 开始一次原地专注钓鱼。用户先站到可钓位置，工具不选点、不移动到钓鱼点；<see cref="DurationSeconds"/> 为空表示直到用户停止。
+/// 开始一次原地专心钓鱼。用户先站到可钓位置，工具不选点、不移动到钓鱼点；<see cref="DurationSeconds"/> 为空表示直到用户停止。
 /// </summary>
 public sealed record FishingRunRequest(string GameSessionId, UInt64String ExpectedBindingRevision, int? DurationSeconds);
 
@@ -190,12 +190,13 @@ public static class LifeFishingErrors
     public const string LayoutUnsupported = "life.fishing.layoutUnsupported";
     public const string ComponentMissing = "life.fishing.componentMissing";
     public const string RunInactive = "life.fishing.runInactive";
+    public const string ModeNotFocused = "life.fishing.modeNotFocused";
 
     // 钓鱼运行可能以这些输入原因码结束，它们在其他模块里没有登记为公共错误，这里补齐。
     public static IReadOnlyList<ErrorDefinition> Definitions { get; } = Array.AsReadOnly<ErrorDefinition>([
         new(CastPreflightRetryLimit, 409, false), new(DismountNotObserved, 409, false), new(BackpackFull, 409, false),
         new(InterfaceUnrecognized, 409, false), new(HookNotRecognized, 409, false), new(LayoutUnsupported, 422, false),
-        new(ComponentMissing, 422, false), new(RunInactive, 409, false),
+        new(ComponentMissing, 422, false), new(RunInactive, 409, false), new(ModeNotFocused, 409, false),
         new("input.windowMinimized", 409, false), new("input.backgroundUnsupported", 422, false),
         new("input.backgroundSimulation", 422, false), new("input.backgroundUnavailable", 422, false),
         new("input.backgroundDpiVirtualized", 422, false), new("input.backgroundRejected", 409, false),

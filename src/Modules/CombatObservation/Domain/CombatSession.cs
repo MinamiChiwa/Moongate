@@ -268,7 +268,12 @@ public sealed class CombatSession
             frame = CombatFrameNormalization.Normalize(frame);
             if (frame.Generation != local.ObservationGeneration)
             {
-                if (frame.Generation.Value < local.ObservationGeneration.Value) return false;
+                // 代次早于当前本机的帧整帧丢弃；计入拒绝分支（不记缺口），诊断里可见是否有连接以旧代次持续发布。
+                if (frame.Generation.Value < local.ObservationGeneration.Value)
+                {
+                    frameRejections["frame.staleGeneration"] = frameRejections.GetValueOrDefault("frame.staleGeneration") + 1;
+                    return false;
+                }
                 // 切图边界已结束旧分段：新代次只用于等待身份，同一代次只记一次等待原因。
                 var awaiting = awaitingIdentity;
                 var firstOfGeneration = awaitingGeneration != frame.Generation;
@@ -430,7 +435,7 @@ public sealed class CombatSession
         frameRejections[branch] = frameRejections.GetValueOrDefault(branch) + 1;
         MarkGap("frame-invalid", mono, mono, 1);
     }
-    /// <summary>按固定分支累计的帧级拒绝次数（frame.structure、frame.schema、frame.scope、frame.time、frame.late、frame.eventTime）。</summary>
+    /// <summary>按固定分支累计的帧级拒绝次数（frame.structure、frame.schema、frame.scope、frame.time、frame.late、frame.eventTime、frame.staleGeneration）。</summary>
     public IReadOnlyDictionary<string, ulong> FrameRejections { get { lock (gate) return new Dictionary<string, ulong>(frameRejections, StringComparer.Ordinal); } }
     /// <summary>台服切图时游戏更换数据连接；这些原因是分段边界，不表示分段内数据缺失。</summary>
     public static bool ConnectionChange(string? reason) => reason is "combat.streamGap.connectionClosed" or

@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using MabiTool.Contracts;
 using MabiTool.Host.Game;
@@ -12,10 +14,10 @@ namespace MabiTool.Host.Life;
 
 /// <summary>
 /// 钓鱼运行的受理、执行与取消。宿主持有运行：前端刷新或同时打开多个前端不会产生第二个工作流；
-/// 取消、停止与紧急停止先撤销输入，再结束识别进程，最后发布终态。
+/// 取消、停止与紧急停止先撤销输入，再结束识别进程，最后发布终态。能力原因变化与每次运行的结束写进默认诊断（life.fishing.*）。
 /// </summary>
-public sealed class FishingRunOperations(OperationStore operations, ModuleRuntime modules, SystemInfo info, TimeProvider clock,
-    GameControlContext controls, IFishingSessionFactory sessions, FishingRunnerOptions? runnerOptions = null) : BackgroundService
+public sealed partial class FishingRunOperations(OperationStore operations, ModuleRuntime modules, SystemInfo info, TimeProvider clock,
+    GameControlContext controls, IFishingSessionFactory sessions, FishingRunnerOptions? runnerOptions = null, DiagnosticTrace? trace = null) : BackgroundService
 {
     public const int MinimumDurationSeconds = 60;
     public const int MaximumDurationSeconds = 24 * 60 * 60;
@@ -26,6 +28,7 @@ public sealed class FishingRunOperations(OperationStore operations, ModuleRuntim
     private readonly object gate = new();
     private Job? current;
     private volatile bool accepting;
+    private string? reportedCapability;
 
     private sealed class Job(string id, string runId, string owner)
     {
@@ -49,6 +52,7 @@ public sealed class FishingRunOperations(OperationStore operations, ModuleRuntim
     {
         var binding = controls.Bindings.Recent;
         var reason = UnavailableReason(binding);
+        TraceCapability(reason ?? "available", binding);
         return new(controls.Simulation, reason is null ? CapabilityStatus.Available : CapabilityStatus.Unavailable, reason ?? "available",
             ["region:TW", "client:1280x960", "window:not-minimized", "input:background", "component:life-vision"],
             binding?.Session.Id, binding?.Session.GameBuild, clock.GetUtcNow());
@@ -73,6 +77,37 @@ public sealed class FishingRunOperations(OperationStore operations, ModuleRuntim
             return LifeFishingErrors.LayoutUnsupported;
         return controls.Background.Availability();
     }
+
+    /// <summary>能力原因只在变化时写一条（含首次），客户区尺寸用于核对 1280×960 的门槛。</summary>
+    private void TraceCapability(string reason, GameWindowBinding? binding)
+    {
+        if (trace is null || Interlocked.Exchange(ref reportedCapability, reason) == reason) return;
+        var fields = new DiagnosticFields().Value("reason", reason);
+        if (binding is not null) fields.Count("width", binding.Bounds.Width).Count("height", binding.Bounds.Height);
+        trace.Emit(DiagnosticEvents.LifeFishingCapability, fields);
+    }
+
+    /// <summary>运行结束写一条：状态、原因码与结束时的阶段、轮次、计时；取消原因可能是用户输入的文字，只有原因码形态的值才写出。</summary>
+    private void TraceEnded(string operationId, OperationState state, string? stopReason, string? code)
+    {
+        if (trace is null) return;
+        FishingRun? run = null;
+        try { run = operations.FishingRunByOperation(operationId, "owner", true); }
+        catch (Exception error) when (error is OperationException or StorageException) { }
+        var fields = new DiagnosticFields().Value("state", state.ToString().ToLowerInvariant())
+            .Value("stopReason", stopReason is not null && ReasonCode().IsMatch(stopReason) ? stopReason : stopReason is null ? null : "other")
+            .Value("code", code).Value("phase", run?.Phase);
+        if (run is not null)
+        {
+            fields.Count("submitted", run.Rounds.Submitted).Count("reeled", run.Rounds.Reeled).Count("depleted", run.Rounds.DepletedWithoutRebound)
+                .Count("noResponse", run.Rounds.NoResponseRetries).Count("noHookRounds", run.ConsecutiveRoundsWithoutHook)
+                .Value("elapsedSeconds", run.ElapsedSeconds is { } seconds ? Math.Round(seconds).ToString(CultureInfo.InvariantCulture) : null);
+        }
+        trace.Emit(DiagnosticEvents.LifeFishingEnded, fields);
+    }
+
+    [GeneratedRegex("^[a-z][A-Za-z0-9._-]{0,63}$")]
+    private static partial Regex ReasonCode();
 
     private static string UnavailableMessage(string reason) => reason switch
     {
@@ -188,9 +223,10 @@ public sealed class FishingRunOperations(OperationStore operations, ModuleRuntim
                 };
                 try
                 {
+                    var state = job.Stop.IsCancellationRequested ? OperationState.Cancelled : OperationState.Interrupted;
                     await operations.UpdateFishingAsync(job.Id, run => run with { Stop = new(job.StopReason ?? code, true, FishingPoseState.Unconfirmed, clock.GetUtcNow()) },
-                        job.Stop.IsCancellationRequested ? OperationState.Cancelled : OperationState.Interrupted,
-                        job.Stop.IsCancellationRequested ? null : Problem(code, "钓鱼运行中断", job.Id));
+                        state, job.Stop.IsCancellationRequested ? null : Problem(code, "钓鱼运行中断", job.Id));
+                    TraceEnded(job.Id, state, job.StopReason ?? code, code);
                 }
                 catch { accepting = false; queue.Writer.TryComplete(); }
             }
@@ -209,6 +245,7 @@ public sealed class FishingRunOperations(OperationStore operations, ModuleRuntim
         {
             await operations.UpdateFishingAsync(job.Id, run => run with { Stop = new(job.StopReason ?? "cancelled", true, FishingPoseState.Unconfirmed, clock.GetUtcNow()) },
                 OperationState.Cancelled);
+            TraceEnded(job.Id, OperationState.Cancelled, job.StopReason ?? "cancelled", null);
             return;
         }
         var run = operations.FishingRunByOperation(job.Id, "owner", true);
@@ -277,6 +314,14 @@ public sealed class FishingRunOperations(OperationStore operations, ModuleRuntim
             ? Problem(code, state == OperationState.Failed ? "钓鱼运行失败" : "钓鱼运行中断", job.Id) : null;
         var effect = outcome.EffectUnknown ? EffectStatus.Unknown : outcome.InputDispatched ? EffectStatus.InputDispatched : EffectStatus.None;
         await operations.UpdateFishingAsync(job.Id, run => Apply(run, outcome.Final) with { Stop = stop }, state, problem, effect);
+        TraceEnded(job.Id, state, stopReason, problem?.Code);
+        if (trace is not null && outcome.Vision is { } vision)
+        {
+            static string? Number(double? value) => value?.ToString(CultureInfo.InvariantCulture);
+            trace.Emit(DiagnosticEvents.LifeFishingVision, new DiagnosticFields().Count("frames", vision.Frames).Count("sceneFrames", vision.SceneFrames)
+                .Count("unknownFrames", vision.UnknownFrames).Count("dialogFrames", vision.DialogFrames).Count("mountedFrames", vision.MountedFrames)
+                .Value("luminance", Number(vision.MeanLuminance)).Value("captureMs", Number(vision.MeanCaptureMilliseconds)).Value("firstFrameMs", Number(vision.FirstFrameMilliseconds)));
+        }
     }
 
     private static ApiProblem Problem(string code, string title, string traceId) =>

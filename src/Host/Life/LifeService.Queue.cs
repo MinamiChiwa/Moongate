@@ -10,7 +10,7 @@ namespace MabiTool.Host.Life;
 // 所有修改在 gate 内完成并递增队列修订、保存快照；执行由 LifeService.Runner 的后台循环进行。
 public sealed partial class LifeService
 {
-    public const int QueueCapacity = 100, HistoryCapacity = 30, ResultsPerTask = 8;
+    public const int QueueCapacity = 999, HistoryCapacity = 30, ResultsPerTask = 8;
     private static readonly TimeSpan ReceiptLifetime = TimeSpan.FromMinutes(10);
     private const int MaximumReceipts = 256;
 
@@ -36,14 +36,17 @@ public sealed partial class LifeService
         public string? CostText;
         /// <summary>队列运行中这项加工的设施槽位已满，等空出后再排；队列停下时清除，不持久保存。</summary>
         public bool WaitingSlot;
+        /// <summary>制作每次调用的次数上限：缺省 10，游戏以 invalid_count 给出更小的 maxCount 后改用它；不持久保存。</summary>
+        public int CraftBatch = CraftPerCall;
 
         /// <summary>
-        /// 剩余要发出的命令次数（花费上限与确认按它计算）：采集按剩余数量 ÷ 每次目标 10 个向上取整（实得多于 10 个时实际次数更少），
-        /// 加工每项一次，制作与领取一次。
+        /// 剩余要发出的命令次数（花费上限与确认按它计算，与桌面端相同）：采集按剩余数量 ÷ 每次目标 10 个向上取整（实得多于 10 个时实际次数更少），
+        /// 制作按剩余次数 ÷ 每次 10 次向上取整，加工每项一次，领取一次。
         /// </summary>
         public int RemainingCalls => Kind switch
         {
-            "craft" or "collect" => Done >= Count ? 0 : 1,
+            "collect" => Done >= Count ? 0 : 1,
+            "craft" => CraftCalls(Count - Done),
             "gather" => GatherCalls(Count - Done),
             _ => Math.Max(0, Count - Done)
         };
@@ -105,12 +108,16 @@ public sealed partial class LifeService
     /// <summary>采集剩余 <paramref name="remaining"/> 个时估算的命令次数（每次以 10 个为目标）。</summary>
     private static int GatherCalls(int remaining) => remaining <= 0 ? 0 : (int)(((long)remaining + GatherPerCall - 1) / GatherPerCall);
 
+    /// <summary>制作剩余 <paramref name="remaining"/> 次时的命令次数（每次至多 10 次）。</summary>
+    private static int CraftCalls(int remaining) => remaining <= 0 ? 0 : (int)(((long)remaining + CraftPerCall - 1) / CraftPerCall);
+
     // 旧版单项接口的字段按“轮”描述：采集每轮 10 个，由目标数量与已采集数量换算（完成时已完成轮数等于总轮数）。
     private static LifeAction Describe(QueueTask task, LifeActionPhase phase)
     {
         var (rounds, done) = task.Kind switch
         {
-            "craft" or "collect" => (1, task.Done >= task.Count ? 1 : 0),
+            "collect" => (1, task.Done >= task.Count ? 1 : 0),
+            "craft" => (CraftCalls(task.Count), task.Done >= task.Count ? CraftCalls(task.Count) : task.Done / CraftPerCall),
             "gather" => (GatherCalls(task.Count), task.Done >= task.Count ? GatherCalls(task.Count) : task.Done / GatherPerCall),
             _ => (task.Count, task.Done)
         };
@@ -204,7 +211,7 @@ public sealed partial class LifeService
     {
         var (clientState, clientReason, tables) = client.Current();
         if (kind == "gather" && (knownFishing.Contains(name!) || LifeClassifier.Gather(clientState, clientReason, tables, name!).Fishing))
-            throw new OperationException("life.fishingNotSupported", "钓鱼请使用专注钓鱼");
+            throw new OperationException("life.fishingNotSupported", "钓鱼请使用专心钓鱼");
         var place = kind switch
         {
             "alter" => facility ?? LifeClassifier.Alter(clientState, clientReason, tables, name!).Group,
