@@ -12,13 +12,14 @@ public sealed class CombatNameCatalogTests
         // 偏移 0 为空字符串，供不关心的文本列引用。
         private readonly MemoryStream text = Seeded();
         private static MemoryStream Seeded() { var value = new MemoryStream(); value.WriteByte(0); return value; }
-        private readonly List<(string Name, uint[] Ids, byte[][] Rows)> tables = [];
+        private readonly List<(string Name, uint[] Ids, byte[][] Rows, byte[]? Block)> tables = [];
         public uint Text(string value)
         {
             var offset = (uint)text.Position; var bytes = Encoding.UTF8.GetBytes(value);
             text.WriteByte((byte)bytes.Length); text.Write(bytes); text.WriteByte(0); return offset;
         }
-        public void Table(string name, uint[] ids, byte[][] rows) => tables.Add((name, ids, rows));
+        /// <summary>键块缺省为每行 4 字节 Id；<paramref name="block"/> 给出时按原样写入（Dungeon 这类多列键块）。</summary>
+        public void Table(string name, uint[] ids, byte[][] rows, byte[]? block = null) => tables.Add((name, ids, rows, block));
         public (byte[] Meta, byte[] Text, byte[] Data) Build()
         {
             var meta = new List<byte>(); var data = new List<byte>();
@@ -26,11 +27,14 @@ public sealed class CombatNameCatalogTests
             var names = tables.Select(table => Text(table.Name)).ToArray();
             for (var i = 0; i < tables.Count; i++)
             {
-                Var(meta, names[i]); Var(meta, 1); Var(meta, (uint)tables[i].Ids.Length); Var(meta, (uint)tables[i].Ids.Length * 4);
+                Var(meta, names[i]); Var(meta, 1); Var(meta, (uint)tables[i].Ids.Length);
+                Var(meta, (uint)(tables[i].Block?.Length ?? tables[i].Ids.Length * 4));
                 Var(meta, (uint)tables[i].Rows.Sum(row => row.Length));
             }
             foreach (var table in tables) foreach (var row in table.Rows) { Var(meta, (uint)row.Length); data.AddRange(row); }
-            foreach (var table in tables) foreach (var id in table.Ids) meta.AddRange(BitConverter.GetBytes(id));
+            foreach (var table in tables)
+                if (table.Block is { } block) meta.AddRange(block);
+                else foreach (var id in table.Ids) meta.AddRange(BitConverter.GetBytes(id));
             return (meta.ToArray(), text.ToArray(), data.ToArray());
         }
     }
@@ -143,7 +147,16 @@ public sealed class CombatNameCatalogTests
         fields["GimmickActorState"] = ["Id", "DisplayName"]; fields["GimmickActor"] = [.. ClientCombatNameCatalog.GimmickColumns, "StateOverrideWhenDeactivate"];
         fields["Raid"] = ClientCombatNameCatalog.RaidColumns; fields["RaidGroup"] = ["Id", "DisplayName"];
         fields["BattleZone"] = ClientCombatNameCatalog.BattleZoneColumns; fields["BattleZoneGroup"] = ["Index", "Id", "DisplayName"];
+        // 副本：Dungeon 键块为 Id、DungeonGroup、三个枚举文本偏移、两个 int32 与等于 Id 的 ChannelSheetData；行正文为 HideOnUI、层名、关卡名。
+        var dungeonKeys = new List<byte>();
+        dungeonKeys.AddRange(BitConverter.GetBytes(DungeonId)); dungeonKeys.AddRange(BitConverter.GetBytes(DungeonGroupId));
+        dungeonKeys.AddRange(new byte[5]); dungeonKeys.AddRange(BitConverter.GetBytes(DungeonId));
+        sheets.Table("Dungeon", [DungeonId], [[0, .. Row(sheets.Text("2層"), sheets.Text("2層3區"))]], dungeonKeys.ToArray());
+        sheets.Table("DungeonGroup", [DungeonGroupId], [Row(sheets.Text("瑪斯地下城"))]);
+        fields["Dungeon"] = ClientCombatNameCatalog.DungeonColumns; fields["DungeonGroup"] = ["Id", "FullDisplayName"];
     }
+
+    private const uint DungeonId = 1234567, DungeonGroupId = 7654321;
 
     [Fact]
     public void OtherActorTypesAndEmptyMonsterNamesResolveFromTheirTables()
@@ -171,6 +184,8 @@ public sealed class CombatNameCatalogTests
         var names = ClientCombatNameCatalog.Decode(meta, text, data, fields, "fixture");
         Assert.Empty(names.Unsupported);
         Assert.Equal("愛麗沙", names.Actors!["npc"][3477078042]); Assert.Equal("艾爾達", names.Actors["npc-companion"][1653633150]);
+        // 副本关卡名为“组名·关卡名”：组名取 DungeonGroup 的 FullDisplayName，不用行里的层名。
+        Assert.Equal("瑪斯地下城·2層3區", names.Dungeons![DungeonId]);
         Assert.Equal("羊", names.Actors["pet"][1092954967]); Assert.Equal("陰影", names.Actors["summoned-automaton"][1201808552]);
         Assert.Equal("柱子", names.Actors["gimmick"][865690504]);
         Assert.Equal([zoneSub, nameless, raidBoss], names.EmptyMonsters!.Order());

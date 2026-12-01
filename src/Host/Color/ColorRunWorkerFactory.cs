@@ -101,13 +101,15 @@ public sealed class ColorRunWorkerFactory(ColorWorkerOptions options, GameSessio
         GameInteractionSession? interaction = null;
         ColorWorkerSession? worker = null;
         ColorWorkerPool.Rental? rental = null;
+        IDisposable? folderLease = null;
         var effects = new ColorInputEvidence();
         try
         {
             interaction = new(Input, Leases, binding, lease, capture, TimeSpan.FromMinutes(5));
             port = new(interaction, run.Id, lease.FencingToken.ToString(), options.AssetRoot,
                 allowProcessRead && run.RulesSnapshot.Strategy.KnownValue == ColorStrategy.Precise);
-            // 本次运行目录已建好、是最新的一个：连同它只留最近三次。
+            folderLease = ColorRunFolders.Use(Path.Combine(options.AssetRoot, run.Id));
+            // 本次运行目录已建好、是最新的一个：连同它只留最近三次且不超出临时文件预算。
             ColorRunFolders.Prune(options.AssetRoot);
             var ownedPort = port;
             using var stopInput = ct.Register(ownedPort.AbortInput);
@@ -126,10 +128,11 @@ public sealed class ColorRunWorkerFactory(ColorWorkerOptions options, GameSessio
                 });
             rental.Call = call;
             return new(worker, call, port, lease.FencingToken,
-                new(providerId, "1.0", binding.Session.Region, binding.Session.GameBuild), effects, rental);
+                new(providerId, "1.0", binding.Session.Region, binding.Session.GameBuild), effects, rental, folderLease);
         }
         catch
         {
+            folderLease?.Dispose();
             try { if (port is not null) port.Dispose(); else if (interaction is not null) interaction.Dispose(); else Leases.Release(lease.Id); }
             finally { if (rental is not null) await rental.DisposeAsync(); }
             throw;
@@ -146,7 +149,8 @@ public sealed class ColorRunWorkerFactory(ColorWorkerOptions options, GameSessio
 
 [SupportedOSPlatform("windows")]
 public sealed class ActiveColorWorker(ColorWorkerSession worker, WorkerCall call, ColorGamePort port,
-    UInt64String generation, ObservationSource source, ColorInputEvidence effects, ColorWorkerPool.Rental? rental = null) : IAsyncDisposable
+    UInt64String generation, ObservationSource source, ColorInputEvidence effects, ColorWorkerPool.Rental? rental = null,
+    IDisposable? folderLease = null) : IAsyncDisposable
 {
     public ColorWorkerSession Worker { get; } = worker;
     public WorkerCall Call { get; } = call;
@@ -157,7 +161,11 @@ public sealed class ActiveColorWorker(ColorWorkerSession worker, WorkerCall call
     public async ValueTask DisposeAsync()
     {
         try { port.Dispose(); }
-        finally { if (rental is not null) await rental.DisposeAsync(); else await Worker.DisposeAsync(); }
+        finally
+        {
+            folderLease?.Dispose();
+            if (rental is not null) await rental.DisposeAsync(); else await Worker.DisposeAsync();
+        }
     }
 }
 

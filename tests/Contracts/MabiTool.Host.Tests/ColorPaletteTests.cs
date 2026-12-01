@@ -49,6 +49,30 @@ public sealed class ColorPaletteTests
     }
 
     [Fact]
+    public void ColorRunFoldersEnforceByteBudgetWithinThreeMostRecentRuns()
+    {
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "MabiTool.slnx"))) repository = repository.Parent;
+        var root = Path.Combine(repository!.FullName, "artifacts", "tmp", "color-budget-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var start = new DateTime(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc);
+            var runs = Enumerable.Range(0, 3).Select(index =>
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N")));
+                File.WriteAllBytes(Path.Combine(folder.FullName, "frame.bin"), new byte[1000]);
+                folder.CreationTimeUtc = start.AddHours(index);
+                return folder.FullName;
+            }).ToArray();
+            // 最近三个目录各 1000 字节；预算 2500 字节时最旧的目录被删除，只留最近两个。
+            Assert.Equal(1, ColorRunFolders.Prune(root, maxBytes: 2500));
+            Assert.False(Directory.Exists(runs[0]));
+            Assert.True(Directory.Exists(runs[1]) && Directory.Exists(runs[2]));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task HttpPaletteUsesWorkerCachesPngAssetsAndAllowsReadOnlyDownload()
     {
         var repository = new DirectoryInfo(AppContext.BaseDirectory);

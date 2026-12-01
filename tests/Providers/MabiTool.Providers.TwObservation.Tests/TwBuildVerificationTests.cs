@@ -49,6 +49,11 @@ public sealed class TwBuildVerificationTests
         Assert.Equal(new TwCapabilityCheck(false, TwBuildVerification.IdentityUnavailable), identity.Music);
         Assert.Equal(new TwCapabilityCheck(false, TwBuildVerification.IdentityUnavailable), identity.Combat);
         Assert.True(identity.CaptureUsable);
+
+        // 副本房间信号缺协议只停用副本房间，战斗与血量照常。
+        var door = TwBuildVerification.Verify(Build, Facts(baseline => baseline["protocols"]!.AsObject().Remove("REPLICATION_DoorState_SetState_REPL")));
+        Assert.Equal((true, true), (door.Combat.Enabled, door.Health.Enabled));
+        Assert.Equal(new TwCapabilityCheck(false, TwBuildVerification.ProtocolChanged), door.Dungeon);
     }
 
     /// <summary>
@@ -65,7 +70,7 @@ public sealed class TwBuildVerificationTests
             protocols["CHANNEL_ShowDamageFloater_NTF"] = 21198; protocols["REPLICATION_InstrumentPlayer_PlayInstrument_REPL"] = 170700;
             protocols["REPLICATION_InstrumentPlayer_Stop_REPL"] = 170701; protocols["REPLICATION_MainTarget_SetTarget_REPL"] = 170736;
         }));
-        Assert.Equal((true, true, true, true), (verdict.Identity.Enabled, verdict.Music.Enabled, verdict.Combat.Enabled, verdict.Health.Enabled));
+        Assert.Equal((true, true, true, true, true), (verdict.Identity.Enabled, verdict.Music.Enabled, verdict.Combat.Enabled, verdict.Health.Enabled, verdict.Dungeon.Enabled));
         var translation = verdict.ProtocolTranslation;
         Assert.Equal(6, translation.Map.Count);
         Assert.Equal((Tw20261110CombatProtocol.HealCasted, Tw20261110CombatProtocol.HealReceived, Tw20261110CombatProtocol.DamageFloater),
@@ -84,7 +89,7 @@ public sealed class TwBuildVerificationTests
             var hashes = new TwClientHashes(new string('a', 64), new string('b', 64), new string('c', 64));
             TwBuildVerdictCache.Write(root, hashes, verdict);
             var cached = TwBuildVerdictCache.Read(root, hashes)!;
-            Assert.True(cached.Combat.Enabled);
+            Assert.True(cached.Combat.Enabled); Assert.True(cached.Dungeon.Enabled);
             Assert.Equal(translation.Map.OrderBy(pair => pair.Key), cached.ProtocolTranslation.Map.OrderBy(pair => pair.Key));
             Assert.Equal(-1, cached.ProtocolTranslation.ToBaseline(21196));
         }

@@ -16,6 +16,7 @@ public sealed partial class MiniWindow : Window
         UiMotion.Attach(this);
         AddHandler(PointerPressedEvent, OnCaptionPressed, RoutingStrategies.Bubble);
         FocusRelease.Attach(this);
+        SnapFrame.Attach(this);
         Opened += (_, _) =>
         {
             // 默认高度高于屏幕工作区时缩到工作区内。
@@ -44,8 +45,7 @@ public sealed partial class MiniWindow : Window
 
     private void OnResizePressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Control { Tag: string edge } && Enum.TryParse<WindowEdge>(edge, out var windowEdge)
-            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            BeginResizeDrag(windowEdge, e);
+        if (sender is Control { Tag: string edge } && Enum.TryParse<WindowEdge>(edge, out var windowEdge))
+            SnapFrame.BeginResize(this, windowEdge, e);
     }
 }

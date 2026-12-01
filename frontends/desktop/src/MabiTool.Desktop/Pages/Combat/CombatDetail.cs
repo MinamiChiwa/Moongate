@@ -76,6 +76,8 @@ public sealed partial class CombatPageModel
         if (recordId is { } id) backend.SetCombatRecordOpen(id, open);
         else backend.SetCombatDetailOpen(open);
         RefreshDetail();
+        // “房间耗时”表里进行中的房间按时钟重算，只在窗口打开期间。
+        UpdateClock();
     }
 
     // ---- 记录明细窗口：标题、不完整标记与只有摘要时的说明 ----
@@ -118,7 +120,11 @@ public sealed partial class CombatPageModel
     public string TimelineNote => Timeline.Unavailable ?? (Timeline.Loading ? UiText.Pick("正在读取时间线…", "正在讀取時間線…") : string.Empty);
     public bool HasTimelineNote => TimelineNote.Length > 0;
     public string TimelinePeak => Timeline.Available
-        ? UiText.Pick($"峰值 {Math.Round(Timeline.Dps.Max()):N0}", $"峰值 {Math.Round(Timeline.Dps.Max()):N0}") : string.Empty;
+        ? UiText.Pick(
+            $"峰值 {CombatNumberFormat.Format(Math.Round(Timeline.Dps.Max()).ToString("N0", System.Globalization.CultureInfo.InvariantCulture))}",
+            $"峰值 {CombatNumberFormat.Format(Math.Round(Timeline.Dps.Max()).ToString("N0", System.Globalization.CultureInfo.InvariantCulture))}")
+        : string.Empty;
+    public IReadOnlyList<string> TimelineTips => Timeline.Tips.Select(CombatNumberFormat.Format).ToList();
     public string TimelineSpan => Timeline.Available ? Timeline.SpanText : string.Empty;
     public string HealingCurveNote => UiText.Pick("后端时间线分桶只含伤害，HPS 曲线暂不提供", "後端時間線分桶只含傷害，HPS 曲線暫不提供");
 
@@ -144,7 +150,7 @@ public sealed partial class CombatPageModel
     private void SyncBars()
     {
         static IReadOnlyList<BarItem> Rank(IReadOnlyList<DamageRow> rows, string? highlight) => rows.Take(12)
-            .Select(row => new BarItem(row.Name, $"{row.Damage} · {row.Share}", row.ShareRatio, row.Name == highlight, row.Tip)).ToList();
+            .Select(row => new BarItem(row.Name, $"{CombatNumberFormat.Format(row.Damage)} · {row.Share}", row.ShareRatio, row.Name == highlight, row.Tip)).ToList();
         SkillBars.Sync(Rank(Data.Skills, highlighted));
         TargetBars.Sync(Rank(Data.Targets, highlighted));
         TagBars.Sync([.. Data.Coverage.Concat(Data.Traits ?? []).Select(tile => new BarItem(tile.Name, tile.Percent, tile.Ratio, false, tile.Note, tile.Icon))]);

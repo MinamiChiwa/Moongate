@@ -9,8 +9,9 @@ namespace MabiTool.Infrastructure;
 
 public sealed class StorageControlStore(SqliteStore database, PathService paths,
     IReadOnlyList<IStorageMaintenanceParticipant> participants, string epoch, TimeProvider? timeProvider = null,
-    Func<IReadOnlyDictionary<string, long>>? quotaProvider = null)
+    Func<IReadOnlyDictionary<string, long>>? quotaProvider = null, long totalBudgetBytes = StorageControlStore.DefaultTotalBudgetBytes)
 {
+    public const long DefaultTotalBudgetBytes = 100L * 1024 * 1024;
     public static DatabaseMigration Migration { get; } = new("platform-storage-control", 1, """
         CREATE TABLE platform_storage_state(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT NOT NULL,fingerprint TEXT NOT NULL) STRICT;
         CREATE TABLE platform_storage_plans(id TEXT PRIMARY KEY,owner TEXT NOT NULL,epoch TEXT NOT NULL,
@@ -22,14 +23,26 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
         """);
     public const int MaximumPlans = 32, MaximumCandidates = 1000, MaximumKeys = 1000;
     public static readonly TimeSpan PlanLifetime = TimeSpan.FromMinutes(15);
-    private static readonly string[] CleanupCategories = ["cache", "logs", "diagnostics", "temporary", "backups", "orphans"];
+    private static readonly string[] CleanupCategories =
+        ["cache", "logs", "diagnostics", "temporary", "backups", "orphans", "combat-records", "updates"];
+    private static readonly string[] TotalBudgetCategories =
+        ["database", "backups", "diagnostics", "logs", "cache", "temporary", "recovery", "updates"];
+    private static readonly string[] CascadeOrder =
+        ["temporary", "cache", "diagnostics", "logs", "combat-records"];
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim gate = new(1, 1);
     private sealed record FixedCandidate(string Id, string Participant, StorageManagedItem Item);
-    private sealed record SavedPayload(long CreatedTimestamp, IReadOnlyList<FixedCandidate> Candidates);
+    private sealed record SavedPayload(long CreatedTimestamp, IReadOnlyList<FixedCandidate> Candidates,
+        bool All = false, IReadOnlyList<string>? SelectedCategories = null);
     private sealed record LocatedItem(string Participant, StorageManagedItem Item);
     private IReadOnlyDictionary<string, long> Quotas => quotaProvider?.Invoke() ?? new Dictionary<string, long>
-    { ["cache"] = 512L * 1024 * 1024, ["logs"] = 50L * 1024 * 1024, ["diagnostics"] = 1024L * 1024 * 1024 };
+    {
+        ["cache"] = 16L * 1024 * 1024,
+        ["temporary"] = 16L * 1024 * 1024,
+        ["logs"] = 8L * 1024 * 1024,
+        ["diagnostics"] = 16L * 1024 * 1024,
+        ["combat-records"] = 30L * 1024 * 1024
+    };
     public static string ETag(StorageCleanupPlan plan) => "\"storage-cleanup-" + plan.Id + "-" + plan.Revision + "\"";
 
     public async Task<StorageUsageSnapshot> UsageAsync(CancellationToken ct = default)
@@ -45,7 +58,17 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
                     new((ulong)group.Where(x => x.Item.ProtectionReasons.Count > 0).Sum(x => x.Item.Bytes)),
                     quotas.TryGetValue(group.Key.Category, out var limit) ? new UInt64String((ulong)limit) : null,
                     quotas.ContainsKey(group.Key.Category) && categories[group.Key.Category] > quotas[group.Key.Category],
-                    group.SelectMany(x => x.Item.ProtectionReasons).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray())).ToArray();
+                    group.SelectMany(x => x.Item.ProtectionReasons).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray())).ToList();
+            var presentCategories = rows.Select(x => x.Category).ToHashSet(StringComparer.Ordinal);
+            foreach (var (knownCategory, knownModule) in participants.SelectMany(x => x.KnownCategories).Distinct())
+            {
+                if (!presentCategories.Add(knownCategory)) continue;
+                rows.Add(new(knownCategory, knownModule, new(0), new(0),
+                    quotas.TryGetValue(knownCategory, out var limit) ? new UInt64String((ulong)limit) : null,
+                    false, []));
+            }
+            var orderedRows = rows.OrderBy(x => x.Category, StringComparer.Ordinal).ThenBy(x => x.Module, StringComparer.Ordinal).ToArray();
+            var totalBytes = ComputeTotalBytes(items);
             var fingerprint = Hash(items.OrderBy(x => x.Participant, StringComparer.Ordinal).ThenBy(x => x.Item.Key, StringComparer.Ordinal));
             var revision = await database.WriteAsync(tx =>
             {
@@ -57,14 +80,16 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
                     ("$revision", next.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("$fingerprint", fingerprint));
                 return new UInt64String(next);
             }, ct);
-            return new(revision, clock.GetUtcNow(), rows, database.Space.Snapshot([paths.DataRoot, .. participants.SelectMany(x => x.VolumeRoots)]));
+            return new(revision, clock.GetUtcNow(), orderedRows, database.Space.Snapshot([paths.DataRoot, .. participants.SelectMany(x => x.VolumeRoots)]),
+                new((ulong)totalBytes), new((ulong)totalBudgetBytes), paths.DataRoot);
         }
         finally { gate.Release(); }
     }
 
     public async Task<StorageCleanupPlan> PreviewAsync(string owner, StorageCleanupRequest request, string? key, CancellationToken ct = default)
     {
-        Key(key); var selected = Categories(request); var hash = Hash(selected);
+        Key(key); var selected = Categories(request); var cleanAll = request.All == true;
+        var hash = Hash(new { selected, cleanAll });
         await gate.WaitAsync(ct);
         try
         {
@@ -73,9 +98,11 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
             if ((long)database.ReadScalar("SELECT count(*) FROM platform_storage_plans WHERE state='planned' AND epoch=$epoch AND expires>$now",
                 ("$epoch", epoch), ("$now", clock.GetUtcNow().ToUnixTimeMilliseconds()))! >= MaximumPlans)
                 throw new OperationException("resource.capacityExceeded", "清理计划数量达到上限");
-            var all = await InspectAsync(ct); var eligible = SelectEligible(all, Quotas);
+            var all = await InspectAsync(ct);
+            var selectedSet = selected.ToHashSet(StringComparer.Ordinal);
+            var eligible = SelectEligible(all, Quotas, totalBudgetBytes, cleanAll, cleanAll ? selectedSet : null);
             var candidates = new List<FixedCandidate>(); var blocked = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var item in eligible.Where(x => selected.Contains(x.Item.Category, StringComparer.Ordinal)).Take(MaximumCandidates))
+            foreach (var item in eligible.Where(x => selectedSet.Contains(x.Item.Category)).Take(MaximumCandidates))
             {
                 try
                 {
@@ -84,15 +111,20 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
                 }
                 catch (IOException error) when (error is not StorageException) { blocked.Add("fileInUse"); }
             }
-            if (eligible.Count(x => selected.Contains(x.Item.Category, StringComparer.Ordinal)) > MaximumCandidates) blocked.Add("candidateCapacity");
-            foreach (var category in all.GroupBy(x => x.Item.Category, StringComparer.Ordinal))
-                if (Quotas.TryGetValue(category.Key, out var budget) && category.Sum(x => x.Item.Bytes) > budget &&
-                    !eligible.Any(x => x.Item.Category == category.Key)) blocked.Add(category.Key + ":protectedBudget");
+            if (eligible.Count(x => selectedSet.Contains(x.Item.Category)) > MaximumCandidates) blocked.Add("candidateCapacity");
+            if (!cleanAll)
+            {
+                foreach (var category in all.GroupBy(x => x.Item.Category, StringComparer.Ordinal))
+                    if (Quotas.TryGetValue(category.Key, out var budget) && category.Sum(x => x.Item.Bytes) > budget &&
+                        !eligible.Any(x => x.Item.Category == category.Key)) blocked.Add(category.Key + ":protectedBudget");
+                var eligibleKeys = eligible.Select(x => (x.Participant, x.Item.Key)).ToHashSet();
+                if (ComputeProjectedTotalBytes(all, eligibleKeys) > totalBudgetBytes) blocked.Add("total:protectedBudget");
+            }
             var now = clock.GetUtcNow(); var id = Guid.NewGuid().ToString("N");
             var plan = new StorageCleanupPlan(id, owner, new(1), now, now + PlanLifetime,
                 candidates.Select(x => new StorageCleanupCandidate(x.Id, x.Item.Category, x.Item.Module, new((ulong)x.Item.Bytes), x.Item.CleanupReason)).ToArray(),
                 new((ulong)all.Where(x => x.Item.ProtectionReasons.Count > 0).Sum(x => x.Item.Bytes)), blocked.Order(StringComparer.Ordinal).ToArray());
-            var encoded = Encode(plan); var payload = Encode(new SavedPayload(clock.GetTimestamp(), candidates));
+            var encoded = Encode(plan); var payload = Encode(new SavedPayload(clock.GetTimestamp(), candidates, cleanAll, selected));
             await database.WriteAsync(tx =>
             {
                 RequireKeyCapacity(tx);
@@ -111,7 +143,7 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
     public async Task<bool> CleanupNeededAsync(CancellationToken ct = default)
     {
         await gate.WaitAsync(ct);
-        try { return SelectEligible(await InspectAsync(ct), Quotas).Count > 0; }
+        try { return SelectEligible(await InspectAsync(ct), Quotas, totalBudgetBytes, all: false).Count > 0; }
         finally { gate.Release(); }
     }
     public StorageCleanupResult Result(string id, string owner)
@@ -138,7 +170,9 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
             using var maintenance = database.Activities.TryEnterMaintenance("storage-cleanup:" + id)
                 ?? throw new OperationException("resource.busy", "活动任务仍在使用存储，请在活动结束后执行清理",
                     new Dictionary<string, JsonElement> { ["activities"] = JsonSerializer.SerializeToElement(database.Activities.Snapshot(), ContractJson.Options) });
-            var fresh = await InspectAsync(ct); var currentEligible = SelectEligible(fresh, Quotas)
+            var fresh = await InspectAsync(ct);
+            var selectedSet = payload.SelectedCategories?.ToHashSet(StringComparer.Ordinal);
+            var currentEligible = SelectEligible(fresh, Quotas, totalBudgetBytes, payload.All, payload.All ? selectedSet : null)
                 .ToDictionary(x => (x.Participant, x.Item.Key));
             var current = fresh.ToDictionary(x => (x.Participant, x.Item.Key));
             var executing = plan with { Revision = new(2), State = "executing" };
@@ -150,7 +184,7 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
                 SaveKey(tx, owner, "execute", key!, hash, id, null);
                 return 0;
             }, ct);
-            var results = new List<StorageCleanupItemResult>(); var state = "completed";
+            var results = new List<StorageCleanupItemResult>(); var state = "completed"; var reclaimedDatabase = false;
             try
             {
                 foreach (var candidate in payload.Candidates)
@@ -165,6 +199,7 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
                     {
                         await ProgressAsync(id, new(candidate.Id, "pending", new(0), null), maintenance);
                         var deleted = await Participant(candidate.Participant).DeleteAsync(candidate.Item, maintenance, ct);
+                        if (deleted.Deleted && candidate.Item.Category is "combat-records" or "diagnostics" or "backups") reclaimedDatabase = true;
                         result = new(candidate.Id, deleted.Deleted ? "removed" : "skipped", new((ulong)deleted.ReclaimedBytes), deleted.Reason);
                     }
                     results.Add(result); await ProgressAsync(id, result, maintenance);
@@ -177,6 +212,9 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
                 var reason = error is StorageException storage ? storage.Code : error is OperationException operation ? operation.Code : "storage.unavailable";
                 FillRemaining(payload, results, reason);
             }
+            if (reclaimedDatabase)
+                try { await database.ReclaimFreePagesAsync(maintenance, CancellationToken.None); }
+                catch (Exception error) when (error is StorageException or OperationException or Microsoft.Data.Sqlite.SqliteException) { }
             FillRemaining(payload, results, state == "cancelled" ? "cancelled" : "notAttempted");
             var completed = new StorageCleanupResult(id, new(3), clock.GetUtcNow(), new(results.Aggregate(0UL, (sum, item) => checked(sum + item.ReclaimedBytes.Value))), results, state);
             await FinishAsync(executing, completed, maintenance);
@@ -252,17 +290,84 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
         }
         return result;
     }
-    private static IReadOnlyList<LocatedItem> SelectEligible(IReadOnlyList<LocatedItem> items, IReadOnlyDictionary<string, long> quotas)
+    private static long ComputeTotalBytes(IReadOnlyList<LocatedItem> items) =>
+        ComputeProjectedTotalBytes(items, null);
+
+    private static long ComputeProjectedTotalBytes(IReadOnlyList<LocatedItem> items, IReadOnlySet<(string Participant, string Key)>? excluding)
     {
+        var hasDatabase = items.Any(x => x.Item.Category == "database");
+        long total = 0;
+        foreach (var item in items)
+        {
+            if (excluding is not null && excluding.Contains((item.Participant, item.Item.Key))) continue;
+            var cat = item.Item.Category;
+            if (TotalBudgetCategories.Contains(cat, StringComparer.Ordinal) || (!hasDatabase && cat == "combat-records"))
+                total += item.Item.Bytes;
+        }
+        return total;
+    }
+
+    private static IReadOnlyList<LocatedItem> SelectEligible(IReadOnlyList<LocatedItem> items, IReadOnlyDictionary<string, long> quotas,
+        long totalBudget, bool all, IReadOnlySet<string>? requestedCategories = null)
+    {
+        if (all)
+        {
+            return items.Where(x => CleanupCategories.Contains(x.Item.Category, StringComparer.Ordinal) &&
+                    (requestedCategories is null || requestedCategories.Contains(x.Item.Category)) &&
+                    x.Item.ProtectionReasons.Count == 0)
+                .OrderBy(x => x.Item.Category, StringComparer.Ordinal)
+                .ThenBy(x => x.Item.LastUsedAt)
+                .ThenBy(x => x.Item.Key, StringComparer.Ordinal)
+                .ToArray();
+        }
         var selected = new List<LocatedItem>();
+        var selectedKeys = new HashSet<(string Participant, string Key)>();
         foreach (var category in items.GroupBy(x => x.Item.Category, StringComparer.Ordinal))
         {
+            if (!CleanupCategories.Contains(category.Key, StringComparer.Ordinal)) continue;
             var remaining = category.Sum(x => x.Item.Bytes);
-            foreach (var item in category.OrderBy(x => x.Item.LastUsedAt).ThenBy(x => x.Item.Key, StringComparer.Ordinal))
+            var ordered = category.OrderBy(x => x.Item.LastUsedAt).ThenBy(x => x.Item.Key, StringComparer.Ordinal).ToArray();
+            if (category.Key == "temporary")
             {
-                if (!item.Item.Eligible || item.Item.ProtectionReasons.Count > 0 || !CleanupCategories.Contains(item.Item.Category, StringComparer.Ordinal)) continue;
+                foreach (var item in ordered)
+                {
+                    if (!item.Item.Eligible || item.Item.ProtectionReasons.Count > 0 || item.Item.CleanupReason != "terminatedTemporary") continue;
+                    selected.Add(item); selectedKeys.Add((item.Participant, item.Item.Key)); remaining -= item.Item.Bytes;
+                }
+                if (quotas.TryGetValue("temporary", out var tempLimit) && remaining > tempLimit)
+                {
+                    foreach (var item in ordered)
+                    {
+                        if (remaining <= tempLimit) break;
+                        if (selectedKeys.Contains((item.Participant, item.Item.Key)) || item.Item.ProtectionReasons.Count > 0) continue;
+                        selected.Add(item); selectedKeys.Add((item.Participant, item.Item.Key)); remaining -= item.Item.Bytes;
+                    }
+                }
+                continue;
+            }
+            foreach (var item in ordered)
+            {
+                if (!item.Item.Eligible || item.Item.ProtectionReasons.Count > 0) continue;
                 if (category.Key is "cache" or "logs" && quotas.TryGetValue(category.Key, out var limit) && remaining <= limit) continue;
-                selected.Add(item); remaining -= item.Item.Bytes;
+                selected.Add(item); selectedKeys.Add((item.Participant, item.Item.Key)); remaining -= item.Item.Bytes;
+            }
+        }
+        var projectedTotal = ComputeProjectedTotalBytes(items, selectedKeys);
+        if (projectedTotal > totalBudget)
+        {
+            foreach (var cascadeCategory in CascadeOrder)
+            {
+                if (projectedTotal <= totalBudget) break;
+                foreach (var item in items.Where(x => x.Item.Category == cascadeCategory &&
+                             !selectedKeys.Contains((x.Participant, x.Item.Key)) &&
+                             x.Item.ProtectionReasons.Count == 0)
+                         .OrderBy(x => x.Item.LastUsedAt).ThenBy(x => x.Item.Key, StringComparer.Ordinal))
+                {
+                    selected.Add(item);
+                    selectedKeys.Add((item.Participant, item.Item.Key));
+                    projectedTotal -= item.Item.Bytes;
+                    if (projectedTotal <= totalBudget) break;
+                }
             }
         }
         return selected;
@@ -295,8 +400,10 @@ public sealed class StorageControlStore(SqliteStore database, PathService paths,
     private static string[] Categories(StorageCleanupRequest request)
     {
         ArgumentNullException.ThrowIfNull(request); var selected = request.Categories?.ToArray() ?? CleanupCategories;
-        if (selected.Length is < 1 or > 6 || selected.Any(x => !CleanupCategories.Contains(x, StringComparer.Ordinal)) || selected.Distinct(StringComparer.Ordinal).Count() != selected.Length)
-            throw new OperationException("request.invalid", "清理类别必须是缓存、日志、诊断、临时文件、备份或孤儿内容");
+        if (selected.Length < 1 || selected.Length > CleanupCategories.Length ||
+            selected.Any(x => !CleanupCategories.Contains(x, StringComparer.Ordinal)) ||
+            selected.Distinct(StringComparer.Ordinal).Count() != selected.Length)
+            throw new OperationException("request.invalid", "清理类别必须是缓存、日志、诊断、临时文件、备份、孤儿内容、战斗记录或更新残留");
         return selected.Order(StringComparer.Ordinal).ToArray();
     }
     private static void Key(string? key)

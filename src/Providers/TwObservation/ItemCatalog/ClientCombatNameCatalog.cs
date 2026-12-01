@@ -10,18 +10,18 @@ namespace MabiTool.Providers.TwObservation.ItemCatalog;
 /// Actors 为怪物以外的自动体名称（键为种类 npc、npc-companion、pet、summoned-automaton、gimmick、memorial-saga-minion）；
 /// EmptyMonsters 为 Monster 表中名称为空或只有空格的行；BossGroupNames 为这些空名怪物经 Raid → RaidGroup、BattleZone → BattleZoneGroup 关联到的首领组名。
 /// EffectDescriptions 为 Buff 表第 3 列 DescriptionText（去掉富文本标记，至多 <see cref="ClientCombatNameCatalog.MaximumDescriptionChars"/> 字）；
-/// 列结构不符时为空，名称照常可用。
+/// 列结构不符时为空，名称照常可用。Dungeons 为 Dungeon 表的关卡名（StageGroupDisplayName·StageDisplayName）；列结构不符时为空并记 dungeon 原因。
 /// </summary>
 public sealed record CombatNameTables(string Id, IReadOnlyDictionary<uint, string> Monsters, IReadOnlyDictionary<uint, string> Skills,
     IReadOnlyDictionary<uint, string> Effects, IReadOnlyDictionary<string, string> Unsupported,
     IReadOnlyDictionary<uint, string>? EffectPolarities = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<uint, string>>? Actors = null,
     IReadOnlySet<uint>? EmptyMonsters = null, IReadOnlyDictionary<uint, string>? BossGroupNames = null,
-    IReadOnlyDictionary<uint, string>? EffectDescriptions = null)
+    IReadOnlyDictionary<uint, string>? EffectDescriptions = null, IReadOnlyDictionary<uint, string>? Dungeons = null)
 {
     /// <summary>名称常驻内存的估算：每条按 48 字节加 UTF-16 文本计。</summary>
     public long Bytes => new[] { Monsters, Skills, Effects }.Concat(Actors?.Values ?? []).Append(BossGroupNames ?? new Dictionary<uint, string>())
-        .Append(EffectDescriptions ?? new Dictionary<uint, string>())
+        .Append(EffectDescriptions ?? new Dictionary<uint, string>()).Append(Dungeons ?? new Dictionary<uint, string>())
         .Sum(table => table.Sum(pair => 48L + pair.Value.Length * 2L)) + (EffectPolarities?.Count ?? 0) * 24L + (EmptyMonsters?.Count ?? 0) * 16L;
 }
 
@@ -45,8 +45,15 @@ public static partial class ClientCombatNameCatalog
     };
     private const string GimmickSheet = "GimmickActor", GimmickStateSheet = "GimmickActorState";
     private const string RaidSheet = "Raid", RaidGroupSheet = "RaidGroup", BattleZoneSheet = "BattleZone", BattleZoneGroupSheet = "BattleZoneGroup";
+    public const string DungeonSheet = "Dungeon", DungeonGroupSheet = "DungeonGroup";
     private static readonly string[] Sheets = [MonsterSheet, SkillSheet, BuffSheet, .. ActorSheets.Values, GimmickSheet, GimmickStateSheet,
-        RaidSheet, RaidGroupSheet, BattleZoneSheet, BattleZoneGroupSheet];
+        RaidSheet, RaidGroupSheet, BattleZoneSheet, BattleZoneGroupSheet, DungeonSheet, DungeonGroupSheet];
+    /// <summary>
+    /// Dungeon 第 0–10 列（metadata 字段声明顺序）。键块存索引列（见 <see cref="DungeonKeys"/>），行正文依次为 HideOnUI（bool）、
+    /// StageGroupDisplayName 与 StageDisplayName（文本偏移）；2026-12-01 对本机 tw-20261125 客户端离线核对。
+    /// </summary>
+    public static readonly IReadOnlyList<string> DungeonColumns = ["Index", "Id", "DungeonGroup", "DungeonCategory", "DungeonEventType", "WorldDifficulty",
+        "HideOnUI", "StageGroupDisplayName", "StageGroupOrder", "StageSubgroupOrder", "StageDisplayName"];
     /// <summary>GimmickActor 第 0–5 列：出生状态 SpawnActivateState 与 ActivateStates 引用 GimmickActorState 行。</summary>
     public static readonly IReadOnlyList<string> GimmickColumns = ["Id", "ModelName", "ModelScale", "ActivateStates", "SpawnAction", "SpawnActivateState"];
     /// <summary>Raid 第 0–13 列（Index、Id 在键块）：行内依次为 RaidGroup、RaidDifficulty、六个 int32、ChannelSheetId、一个枚举文本偏移与 BossMonsterSheetId。</summary>
@@ -209,7 +216,67 @@ public static partial class ClientCombatNameCatalog
             if (Description(ClientNameTable.ReadString(text, checked((int)row.Var()))) is { } value) descriptions.TryAdd(key, value);
         });
         if (unsupported.Remove("effect-description")) descriptions.Clear();
-        return new(id, monsters, skills, effects, unsupported, polarities, actors, emptyMonsters, bossGroups, descriptions);
+        var dungeons = Dungeons();
+        // 副本关卡名“组名·关卡名”：组名取 DungeonGroup 表的 FullDisplayName（Dungeon 行里的 StageGroupDisplayName 只是“1層”这样的层名，
+        // 读不到组名时才用它），关卡名为 StageDisplayName。表缺失或结构不符时只有关卡名不可用（dungeon 原因）。
+        Dictionary<uint, string> Dungeons()
+        {
+            var result = new Dictionary<uint, string>();
+            if (!tables.TryGetValue(DungeonSheet, out var table)) { unsupported["dungeon"] = "combat.nameTableMissing"; return result; }
+            if (!fields.TryGetValue(DungeonSheet, out var declared) || declared.Count < DungeonColumns.Count ||
+                !declared.Take(DungeonColumns.Count).SequenceEqual(DungeonColumns, StringComparer.Ordinal) || table.Rows > MaximumEntriesPerTable ||
+                DungeonKeys(table.Block) is not { } keys || keys.Count != table.Rows)
+            { unsupported["dungeon"] = "combat.nameLayoutUnsupported"; return result; }
+            var groups = Read("dungeon-group", DungeonGroupSheet, ["Id", "FullDisplayName"], row => row.Var());
+            unsupported.Remove("dungeon-group");
+            for (var row = 0; row < table.Rows; row++)
+            {
+                var start = table.DataOffsets[row];
+                var end = row + 1 < table.Rows ? table.DataOffsets[row + 1] : table.DataEnd;
+                if (start > end || end > (ulong)data.Length) { unsupported["dungeon"] = "combat.nameLayoutUnsupported"; return new(); }
+                try
+                {
+                    var reader = new ClientDataReader(data, checked((int)start), checked((int)end));
+                    if (reader.Take(1)[0] > 1) continue;
+                    var layer = Clean(ClientNameTable.ReadString(text, checked((int)reader.Var())));
+                    var stage = Clean(ClientNameTable.ReadString(text, checked((int)reader.Var())));
+                    var group = groups.GetValueOrDefault(keys[row].Group) ?? layer;
+                    if (string.Join('·', new[] { group, stage }.Where(value => value is not null)) is { Length: > 0 } name) result.TryAdd(keys[row].Id, name);
+                }
+                catch (InvalidDataException) { }
+            }
+            return result;
+        }
+        return new(id, monsters, skills, effects, unsupported, polarities, actors, emptyMonsters, bossGroups, descriptions, dungeons);
+    }
+    /// <summary>
+    /// Dungeon 表键块：每行依次为 Id、DungeonGroup（各 4 字节）、DungeonCategory、DungeonEventType、WorldDifficulty（枚举文本偏移）、
+    /// StageGroupOrder、StageSubgroupOrder（int32）与 ChannelSheetData（4 字节，副本频道与 Id 相同），其后是长度不定的几列。
+    /// 行首按这一结构（ChannelSheetData 等于 Id）定位，行尾到下一行首至多 64 字节；结构不符时为空。
+    /// </summary>
+    internal static List<(uint Id, uint Group)>? DungeonKeys(byte[] block)
+    {
+        (uint Id, uint Group, int End)? Prefix(int at)
+        {
+            try
+            {
+                var reader = new ClientDataReader(block, at);
+                var id = reader.UInt32(); var group = reader.UInt32(); reader.Var(); reader.Var(); reader.Var(); reader.Int(); reader.Int();
+                return id != 0 && reader.UInt32() == id ? (id, group, reader.Offset) : null;
+            }
+            catch (InvalidDataException) { return null; }
+        }
+        var result = new List<(uint Id, uint Group)>();
+        var position = 0;
+        while (position < block.Length)
+        {
+            if (Prefix(position) is not { } row || result.Count >= MaximumEntriesPerTable) return null;
+            result.Add((row.Id, row.Group));
+            position = block.Length;
+            for (var next = row.End; next < Math.Min(block.Length, row.End + 64); next++)
+                if (Prefix(next) is not null) { position = next; break; }
+        }
+        return result;
     }
     private static void Skip(ClientDataReader row, string codec)
     {

@@ -24,7 +24,8 @@ internal static class CombatFrameNormalization
                 !double.IsFinite(x.MonotonicMs) || x.EffectiveReason?.Length > 128)) ||
             input.CombatStates is { } states && (states.Count > 256 || states.Any(x => x is null || x.State.RawValue is null ||
                 !double.IsFinite(x.MonotonicMs))) ||
-            input.MainTarget is { } main && !double.IsFinite(main.MonotonicMs));
+            input.MainTarget is { } main && !double.IsFinite(main.MonotonicMs) ||
+            input.Dungeon is { } dungeon && (dungeon.Count > 256 || dungeon.Any(x => x is null || x.Kind.RawValue is null || !double.IsFinite(x.MonotonicMs))));
     /// <summary>
     /// 规范化并复制全部列表（记录本身不可变，未变化的记录原样沿用）；结果不与输入共享可变集合，对已规范化的帧再次执行结果相同。
     /// </summary>
@@ -38,7 +39,8 @@ internal static class CombatFrameNormalization
             Reconciliations = input.Reconciliations.Select(x => x with { Effects = x.Effects.Select(Duration).ToArray() }).ToArray(),
             Gaps = input.Gaps.ToArray(),
             Healing = input.Healing?.ToArray(),
-            CombatStates = input.CombatStates?.ToArray()
+            CombatStates = input.CombatStates?.ToArray(),
+            Dungeon = input.Dungeon?.ToArray()
         };
     private static CombatDamageEvent Damage(CombatDamageEvent value)
     {

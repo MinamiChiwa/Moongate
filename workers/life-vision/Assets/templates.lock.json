@@ -3,7 +3,7 @@
   "id": "life-vision-templates",
   "vendor": "Nexon / devCAT",
   "copyright": "台服客户端界面裁图，版权归 Nexon / devCAT 所有，不适用 Moongate 的 MIT 许可；Moongate 是非商业的爱好者项目，与 NEXON、devCAT 无关。",
-  "source": "经 MabiAgent（82bc0ef）从台服 Mabinogi Mobile 客户端界面截图裁取。",
+  "source": "经 MabiAgent（82bc0ef）从台服 Mabinogi Mobile 客户端界面截图裁取；场景手与星星图标裁自同一来源的测试夹具 fishing-mounted-current.png。",
   "distribution": "随 Moongate 仓库（workers/life-vision/Assets/templates/）与发行包（components/life-vision/templates/）分发，文件按字节原样保存。",
   "files": [
     {
@@ -18,14 +18,14 @@
       "sha256": "545fc50bfd24ecd0e428513300bd27f58f8089f53dc2ff19f3f4b921b7e0b869",
       "length": 3245,
       "origin": "assets/templates/screen_ui/fishing/focused_dialog_title.png",
-      "role": "“改为专注”弹窗标题"
+      "role": "“改为专心”弹窗标题"
     },
     {
       "path": "templates/focused_dialog_title_current.png",
       "sha256": "a6fd13875fd4bbfcb3540c729d5270d0d27042a4bd3e403fab18bb85cfbac5fe",
       "length": 3469,
       "origin": "assets/templates/screen_ui/fishing/focused_dialog_title_current.png",
-      "role": "“改为专注”弹窗标题（用户实采变体）"
+      "role": "“改为专心”弹窗标题（用户实采变体）"
     },
     {
       "path": "templates/fishing_leisure_dialog_title.png",
@@ -42,11 +42,11 @@
       "role": "场景背包图标"
     },
     {
-      "path": "templates/scene_map_key_core.png",
-      "sha256": "b4b9929e2732e67c182c6cff892d68551cf8ed96cafabefea427f1cfe83be18d",
-      "length": 541,
-      "origin": "assets/templates/maintenance_ui/scene_map_key_core.png",
-      "role": "场景地图键"
+      "path": "templates/scene_hands_star_core.png",
+      "sha256": "41ca85e3d396007192bd36dc0c77a74d9dba7603c6d5bde314289a7d177cc23f",
+      "length": 1987,
+      "origin": "tests/Providers/MabiTool.LifeVision.Tests/Fixtures/fishing-mounted-current.png（裁取 962,871–1004,908）",
+      "role": "场景手与星星图标（背包左侧，只含圆内的手与星星）"
     },
     {
       "path": "templates/maint_dismount.png",

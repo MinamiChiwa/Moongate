@@ -15,6 +15,9 @@ namespace MabiTool.Desktop.Pages.Combat;
 public sealed record KpiTile(string Label, string Value, bool Primary, string Note = "")
 {
     public bool HasNote => Note.Length > 0;
+    public bool Compact { get; init; } = CombatNumberFormat.Compact;
+    public string DisplayValue => Compact ? CombatNumberFormat.FormatCompact(Value) : Value;
+    public string DisplayNote => Compact ? CombatNumberFormat.FormatCompact(Note) : Note;
 }
 
 /// <summary>
@@ -133,6 +136,9 @@ public sealed class EffectTargetMore
 public sealed record HealingTile(string Label, string Value, string Note)
 {
     public bool HasNote => Note.Length > 0;
+    public bool Compact { get; init; } = CombatNumberFormat.Compact;
+    public string DisplayValue => Compact ? CombatNumberFormat.FormatCompact(Value) : Value;
+    public string DisplayNote => Compact ? CombatNumberFormat.FormatCompact(Note) : Note;
 }
 
 /// <summary>
@@ -190,6 +196,8 @@ public sealed record EncounterRow(string Id, string When, string Target, string 
     public bool HasRecord => Record.Length > 0;
     public bool HasSegment => Segment.Length > 0;
     public string FavoriteLabel => Favorite ? "已收藏" : "收藏";
+    public bool Compact { get; init; } = CombatNumberFormat.Compact;
+    public string DisplayDps => Compact ? CombatNumberFormat.FormatCompact(Dps) : Dps;
 }
 
 /// <summary>
@@ -273,6 +281,8 @@ public sealed record RangeTargetChip(string Id, string Name, string Damage, stri
     public bool IsAll => Id.Length == 0;
     /// <summary>折叠成一行时也必须显示：“全部”与选中的目标。</summary>
     public bool Pinned => IsAll || Current;
+    public bool Compact { get; init; } = CombatNumberFormat.Compact;
+    public string DisplayDamage => Compact ? CombatNumberFormat.FormatCompact(Damage) : Damage;
 }
 
 /// <summary>目标标签末尾的展开项：折叠时显示“+N”，展开时显示“收起”。</summary>
@@ -387,6 +397,14 @@ public sealed record CombatPageData(string Status, IReadOnlyList<KpiTile> Kpis, 
 
     /// <summary>观测进行中、能力可用但后端没有当前目标：DPS检测页写“当前没有攻击目标”，浮窗折叠。</summary>
     public bool HealthIdle { get; init; }
+
+    /// <summary>当前一局副本（不在副本时为最近一局，DPS检测页卡片与浮窗共用）；没有时为空，<see cref="DungeonNote"/> 写明原因。</summary>
+    public DungeonView? Dungeon { get; init; }
+    public string DungeonNote { get; init; } = string.Empty;
+
+    /// <summary>当前范围或记录对应的那一局（明细窗口的“房间耗时”表）；范围有数据而不在副本时为空，<see cref="ScopeDungeonNote"/> 写明。</summary>
+    public DungeonView? ScopeDungeon { get; init; }
+    public string ScopeDungeonNote { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -492,6 +510,8 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     // 后端通知：页面与实时明细窗口跟随每轮刷新（明细窗口另收窗口自己的通知）；记录明细只收记录的通知，记录已结束，不随例行刷新重读。
     private void Subscribe(bool on)
     {
+        if (on) CombatNumberFormat.Changed += OnNumberFormatChanged;
+        else CombatNumberFormat.Changed -= OnNumberFormatChanged;
         if (recordId is not null)
         {
             if (on) backend.CombatRecordChanged += OnBackendChanged; else backend.CombatRecordChanged -= OnBackendChanged;
@@ -584,7 +604,9 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     /// <summary>计时中的累计伤害与当前 DPS；还没有伤害时为“暂无数据”。</summary>
     public string RunningDetail => Measure.Damage == "—"
         ? UiText.Pick("暂无数据", "暫無資料")
-        : UiText.Pick($"伤害 {Measure.Damage} · DPS {Measure.Dps}", $"傷害 {Measure.Damage} · DPS {Measure.Dps}");
+        : UiText.Pick(
+            $"伤害 {CombatNumberFormat.Format(Measure.Damage)} · DPS {CombatNumberFormat.Format(Measure.Dps)}",
+            $"傷害 {CombatNumberFormat.Format(Measure.Damage)} · DPS {CombatNumberFormat.Format(Measure.Dps)}");
 
     /// <summary>此刻的阶段剩余（毫秒），按读取后经过的本机时间递减，不小于 0；后端没有给出时为空。</summary>
     public double? RemainingMs => Measure.RemainingMs is { } remaining
@@ -716,9 +738,10 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     private ICommand? toggleTargets;
     public TargetDetailView? TargetDetail => Data.TargetDetail;
     public bool HasTargetDetail => Data.TargetDetail is not null;
+    public string TargetDetailDamage => Data.TargetDetail is { } t ? CombatNumberFormat.Format(t.Damage) : string.Empty;
 
     // 当前攻击目标的血量（与 DPS 浮窗同一份数据与控件）：观测中保留这一块，没有目标时写“当前没有攻击目标”，有目标时就地更新。
-    public TargetHealthView? Health => Data.Health;
+    public TargetHealthView? Health => Data.Health is { } h ? h with { Value = CombatNumberFormat.Format(h.Value) } : null;
     public bool HasHealth => Data.Health is not null;
     public bool HealthIdle => Data.Health is null && Data.HealthIdle;
     public bool HasHealthRow => HasHealth || HealthIdle;
@@ -726,6 +749,10 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     public string NoHealthTarget => UiText.Pick("当前没有攻击目标", "目前沒有攻擊目標");
     public BreakView? Break => Data.Break;
     public bool HasBreak => Data.Break is not null;
+    public string BreakDamage => Data.Break is { } b ? CombatNumberFormat.Format(b.Damage) : string.Empty;
+    public string BreakCount => Data.Break is { } b ? CombatNumberFormat.Format(b.Count) : string.Empty;
+    public string BreakAverage => Data.Break is { } b ? CombatNumberFormat.Format(b.Average) : string.Empty;
+    public string BreakDps => Data.Break is { } b ? CombatNumberFormat.Format(b.Dps) : string.Empty;
     public StableList<CoverageTile> Classes { get; } = [];
     public bool HasClasses => Classes.Count > 0;
     /// <summary>
@@ -781,7 +808,7 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
 
     private void UpdateClock()
     {
-        var run = attached && MeasureRunning;
+        var run = attached && MeasureRunning || DungeonTicking;
         if (run && !clock.IsEnabled) clock.Start();
         else if (!run && clock.IsEnabled) clock.Stop();
     }
@@ -789,6 +816,7 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     private void RaiseClock()
     {
         Raise(nameof(RemainingMs)); Raise(nameof(RunningText)); Raise(nameof(RunningProgress));
+        SyncDungeon(true);
     }
 
     // 明细窗口里的范围与目标意图改走窗口自己的选择（combat.detail.*），主页面的选择不变。
@@ -821,16 +849,33 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     public EffectStrip TargetOther { get; } = new(EffectPolarity.Unknown);
     public StableList<HealingTile> HealingTiles { get; } = [];
 
+    private static IReadOnlyList<T> Stamp<T>(IReadOnlyList<T> items, Func<T, bool> matches, Func<T, T> withStamp)
+    {
+        if (items.Count == 0 || items.All(matches)) return items;
+        var list = new List<T>(items.Count);
+        foreach (var item in items) list.Add(matches(item) ? item : withStamp(item));
+        return list;
+    }
+
+    private IReadOnlyList<KpiTile> DisplayKpis() => Stamp(Data.Kpis, x => x.Compact == CompactNumbers, x => x with { Compact = CompactNumbers });
+    private IReadOnlyList<HealingTile> DisplayHealingTiles() => Stamp(Data.Healing?.Tiles ?? [], x => x.Compact == CompactNumbers, x => x with { Compact = CompactNumbers });
+    private IReadOnlyList<object> DisplayRangeTargetItems()
+    {
+        if (!HasRangeTargets) return [];
+        IReadOnlyList<RangeTargetChip> chips = Stamp(RangeTargets, x => x.Compact == CompactNumbers, x => x with { Compact = CompactNumbers });
+        return [.. chips, RangeTargetMore.Instance];
+    }
+
     private void SyncLists()
     {
-        Kpis.Sync(Data.Kpis);
+        Kpis.Sync(DisplayKpis());
         Coverage.Sync(Data.Coverage);
         Traits.Sync(Data.Traits ?? []);
         Classes.Sync(Data.Classes ?? []);
         Rates.Sync([.. Data.Coverage, .. Data.Traits ?? [], .. Data.Classes ?? []]);
         AttributionParts.Sync(Data.Attribution);
         ElementParts.Sync(Data.Elements?.Parts ?? []);
-        HealingTiles.Sync(Data.Healing?.Tiles ?? []);
+        HealingTiles.Sync(DisplayHealingTiles());
         SelfPositive.Sync(Data.SelfEffects.Where(row => row.Polarity == EffectPolarity.Positive).ToList());
         SelfNegative.Sync(Data.SelfEffects.Where(row => row.Polarity == EffectPolarity.Negative).ToList());
         SelfOther.Sync(Data.SelfEffects.Where(row => row.Polarity is EffectPolarity.Neutral or EffectPolarity.Unknown).ToList());
@@ -839,9 +884,10 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
         TargetOther.Sync(Data.TargetEffects.Where(row => row.Polarity is EffectPolarity.Neutral or EffectPolarity.Unknown).ToList());
         TargetChipList.Sync(Data.TargetChips);
         MeasurementOptions.Sync(Scope.Measurements);
-        RangeTargetItems.Sync(HasRangeTargets ? [.. RangeTargets, RangeTargetMore.Instance] : []);
+        RangeTargetItems.Sync(DisplayRangeTargetItems());
         TargetChipItems.Sync(Data.TargetChips.Count > 0 ? [.. Data.TargetChips, EffectTargetMore.Instance] : []);
         History.Sync(FilteredHistory());
+        SyncDungeon(false);
     }
 
     /// <summary>回到页面后、下一次刷新到达前为真：页面先显示上次的数据并标注“更新中”。</summary>
@@ -915,16 +961,16 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
             var key = $"{byTarget}|{Data.ShowTraitColumns}|{string.Join(',', Data.TagIds)}|{UiText.Language}";
             if (columnKey == key) return damageColumns;
             columnKey = key;
-            static TableColumn Number(string id, string header, string path, double width) =>
-                new() { Id = id, HeaderKey = header, Path = path, Kind = ColumnKind.Number, Width = width };
+            static TableColumn Number(string id, string header, string path, double width, Func<string, string>? display = null) =>
+                new() { Id = id, HeaderKey = header, Path = path, Kind = ColumnKind.Number, Width = width, Display = display };
             var list = new List<TableColumn>
             {
                 new() { Id = "name", HeaderKey = byTarget ? "C.ColTarget" : "C.ColSkill", Path = nameof(DamageRow.Name), Width = 240, MinWidth = 120,
                     Fill = true, CanHide = false, CellClasses = "strong", ToolTipPath = nameof(DamageRow.Tip) },
-                Number("damage", "C.Damage", nameof(DamageRow.Damage), 120),
+                Number("damage", "C.Damage", nameof(DamageRow.Damage), 120, CombatNumberFormat.Format),
                 Number("share", "C.ColShare", nameof(DamageRow.Share), 88),
-                Number("hits", "C.ColHits", nameof(DamageRow.Hits), 88),
-                Number("range", "C.ColRange", nameof(DamageRow.Range), 170)
+                Number("hits", "C.ColHits", nameof(DamageRow.Hits), 88, CombatNumberFormat.Format),
+                Number("range", "C.ColRange", nameof(DamageRow.Range), 170, CombatNumberFormat.Format)
             };
             for (var i = 0; i < CombatMapper.Tags.Count; i++)
             {
@@ -932,9 +978,9 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
                 if (!Data.TagIds.Contains(tag.Id)) continue;
                 var (count, damage) = (i * 2, i * 2 + 1);
                 list.Add(new() { Id = $"tag.{tag.Id}.count", HeaderKey = "C.TagCount", Group = tag.Name, GroupIcon = tag.Icon, Width = 120,
-                    Value = row => (row as DamageRow)?.TagCell(count), ToolTip = _ => TagTip });
+                    Value = row => (row as DamageRow)?.TagCell(count), Display = CombatNumberFormat.Format, ToolTip = _ => TagTip });
                 list.Add(new() { Id = $"tag.{tag.Id}.damage", HeaderKey = "C.TagDamage", Group = tag.Name, GroupIcon = tag.Icon, Width = 150,
-                    Value = row => (row as DamageRow)?.TagCell(damage), ToolTip = _ => TagTip });
+                    Value = row => (row as DamageRow)?.TagCell(damage), Display = CombatNumberFormat.Format, ToolTip = _ => TagTip });
             }
             if (Data.ShowTraitColumns)
                 list.Add(new() { Id = "elements", HeaderKey = "C.ColElements", Path = nameof(DamageRow.Elements), Width = 220, ToolTipPath = nameof(DamageRow.Elements) });
@@ -949,14 +995,21 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
 
     public bool BySkill => !byTarget;
 
+    public bool CompactNumbers => CombatNumberFormat.Compact;
+    public ICommand ToggleCompactNumbersCommand => toggleCompactNumbers ??= new RelayCommand(_ => CombatNumberFormat.SetCompact(!CombatNumberFormat.Compact));
+    private ICommand? toggleCompactNumbers;
+
     /// <summary>已按下“停止观测”、后端状态尚未变化。</summary>
     public bool Stopping => stopping;
     public string StopText => stopping ? UiText.Pick("正在停止", "正在停止") : UiText.Pick("停止观测", "停止觀測");
     public bool FavoritesOnly => favoritesOnly;
     public IReadOnlyList<DamageRow> Rows => byTarget ? Data.Targets : Data.Skills;
     public StableList<EncounterRow> History { get; } = [];
-    private IReadOnlyList<EncounterRow> FilteredHistory() =>
-        favoritesOnly ? Data.History.Where(row => row.Favorite).ToList() : Data.History;
+    private IReadOnlyList<EncounterRow> FilteredHistory()
+    {
+        IReadOnlyList<EncounterRow> baseList = favoritesOnly ? Data.History.Where(row => row.Favorite).ToList() : Data.History;
+        return Stamp(baseList, x => x.Compact == CompactNumbers, x => x with { Compact = CompactNumbers });
+    }
     public string NameColumn => byTarget ? UiText.Pick("目标", "目標") : "技能";
     public bool NoRows => Rows.Count == 0;
     public bool NoSelfEffects => Data.SelfEffects.Count == 0;
@@ -980,6 +1033,7 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     public FirstAttackRow? FirstAttack => Data.FirstAttack;
     public bool HasFirstAttack => Data.FirstAttack is not null;
     public bool HasFirstAttackTarget => Data.FirstAttack?.HasTarget == true;
+    public string FirstAttackDamage => Data.FirstAttack is { } f ? CombatNumberFormat.Format(f.Damage) : string.Empty;
 
     /// <summary>治疗统计：本场有数据时显示；后端未提供治疗块时只显示“未提供治疗数据”。</summary>
     public bool HasHealing => Data.Healing is not null;
@@ -996,13 +1050,13 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     [
         new() { Id = "name", HeaderKey = "C.ColTarget", Path = nameof(HealingTargetRow.Name), Width = 240, MinWidth = 120,
             Fill = true, CanHide = false, CellClasses = "strong", ToolTipPath = nameof(HealingTargetRow.Tip) },
-        new() { Id = "amount", HeaderKey = "C.ColHealing", Path = nameof(HealingTargetRow.Amount), Kind = ColumnKind.Number, Width = 120 },
+        new() { Id = "amount", HeaderKey = "C.ColHealing", Path = nameof(HealingTargetRow.Amount), Kind = ColumnKind.Number, Width = 120, Display = CombatNumberFormat.Format },
         new() { Id = "share", HeaderKey = "C.ColShare", Path = nameof(HealingTargetRow.Share), Kind = ColumnKind.Number, Width = 88 },
-        new() { Id = "count", HeaderKey = "C.ColHits", Path = nameof(HealingTargetRow.Count), Kind = ColumnKind.Number, Width = 88 },
-        new() { Id = "hps", HeaderKey = "C.ColHps", Path = nameof(HealingTargetRow.Hps), Kind = ColumnKind.Number, Width = 96 },
-        new() { Id = "effective", HeaderKey = "C.ColEffective", Path = nameof(HealingTargetRow.Effective), Kind = ColumnKind.Number, Width = 110,
+        new() { Id = "count", HeaderKey = "C.ColHits", Path = nameof(HealingTargetRow.Count), Kind = ColumnKind.Number, Width = 88, Display = CombatNumberFormat.Format },
+        new() { Id = "hps", HeaderKey = "C.ColHps", Path = nameof(HealingTargetRow.Hps), Kind = ColumnKind.Number, Width = 96, Display = CombatNumberFormat.Format },
+        new() { Id = "effective", HeaderKey = "C.ColEffective", Path = nameof(HealingTargetRow.Effective), Kind = ColumnKind.Number, Width = 110, Display = CombatNumberFormat.Format,
             ToolTipPath = nameof(HealingTargetRow.EffectiveHint) },
-        new() { Id = "overheal", HeaderKey = "C.ColOverheal", Path = nameof(HealingTargetRow.Overheal), Kind = ColumnKind.Number, Width = 96,
+        new() { Id = "overheal", HeaderKey = "C.ColOverheal", Path = nameof(HealingTargetRow.Overheal), Kind = ColumnKind.Number, Width = 96, Display = CombatNumberFormat.Format,
             ToolTipPath = nameof(HealingTargetRow.EffectiveHint) }
     ];
 
@@ -1048,6 +1102,16 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
 
     private void OnCatalogChanged(object? sender, EventArgs e) => SyncFavorites();
 
+    private void OnNumberFormatChanged(object? sender, EventArgs e)
+    {
+        Kpis.Sync(DisplayKpis());
+        HealingTiles.Sync(DisplayHealingTiles());
+        RangeTargetItems.Sync(DisplayRangeTargetItems());
+        History.Sync(FilteredHistory());
+        SyncBars();
+        Raise(string.Empty);
+    }
+
     // 整份数据换新：列表就地同步，标量绑定重取一次（值未变的绑定不会重排布局）；占比条只在比例变化时换新。
     // 刚切换范围或目标、新结果还没到时只移动选中标记，数值与列表保持上一次的显示，不清空重建。
     private void Apply(CombatPageData data)
@@ -1078,6 +1142,7 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
         {
             Status = next.Status, Actions = next.Actions, Measurement = next.Measurement, Location = next.Location, History = next.History,
             Starting = next.Starting, Auto = next.Auto, SelfEffects = next.SelfEffects, SelfFavoritesEmpty = next.SelfFavoritesEmpty,
+            Dungeon = next.Dungeon, DungeonNote = next.DungeonNote,
             Scope = scope,
             RangeTargets = shown.RangeTargets?.Select(chip => chip with { Current = chip.IsAll ? target is null : chip.Id == target }).ToList(),
             TargetChips = target is null ? shown.TargetChips : shown.TargetChips.Select(chip => chip with { Current = chip.Id == target }).ToList(),

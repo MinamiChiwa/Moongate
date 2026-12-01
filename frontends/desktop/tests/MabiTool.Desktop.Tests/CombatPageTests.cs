@@ -95,23 +95,39 @@ public sealed class CombatPageTests
     [AvaloniaFact]
     public void MainNumbersAndAttackTraitsFollowBackendRefreshes()
     {
-        // 页面建立后，主数据与攻击特性要随后续刷新更新：这些列表是页面模型持有的固定集合，刷新只改其内容。
+        // 页面建立后，主数据与攻击特性要随后续刷新更新；万位简写默认开启，关闭后恢复原始完整数字，模型原值始终不变。
         var backend = new SampleBackend();
+        var compact = CombatNumberFormat.Compact;
         var window = LayoutProbe.Open(backend, 1280, 860, "combat-observation");
         try
         {
             string[] Texts(string name) => window.GetVisualDescendants().OfType<ItemsControl>().Single(control => control.Name == name)
                 .GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text ?? string.Empty).ToArray();
-            Assert.Contains("18,420", Texts("KpiTiles"));
+            var toggle = Named<Button>(window, "CompactNumbersButton");
+            Assert.Contains("active", toggle.Classes);
+            Assert.Contains("1.8万", Texts("KpiTiles"));
             Assert.NotEmpty(Texts("RateGrid"));
             backend.SampleDps = "20,000";
             backend.RaiseChanged();
             LayoutProbe.Render(window);
             var model = (CombatPageModel)window.GetVisualDescendants().OfType<CombatPage>().Single().DataContext!;
             Assert.Equal("20,000", model.Kpis[0].Value);
+            Assert.Contains("2.0万", Texts("KpiTiles"));
+
+            // 关闭“万位简写”切换开关：即时变回完整数字；再次开启恢复简写。
+            Click(window, toggle);
+            Assert.DoesNotContain("active", toggle.Classes);
             Assert.Contains("20,000", Texts("KpiTiles"));
+            Assert.DoesNotContain("2.0万", Texts("KpiTiles"));
+            Click(window, toggle);
+            Assert.Contains("active", toggle.Classes);
+            Assert.Contains("2.0万", Texts("KpiTiles"));
         }
-        finally { window.Close(); }
+        finally
+        {
+            CombatNumberFormat.Restore(compact);
+            window.Close();
+        }
     }
 
     [AvaloniaFact]
@@ -180,7 +196,7 @@ public sealed class CombatPageTests
             Assert.DoesNotContain("首击", traits);
             Assert.True(Named<StackPanel>(window, "FirstAttackGroup").IsEffectivelyVisible);
             Assert.Contains("首击", VisibleTexts(Named<StackPanel>(window, "FirstAttackGroup")));
-            Assert.Equal(["21,480", "重擊", "巨魔首領"], VisibleTexts(Named<Border>(window, "FirstAttackRow")));            // 连击与连段是两项不同的标记，都显示。
+            Assert.Equal(["2.1万", "重擊", "巨魔首領"], VisibleTexts(Named<Border>(window, "FirstAttackRow")));            // 连击与连段是两项不同的标记，都显示。
             Assert.Contains("连击", VisibleTexts(window.GetVisualDescendants().OfType<CombatPage>().Single()));
 
             Assert.True(Named<StackPanel>(window, "ElementsGroup").IsEffectivelyVisible);
@@ -361,7 +377,8 @@ public sealed class CombatPageTests
             LayoutProbe.Render(window);
             // 开始后等待首次伤害：显示“等待首次伤害”与取消，剩余时间要等首击后才开始走。
             Assert.True(Named<Border>(window, "TimerWaiting").IsEffectivelyVisible);
-            Assert.False(model.ClockRunning);
+            Assert.True(model.MeasureWaiting);
+            Assert.False(model.MeasureRunning);
             Click(window, Named<Button>(window, "CancelWaitingButton"));
             Assert.Contains(("combat.measure.cancel", (string?)null), backend.UiIntents);
 
@@ -465,14 +482,188 @@ public sealed class CombatPageTests
     public void HealingWidgetShowsTheSameHealingAsThePage()
     {
         var backend = new SampleBackend();
+        var compact = CombatNumberFormat.Compact;
         using var widget = new OverlayWidgetModel("combat.healing", backend);
-        var healing = backend.GetCombat().Healing!;
-        Assert.True(widget.IsHealing && widget.HealingAvailable);
-        Assert.Equal((healing.Hps, healing.Cast, healing.CastCount, healing.Effective),
-            (widget.HealingHps, widget.HealingCast, widget.HealingCount, widget.HealingEffective));
-        Assert.Equal("整场", widget.HealingScope);
-        backend.NoHealingData = true;
+        try
+        {
+            var healing = backend.GetCombat().Healing!;
+            Assert.True(widget.IsHealing && widget.HealingAvailable);
+            Assert.Equal((healing.Hps, CombatNumberFormat.Format(healing.Cast), healing.CastCount, healing.Effective),
+                (widget.HealingHps, widget.HealingCast, widget.HealingCount, widget.HealingEffective));
+            CombatNumberFormat.SetCompact(false);
+            Assert.Equal((healing.Hps, healing.Cast, healing.CastCount, healing.Effective),
+                (widget.HealingHps, widget.HealingCast, widget.HealingCount, widget.HealingEffective));
+            Assert.Equal("整场", widget.HealingScope);
+            backend.NoHealingData = true;
+            backend.RaiseChanged();
+            Assert.False(widget.HealingAvailable);
+        }
+        finally { CombatNumberFormat.Restore(compact); }
+    }
+
+    // 副本房间元件：当前房间与已用时间（按时钟重算）、上一房间用时、已结束的战斗房间（过道不单列）；离开副本后写“不在副本中”并停下计时。
+    [AvaloniaFact]
+    public void DungeonWidgetShowsTheCurrentAndPreviousRoomAndSaysWhenOutsideADungeon()
+    {
+        var backend = new SampleBackend();
+        using var widget = new OverlayWidgetModel("combat.dungeon", backend);
+        Assert.True(widget.IsDungeon && widget.InDungeon);
+        Assert.Equal(("示例副本：巨魔洞穴", "房间 6"), (widget.DungeonTitle, widget.DungeonCurrentLabel));
+        // 样本在建立前 42 秒进入第 6 个房间。
+        Assert.Matches(@"^0:4\d$", widget.DungeonCurrentTime);
+        Assert.Equal(("上一房间 · 房间 3", "1:44"), (widget.DungeonPreviousLabel, widget.DungeonPreviousTime));
+        Assert.Equal(["房间 1", "房间 3"], widget.DungeonFinished.Select(line => line.Label));
+        widget.SetShown(true);
+        Assert.True(widget.ClockRunning);
+
+        backend.SampleDungeon = null;
         backend.RaiseChanged();
-        Assert.False(widget.HealingAvailable);
+        Assert.True(widget.OutOfDungeon);
+        Assert.Equal("不在副本中", widget.DungeonIdle);
+        Assert.Empty(widget.DungeonFinished);
+        Assert.False(widget.ClockRunning);
+    }
+
+    // DPS 浮窗元件：处于副本时显示当前房间号与计时，离开副本后隐藏；开启显示后启动计时时钟。
+    [AvaloniaFact]
+    public void DpsWidgetShowsCurrentRoomAndTimerOnlyWhileInDungeon()
+    {
+        var backend = new SampleBackend();
+        using var dps = new OverlayWidgetModel("combat.dps", backend);
+        Assert.True(dps.IsDps);
+        Assert.True(dps.DpsDungeonShown);
+        Assert.Equal("房间 6", dps.DpsDungeonLabel);
+        Assert.Matches(@"^0:4\d$", dps.DpsDungeonTime);
+        dps.SetShown(true);
+        Assert.True(dps.ClockRunning);
+
+        backend.SampleDungeon = null;
+        backend.RaiseChanged();
+        Assert.False(dps.DpsDungeonShown);
+        dps.SetShown(false);
+    }
+
+    // 明细窗口的“房间耗时”表逐个列出这一局的房间（过道不折叠），与 DPS检测页卡片同一套列；
+    // 顶部统一“导出表格”替代各卡片独立导出，生成单份 UTF-8 BOM CSV，包含概览（含总耗时）、伤害、时间占比、房间与治疗明细。
+    [AvaloniaFact]
+    public async Task DetailWindowListsEveryRoomAndExportsUnifiedCsvIncludingTotalDurationAndHealing()
+    {
+        using var page = new CombatPageModel(new SampleBackend());
+        var placement = CombatDetailPreference.Window;
+        var window = CombatDetailWindow.Open(page, null);
+        try
+        {
+            LayoutProbe.Render(window);
+            var table = window.GetVisualDescendants().OfType<MabiTool.Desktop.Controls.Tables.DataTable>().Single(t => t.Name == "DungeonDetailTable");
+            Assert.True(table.IsEffectivelyVisible);
+            Assert.Equal(["1", "2 · 过道", "3", "4 · 过道", "5 · 过道", "6"], table.View.Cast<DungeonRow>().Select(row => row.Room));
+            Assert.Equal("进行中", table.View.Cast<DungeonRow>().Last().State);
+
+            var healingTable = window.GetVisualDescendants().OfType<MabiTool.Desktop.Controls.Tables.DataTable>().Single(t => t.Name == "HealingDetailTable");
+            Assert.True(healingTable.CanExport);
+            Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => b.Name == "ExportAllButton");
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
+                b => b.Name is "ExportDetailButton" or "ExportUptimeButton" or "ExportDungeonButton");
+
+            byte[]? captured = null;
+            var saved = await window.ExportAllAsync((_, bytes) =>
+            {
+                captured = bytes;
+                return Task.FromResult<string?>("D:\\exports\\fight.csv");
+            });
+            Assert.Equal("D:\\exports\\fight.csv", saved);
+            Assert.NotNull(captured);
+            Assert.Equal([0xEF, 0xBB, 0xBF], captured[..3]);
+            var csv = System.Text.Encoding.UTF8.GetString(captured.AsSpan(3));
+            Assert.Contains("[战斗概览]", csv);
+            Assert.Contains("总耗时", csv);
+            Assert.Contains("[伤害明细（按技能）]", csv);
+            Assert.Contains("[正面效果时间占比]", csv);
+            Assert.Contains("[副本房间耗时]", csv);
+            Assert.Contains("[治疗明细]", csv);
+            Assert.Contains("18,420", csv);
+            Assert.DoesNotContain("1.8万", csv);
+        }
+        finally
+        {
+            // 关闭时窗口把位置写进前端偏好；测试之间不留下这份记忆。
+            window.Close();
+            CombatDetailPreference.Restore(placement);
+        }
+    }
+
+    [AvaloniaFact]
+    public void CompactNumberFormatRoundsOverFourDigitsHalfUpAndPreservesIdsAndPercentages()
+    {
+        var lang = MabiTool.Desktop.Localization.UiText.Language;
+        var compact = CombatNumberFormat.Compact;
+        try
+        {
+            MabiTool.Desktop.Localization.UiText.Apply(Application.Current!, MabiTool.Desktop.Localization.UiLanguage.SimplifiedChinese);
+            CombatNumberFormat.Restore(true);
+            Assert.Equal("9,999", CombatNumberFormat.Format("9,999"));
+            Assert.Equal("1.0万", CombatNumberFormat.Format("10,000"));
+            Assert.Equal("1.3万", CombatNumberFormat.Format("12,500"));
+            Assert.Equal("7.2万", CombatNumberFormat.Format("72,367"));
+            Assert.Equal("83.3万", CombatNumberFormat.Format("832,628"));
+            Assert.Equal("15.1万 / 17.7万", CombatNumberFormat.Format("151,109 / 176,501"));
+            Assert.Equal("未知技能 #20101 · 1.5万", CombatNumberFormat.Format("未知技能 #20101 · 14,990"));
+            Assert.Equal("85.6%", CombatNumberFormat.Format("85.6%"));
+
+            MabiTool.Desktop.Localization.UiText.Apply(Application.Current!, MabiTool.Desktop.Localization.UiLanguage.TraditionalChinese);
+            Assert.Equal("7.2萬", CombatNumberFormat.Format("72,367"));
+
+            CombatNumberFormat.Restore(false);
+            Assert.Equal("72,367", CombatNumberFormat.Format("72,367"));
+        }
+        finally
+        {
+            MabiTool.Desktop.Localization.UiText.Apply(Application.Current!, lang);
+            CombatNumberFormat.Restore(compact);
+        }
+    }
+
+    [AvaloniaFact]
+    public void CompactNumbersToggleSyncsDpsOverlayDetailTableAndPreferences()
+    {
+        var compact = CombatNumberFormat.Compact;
+        var root = Path.Combine(Path.GetTempPath(), "moongate-pref-" + Guid.NewGuid().ToString("N"));
+        var prefPath = Path.Combine(root, "preferences.json");
+        var window = LayoutProbe.Open(new SampleBackend(), 1280, 860, "combat-observation");
+        using var dps = new OverlayWidgetModel("combat.dps", new SampleBackend());
+        try
+        {
+            var page = window.GetVisualDescendants().OfType<CombatPage>().Single();
+            var model = (CombatPageModel)page.DataContext!;
+            var table = Named<MabiTool.Desktop.Controls.Tables.DataTable>(page, "DamageTable");
+            LayoutProbe.Settle();
+
+            Assert.True(CombatNumberFormat.Compact);
+            Assert.Equal("1.8万", dps.PrimaryDps);
+            Assert.Equal("123.5万 / 1234.6万", dps.HealthShown.Value);
+            Assert.Contains("278.1万", dps.OtherKpis.Select(k => k.Value));
+            Assert.Equal("1,140,382", table.VisibleColumns.First(c => c.Id == "damage").TextOf(model.Rows[0]));
+            Assert.Equal("114.0万", table.VisibleColumns.First(c => c.Id == "damage").DisplayTextOf(model.Rows[0]));
+
+            // 关闭开关：浮窗、页面与表格显示即刻切回完整数字，原值导出通道仍不变。
+            Click(window, Named<Button>(page, "CompactNumbersButton"));
+            Assert.False(CombatNumberFormat.Compact);
+            Assert.Equal("18,420", dps.PrimaryDps);
+            Assert.Equal("1,234,567 / 12,345,678", dps.HealthShown.Value);
+            Assert.Equal("1,140,382", table.VisibleColumns.First(c => c.Id == "damage").DisplayTextOf(model.Rows[0]));
+
+            // 偏好保存与旧偏好文件缺省为 true 的兼容读取。
+            var store = new MabiTool.Desktop.Infrastructure.DesktopPreferenceStore(prefPath);
+            store.Save(DesktopPreferences.Current with { CombatCompactNumbers = false });
+            Assert.False(store.Load().CombatCompactNumbers);
+            File.WriteAllText(prefPath, "{}");
+            Assert.True(store.Load().CombatCompactNumbers);
+        }
+        finally
+        {
+            CombatNumberFormat.Restore(compact);
+            window.Close();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
     }
 }

@@ -14,15 +14,18 @@ public sealed record TwCapabilityCheck(bool Enabled, string? Reason)
 /// <summary>
 /// 客户端构建的核对结果。已登记构建各项直接启用；未登记构建按运行时从客户端读出的协议枚举、收包签名与字段布局
 /// 逐项核对：<see cref="Identity"/>（本机身份与地图频道）、<see cref="Music"/>（合奏与演奏）、<see cref="Combat"/>（战斗统计与效果，
-/// 依赖身份）、<see cref="Health"/>（实体血量、死亡、离场与本机主目标，依赖战斗）。<see cref="KnownProtocols"/> 为分帧可识别的协议号集合，为空时不能抓包。
+/// 依赖身份）、<see cref="Health"/>（实体血量、死亡、离场与本机主目标，依赖战斗）、<see cref="Dungeon"/>（副本房间信号，依赖战斗）。
+/// <see cref="KnownProtocols"/> 为分帧可识别的协议号集合，为空时不能抓包。
 /// <see cref="ProtocolTranslation"/> 是按名称对应、编号与基线不同的协议的换算表；已登记构建与编号未变时为空表。
 /// </summary>
 public sealed record TwBuildVerdict(string Build, bool Registered, string? RegisteredName, TwCapabilityCheck Identity,
     TwCapabilityCheck Music, TwCapabilityCheck Combat, IReadOnlySet<int> KnownProtocols, TwCapabilityCheck? HealthCheck = null,
-    TwProtocolTranslation? Translation = null)
+    TwProtocolTranslation? Translation = null, TwCapabilityCheck? DungeonCheck = null)
 {
     /// <summary>实体血量能力的核对结果；构造时未给出时与战斗相同。</summary>
     public TwCapabilityCheck Health => HealthCheck ?? Combat;
+    /// <summary>副本房间信号的核对结果；构造时未给出时与战斗相同。</summary>
+    public TwCapabilityCheck Dungeon => DungeonCheck ?? Combat;
     /// <summary>当前客户端协议号到基线协议号的换算；没有换算时为空表。</summary>
     public TwProtocolTranslation ProtocolTranslation => Translation ?? TwProtocolTranslation.None;
     public bool CaptureUsable => KnownProtocols.Count > 0;
@@ -67,8 +70,8 @@ public sealed class TwProtocolTranslation
 /// </summary>
 public static class TwBuildVerification
 {
-    /// <summary>核对规则版本；规则变化后旧缓存失效（3：协议按名称对应，缓存带换算表）。</summary>
-    public const int RulesVersion = 3;
+    /// <summary>核对规则版本；规则变化后旧缓存失效（3：协议按名称对应，缓存带换算表；4：加副本房间信号；5：战斗加 NPC 出现）。</summary>
+    public const int RulesVersion = 5;
     public const string ProtocolChanged = "gameBuild.protocolChanged", LayoutChanged = "gameBuild.layoutChanged",
         VerifyFailed = "gameBuild.verifyFailed", IdentityUnavailable = "gameBuild.identityUnavailable";
     private const string Handler = "MM.Client.Framework.Network.GC.IGCPacketHandler";
@@ -88,11 +91,11 @@ public static class TwBuildVerification
         ["Shared.Protocols.ProtocolDatas.ReplicatedDatas.ConcertReplicatedData"],
         ["MabiTool.Tw20261110CharacterMusicSchema"]);
     private static readonly Requirement CombatRequirement = new(
-        ["CHANNEL_MyCharacterPersonalData_NTF", "CHANNEL_AppearingCharacter_NTF", "CHANNEL_AppearingAutomaton_NTF", "CHANNEL_HitPresentation_NTF",
+        ["CHANNEL_MyCharacterPersonalData_NTF", "CHANNEL_AppearingCharacter_NTF", "CHANNEL_AppearingAutomaton_NTF", "CHANNEL_AppearingNPC_NTF", "CHANNEL_HitPresentation_NTF",
             "CHANNEL_ShowDamageFloater_NTF", "REPLICATION_ActorBuff_Add_REPL", "REPLICATION_ActorBuff_Expire_REPL", "REPLICATION_ActorBuff_Refresh_REPL",
             "REPLICATION_ActorStatus_SetBreakPoint_REPL", "REPLICATION_ActorParameter_UpdateBreakPointMax_REPL", "CHANNEL_NotifyHealCasted_NTF",
             "CHANNEL_NotifyHealReceived_NTF", "REPLICATION_ActorStatus_SetHealth_REPL", "REPLICATION_ActorStates_SetCombatState_REPL"],
-        ["CHANNEL_AppearingAutomaton_NTF", "CHANNEL_HitPresentation_NTF", "CHANNEL_ShowDamageFloater_NTF", "CHANNEL_NotifyHealCasted_NTF",
+        ["CHANNEL_AppearingAutomaton_NTF", "CHANNEL_AppearingNPC_NTF", "CHANNEL_HitPresentation_NTF", "CHANNEL_ShowDamageFloater_NTF", "CHANNEL_NotifyHealCasted_NTF",
             "CHANNEL_NotifyHealReceived_NTF"],
         ["IActorBuffReplicated.Add", "IActorBuffReplicated.Refresh", "IActorBuffReplicated.Expire", "IActorStatusReplicated.SetBreakPoint",
             "IActorStatusReplicated.SetHealth", "IActorStatesReplicated.SetCombatState", "IActorParameterReplicated.UpdateBreakPointMax"],
@@ -110,7 +113,16 @@ public static class TwBuildVerification
             "IActorStatusReplicated.SetHealth5", "IActorStatusReplicated.SetHealth6", "IActorParameterReplicated.UpdateHealthMax",
             "IActorStatesReplicated.SetDead", "IMainTargetReplicated.SetTarget"],
         [], ["MabiTool.Tw20261110AutomatonSchema"]);
-    private static readonly Requirement[] Requirements = [IdentityRequirement, MusicRequirement, CombatRequirement, HealthRequirement];
+    /// <summary>副本房间：门下发只读门实体与正文末尾的 DoorIdentity、DoorState，按门正文与这两个类型的字段核对；副本状态与进入副本为 4 字节值。</summary>
+    private static readonly Requirement DungeonRequirement = new(
+        ["CHANNEL_AppearingDoor_NTF", "REPLICATION_DoorState_SetState_REPL", "REPLICATION_Dungeon_SetCurrentDungeon_REPL",
+            "REPLICATION_Dungeon_SetDungeonState_REPL"],
+        ["CHANNEL_AppearingDoor_NTF"],
+        ["IDoorStateReplicated.SetState", "IDungeonReplicated.SetCurrentDungeon", "IDungeonReplicated.SetDungeonState"],
+        ["Shared.Protocols.Replications.GroupReplicatedDatas.DoorPublicReplicatedData", "Shared.GameLogic.ChannelObjects.Characters.Dungeon.CharacterDungeonState",
+            "Shared.Symbols.DungeonSheetId"],
+        []);
+    private static readonly Requirement[] Requirements = [IdentityRequirement, MusicRequirement, CombatRequirement, HealthRequirement, DungeonRequirement];
 
     private static readonly Lazy<JsonDocument> Baseline = new(() => JsonDocument.Parse(
         typeof(TwBuildVerification).Assembly.GetManifestResourceStream("MabiTool.Tw20261110BuildFacts")!));
@@ -122,6 +134,7 @@ public static class TwBuildVerification
     public static IReadOnlyCollection<string> SchemaRoots { get; } = Requirements.SelectMany(value => value.Types)
         .Concat(["Shared.Protocols.Replications.GroupReplicatedDatas.CharacterPublicReplicatedData",
             "Shared.Protocols.Replications.GroupReplicatedDatas.AutomatonPublicReplicatedData",
+            "Shared.Protocols.Replications.GroupReplicatedDatas.NPCPublicReplicatedData",
             "Shared.Protocols.Replications.GroupReplicatedDatas.ChannelGlobalReplicatedData"])
         .Distinct(StringComparer.Ordinal).ToArray();
     /// <summary>读取客户端事实时需要的接口（收包处理器与各复制组）。</summary>
@@ -138,6 +151,7 @@ public static class TwBuildVerification
         var music = identity.Enabled ? Check(MusicRequirement, facts) : new(false, IdentityUnavailable);
         var combat = identity.Enabled ? Check(CombatRequirement, facts) : new(false, IdentityUnavailable);
         var health = combat.Enabled ? Check(HealthRequirement, facts) : combat;
+        var dungeon = combat.Enabled ? Check(DungeonRequirement, facts) : combat;
         // 换算表：所需协议里当前编号与基线编号不同的，按名称对应（当前客户端的协议号互不相同，换算不会冲突）。
         var protocols = Baseline.Value.RootElement.GetProperty("protocols");
         var translation = new Dictionary<int, int>();
@@ -145,7 +159,7 @@ public static class TwBuildVerification
             if (facts.Protocols.TryGetValue(name, out var current) && protocols.GetProperty(name).GetInt32() is var baseline && current != baseline &&
                 !translation.TryAdd(current, baseline))
                 return TwBuildVerdict.Failed(build, VerifyFailed);
-        return new(build, false, null, identity, music, combat, known, health, translation.Count == 0 ? null : new(translation));
+        return new(build, false, null, identity, music, combat, known, health, translation.Count == 0 ? null : new(translation), dungeon);
     }
 
     private static TwCapabilityCheck Check(Requirement requirement, ClientBuildFacts facts)
@@ -271,7 +285,7 @@ public static class TwBuildVerdictCache
     /// </summary>
     public const int MaximumEntries = 8;
     private sealed record Entry(int RulesVersion, string AssemblySha256, string MetadataSha256, string Build,
-        Check Identity, Check Music, Check Combat, int[] KnownProtocols, Check? Health = null, int[][]? Translation = null);
+        Check Identity, Check Music, Check Combat, int[] KnownProtocols, Check? Health = null, int[][]? Translation = null, Check? Dungeon = null);
     private sealed record Check(bool Enabled, string? Reason);
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     private static string FilePath(string directory, TwClientHashes hashes) =>
@@ -287,7 +301,8 @@ public static class TwBuildVerdictCache
             try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             if (entry is null || entry.RulesVersion != TwBuildVerification.RulesVersion || entry.AssemblySha256 != hashes.AssemblySha256 ||
                 entry.MetadataSha256 != hashes.MetadataSha256 || entry.Build != TwClientFingerprint.AdaptiveBuild(hashes.AssemblySha256, hashes.MetadataSha256) ||
-                entry.Identity is null || entry.Music is null || entry.Combat is null || entry.KnownProtocols is null || entry.Health is null) return null;
+                entry.Identity is null || entry.Music is null || entry.Combat is null || entry.KnownProtocols is null || entry.Health is null ||
+                entry.Dungeon is null) return null;
             Dictionary<int, int>? translation = null;
             if (entry.Translation is { } pairs)
             {
@@ -297,7 +312,8 @@ public static class TwBuildVerdictCache
             }
             return new(entry.Build, false, null, new(entry.Identity.Enabled, entry.Identity.Reason), new(entry.Music.Enabled, entry.Music.Reason),
                 new(entry.Combat.Enabled, entry.Combat.Reason), entry.KnownProtocols.Where(value => value > 0).ToFrozenSet(),
-                new(entry.Health.Enabled, entry.Health.Reason), translation is { Count: > 0 } ? new(translation) : null);
+                new(entry.Health.Enabled, entry.Health.Reason), translation is { Count: > 0 } ? new(translation) : null,
+                new(entry.Dungeon.Enabled, entry.Dungeon.Reason));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { return null; }
     }
@@ -313,7 +329,8 @@ public static class TwBuildVerdictCache
                 new(verdict.Combat.Enabled, verdict.Combat.Reason), verdict.KnownProtocols.Order().ToArray(),
                 new(verdict.Health.Enabled, verdict.Health.Reason),
                 verdict.ProtocolTranslation.IsEmpty ? null
-                    : verdict.ProtocolTranslation.Map.OrderBy(pair => pair.Key).Select(pair => new[] { pair.Key, pair.Value }).ToArray()), Options));
+                    : verdict.ProtocolTranslation.Map.OrderBy(pair => pair.Key).Select(pair => new[] { pair.Key, pair.Value }).ToArray(),
+                new(verdict.Dungeon.Enabled, verdict.Dungeon.Reason)), Options));
             File.Move(temporary, path, overwrite: true);
             Prune(directory);
         }

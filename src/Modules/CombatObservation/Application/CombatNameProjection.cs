@@ -31,6 +31,7 @@ public static partial class CombatNameProjection
         return value with
         {
             Encounter = encounter is null ? null : Project(encounter, names),
+            Dungeon = Dungeon(value.Dungeon, names),
             Entities = value.Entities.Select(entity => Project(entity, names)).ToArray(),
             SelfEffects = value.SelfEffects is { } effects ? Project(effects, names) : null,
             CurrentTarget = value.CurrentTarget is { } target
@@ -42,6 +43,7 @@ public static partial class CombatNameProjection
     public static CombatEncounter Project(CombatEncounter value, ICombatNameResolver names) => value with
     {
         Summary = LegacyRate(value.Summary),
+        Dungeon = Dungeon(value.Dungeon, names),
         Skills = value.Skills.Select(group => SkillGroup(group, names)).ToArray(),
         Targets = value.Targets.Select(group => TargetGroup(group, names)).ToArray(),
         EffectUptime = value.EffectUptime is { } uptime ? uptime with
@@ -107,6 +109,9 @@ public static partial class CombatNameProjection
         id.Value == 0 ? new(CombatNames.Skill, id, null, CombatNames.Unknown, "combat.skillUnmatched") :
         id.Value > uint.MaxValue ? new(CombatNames.Skill, id, null, CombatNames.Unknown, "combat.nameNotFound") :
         names.Resolve(CombatNames.Skill, (uint)id.Value);
+    /// <summary>一局副本的关卡名；副本表 ID 未知（中途接入没有收到进入副本）时为空。</summary>
+    private static CombatDungeonRun? Dungeon(CombatDungeonRun? run, ICombatNameResolver names) => run is null ? null
+        : run with { Name = run.DungeonSheetId.Value is > 0 and <= uint.MaxValue ? names.Resolve(CombatNames.Dungeon, (uint)run.DungeonSheetId.Value) : null };
     private static CombatResolvedName Effect(UInt64String id, ICombatNameResolver names) =>
         id.Value is 0 or > uint.MaxValue ? new(CombatNames.Effect, id, null, CombatNames.Unknown, "combat.nameNotFound") :
         names.Resolve(CombatNames.Effect, (uint)id.Value);

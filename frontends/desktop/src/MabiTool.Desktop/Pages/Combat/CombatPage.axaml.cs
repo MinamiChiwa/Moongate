@@ -6,13 +6,26 @@ namespace MabiTool.Desktop.Pages.Combat;
 
 public sealed partial class CombatPage : UserControl
 {
+    private bool listeningFormat;
+
     public CombatPage() => InitializeComponent();
 
     private CombatPageModel? Model => DataContext as CombatPageModel;
 
+    private void OnNumberFormatChanged(object? sender, EventArgs e)
+    {
+        DamageTable.RefreshDisplay();
+        HealingTable.RefreshDisplay();
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (!listeningFormat)
+        {
+            CombatNumberFormat.Changed += OnNumberFormatChanged;
+            listeningFormat = true;
+        }
         Model?.SetAttached(true);
     }
 
@@ -25,6 +38,11 @@ public sealed partial class CombatPage : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        if (listeningFormat)
+        {
+            CombatNumberFormat.Changed -= OnNumberFormatChanged;
+            listeningFormat = false;
+        }
         // 外壳切走页面时保留它（模型由外壳停用或释放），这里只停下页面自己的计时。
         Model?.SetAttached(false);
     }

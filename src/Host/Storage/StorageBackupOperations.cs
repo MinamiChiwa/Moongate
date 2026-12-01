@@ -8,7 +8,8 @@ using MabiTool.ModuleSdk;
 namespace MabiTool.Host.Storage;
 
 public sealed class StorageBackupOperations(OperationStore operations, SqliteStore database, AssetStore assets,
-    DataBackupStore backups, StorageDataCatalog data, LocalAuthService auth, TimeProvider clock) : BackgroundService
+    DataBackupStore backups, StorageDataCatalog data, LocalAuthService auth, TimeProvider clock,
+    Func<string?>? activeUpdateBackupProvider = null) : BackgroundService
 {
     private sealed record Job(string Id, DataBackupPurpose Purpose, CancellationTokenSource Stop, IDisposable Activity);
     private readonly Channel<Job> queue = Channel.CreateBounded<Job>(new BoundedChannelOptions(1) { SingleReader = true });
@@ -70,6 +71,9 @@ public sealed class StorageBackupOperations(OperationStore operations, SqliteSto
                 if (!auth.HasPermission(operation.Owner, ApiPermissions.StorageManage)) throw new OperationException("permission.denied", "备份授权已撤销");
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(job.Stop.Token); deadline.CancelAfter(TimeSpan.FromMinutes(15));
                 var snapshot = await database.CreateOrdinaryDataSnapshotAsync(assets, job.Purpose, deadline.Token);
+                if (job.Purpose == DataBackupPurpose.Automatic)
+                    await backups.PruneSupersededCombinedBackupsAsync(snapshot.SnapshotId, null,
+                        activeUpdateBackupProvider?.Invoke(), ct: deadline.Token);
                 backup = DataBackupStore.Summary(backups.Records().Single(x => x.Snapshot.SnapshotId == snapshot.SnapshotId));
             }
             catch (OperationCanceledException) { cancelled = true; }

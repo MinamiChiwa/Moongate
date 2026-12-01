@@ -410,6 +410,62 @@ public sealed class CombatHistoryTests
         Assert.Equal("observing", area.Operations.Get(operation.Id, "client-a", true).Phase);
     }
 
+    [Fact]
+    public async Task TimelineCompressionShrinksPagesAndUpgradesLegacyUncompressedRows()
+    {
+        await using var area = new Area();
+        var active = await area.Start();
+        for (var batch = 0; batch < 8; batch++)
+        {
+            var frames = Enumerable.Range(0, 50).Select(i => Damage("m" + (i % 4), batch * 5000 + i * 100, amount: (ulong)(1234 + i))).ToArray();
+            await area.Commit(active, Frame((ulong)(batch + 1), (batch + 1) * 5000, frames));
+        }
+        active.Stop("manual-stop", At.AddMilliseconds(41000), 41000, false);
+        var final = active.Capture();
+        Assert.True(await area.History.SaveAsync(final, OperationState.Succeeded));
+        var id = area.History.Query("client-a", false, new()).Items.Single().Id;
+        var storedPages = area.Database.Read(connection =>
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "SELECT first_index, document FROM combat_timeline_pages WHERE encounter_id=$id ORDER BY length(first_index),first_index";
+            cmd.Parameters.AddWithValue("$id", id);
+            using var reader = cmd.ExecuteReader();
+            var list = new List<(string FirstIndex, string Document)>();
+            while (reader.Read()) list.Add((reader.GetString(0), reader.GetString(1)));
+            return list;
+        });
+        Assert.NotEmpty(storedPages);
+        Assert.All(storedPages, p => Assert.StartsWith("br1:", p.Document, StringComparison.Ordinal));
+        var storedBytes = (long)area.Database.ReadScalar($"SELECT timeline_bytes FROM combat_encounters WHERE id='{id}'")!;
+        var legacyItems = area.History.Timeline("client-a", false, id, new(PageSize: 1000)).Items;
+        var legacyJson = JsonSerializer.Serialize(legacyItems, ContractJson.Options);
+        var rawBytes = System.Text.Encoding.UTF8.GetByteCount(legacyJson);
+        Assert.True(storedBytes < rawBytes / 4, $"stored={storedBytes} raw={rawBytes}");
+
+        // 模拟升级前未压缩时间线页：RecoverAsync 应一次性压缩并重算 timeline_bytes，查询结果完全一致。
+        var rawPages = storedPages.Select(p =>
+        {
+            using var source = new MemoryStream(Convert.FromBase64String(p.Document[4..]));
+            using var brotli = new System.IO.Compression.BrotliStream(source, System.IO.Compression.CompressionMode.Decompress);
+            using var reader = new StreamReader(brotli, System.Text.Encoding.UTF8);
+            var json = reader.ReadToEnd();
+            return (p.FirstIndex, Json: json, Bytes: System.Text.Encoding.UTF8.GetByteCount(json));
+        }).ToArray();
+        await area.Database.WriteAsync(tx =>
+        {
+            foreach (var p in rawPages)
+                tx.Execute("UPDATE combat_timeline_pages SET document=$doc,bytes=$bytes WHERE encounter_id=$id AND first_index=$first",
+                    ("$doc", p.Json), ("$bytes", p.Bytes), ("$id", id), ("$first", p.FirstIndex));
+            tx.Execute("UPDATE combat_encounters SET timeline_bytes=$bytes WHERE id=$id",
+                ("$bytes", rawPages.Sum(x => x.Bytes)), ("$id", id));
+            return 0;
+        });
+        await area.History.RecoverAsync();
+        var upgradedBytes = (long)area.Database.ReadScalar($"SELECT timeline_bytes FROM combat_encounters WHERE id='{id}'")!;
+        Assert.Equal(storedBytes, upgradedBytes);
+        Assert.Equal(legacyItems.Count, area.History.Timeline("client-a", false, id, new(PageSize: 1000)).Items.Count);
+    }
+
     private sealed class Area : IAsyncDisposable
     {
         private readonly string root;

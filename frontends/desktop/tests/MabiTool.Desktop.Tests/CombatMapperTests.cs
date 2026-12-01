@@ -133,6 +133,69 @@ public sealed class CombatMapperTests
         Assert.True(missing.Missing); Assert.Empty(missing.Rows);
     }
 
+    // 副本房间：房间用时与清场用时取后端，进行中的房间从进入时刻计时；相邻过道折叠成一行、展开后逐个列出；
+    // 浮窗的上一房间与已结束房间不算过道；不在副本、未连接、记录不在副本时写明原因，不显示 0。
+    [AvaloniaFact]
+    public void DungeonRoomsFoldCorridorsAndTimeTheOpenRoomFromItsEntry()
+    {
+        static CombatDungeonRoom Room(int ordinal, double at, double? clear, double? duration, bool combat, CombatDungeonRoomState state,
+            bool partial = false, bool transferred = false) => new(ordinal, Now.AddMilliseconds(at), 5000 + at, null,
+            duration is { } d ? Now.AddMilliseconds(at + d) : null, clear, duration, combat, state, partial, transferred);
+        var run = new CombatDungeonRun("run-1", new(3101), Now, 5000, null, CombatDungeonRunState.InProgress, 14_000,
+        [
+            Room(1, 14_000, 52_000, 61_000, true, CombatDungeonRoomState.Passed, partial: true),
+            Room(2, 75_000, null, 9_000, false, CombatDungeonRoomState.Passed),
+            Room(3, 84_000, null, 7_000, false, CombatDungeonRoomState.Passed, transferred: true),
+            Room(4, 91_000, null, null, true, CombatDungeonRoomState.InProgress)
+        ], Name: new("dungeon", new(3101), "巨魔洞穴", CombatNames.Resolved));
+        var workspace = Workspace([]) with { Dungeon = run };
+        var view = Map(workspace).Dungeon!;
+        Assert.Equal(("巨魔洞穴", "进行中", true), (view.Title, view.State, view.Ticking));
+
+        // 进入第 4 个房间 83 秒后。
+        var now = Now.AddMilliseconds(91_000 + 83_000);
+        var rows = view.Rows(now, foldCorridors: true);
+        Assert.Equal(["1", "2–3 · 过道 2 个", "4"], rows.Select(row => row.Room));
+        Assert.Equal(["1:01", "0:16", "1:23"], rows.Select(row => row.Duration));
+        Assert.Equal(["0:52", "不适用", "—"], rows.Select(row => row.Clear));
+        Assert.Equal(["已通过 · 中途接入", "已通过 · 跨实例", "进行中"], rows.Select(row => row.State));
+        Assert.Equal([false, false, true], rows.Select(row => row.Current));
+        Assert.Equal(["1", "2 · 过道", "3 · 过道", "4"], view.Rows(now, foldCorridors: false).Select(row => row.Room));
+        Assert.Equal("2:54", view.TotalDurationText(now));
+        Assert.Equal("总耗时 2:54 · 入口 0:14 · 4 个房间（过道 2 个）", view.Summary(now));
+        Assert.Equal(new DungeonLine("房间 4", "1:23"), view.CurrentLine(now));
+        Assert.Equal(new DungeonLine("上一房间 · 房间 1", "1:01"), view.PreviousLine(now));
+        Assert.Equal([new DungeonLine("房间 1（不完整）", "1:01")], view.Finished(now));
+
+        // 明细窗口的当前分段属于同一局：取当前一局，同样随时间计时。
+        var scoped = Map(workspace with { Encounter = workspace.Encounter! with { Dungeon = run } }).ScopeDungeon!;
+        Assert.True(scoped.Ticking);
+
+        // 中途离开：没有名称时为“副本 #表 ID”，没清完的房间用时未知，不再计时。
+        var left = Map(Workspace([]) with { Dungeon = run with { Name = null, State = CombatDungeonRunState.Left, EndReason = "dungeon.left",
+            Rooms = [.. run.Rooms.Take(3), Room(4, 91_000, null, null, true, CombatDungeonRoomState.Incomplete)] } }).Dungeon!;
+        Assert.Equal(("副本 #3101", "已离开", false), (left.Title, left.State, left.Ticking));
+        Assert.Contains("结束：离开副本", left.TitleTip);
+        Assert.Equal(("未知", "未知", "不完整"), (left.Rows(now, true)[^1].Duration, left.Rows(now, true)[^1].Clear, left.Rows(now, true)[^1].State));
+        Assert.Null(left.CurrentLine(now));
+
+        // 没有副本数据：写明原因；当前范围有数据而不在副本时，明细窗口写“这个范围不在副本中”。
+        var none = Map(Workspace([]));
+        Assert.Null(none.Dungeon);
+        Assert.Equal(("不在副本中", "这个范围不在副本中"), (none.DungeonNote, none.ScopeDungeonNote));
+        Assert.Equal("未连接后端", Map(null, connected: false).DungeonNote);
+
+        // 记录：不在副本时写明；在副本里时算到记录结束（进入第 4 个房间后 30 秒结束），不随时间增长。
+        // 保存的记录单调时点从 0 起算（与房间的抓包单调时点不在同一时钟上），按结束的墙钟时刻对照。
+        var stored = Workspace([]).Encounter!;
+        Assert.Equal("这条记录不在副本中", CombatMapper.MapRecord(new(true, "enc", stored, null, null, null)).ScopeDungeonNote);
+        var recorded = CombatMapper.MapRecord(new(true, "enc", stored with { StartedMonotonicMs = 0, EndedMonotonicMs = 121_000,
+            EndedAt = Now.AddMilliseconds(121_000), Dungeon = run }, null, null, null)).ScopeDungeon!;
+        Assert.False(recorded.Ticking);
+        Assert.Equal("2:01", recorded.TotalDurationText(now));
+        Assert.Equal("0:30", recorded.Rows(now, false)[^1].Duration);
+    }
+
     [AvaloniaFact]
     public void SummaryNumbersAndAttributionComeFromEncounter()
     {

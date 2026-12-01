@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +8,7 @@ using MabiTool.Modules.CombatObservation.Domain;
 
 namespace MabiTool.Modules.CombatObservation.Adapters;
 
-public sealed record CombatRetentionLimits(int MaximumEncounters = 100, long SoftBytes = 200 * 1024 * 1024, int MaximumObservations = 1000);
+public sealed record CombatRetentionLimits(int MaximumEncounters = 100, long SoftBytes = 30 * 1024 * 1024, int MaximumObservations = 1000);
 
 public sealed partial class CombatHistoryStore(SqliteStore database, OperationStore operations, string epoch,
     TimeProvider? timeProvider = null, CombatRetentionLimits? retention = null)
@@ -70,11 +71,70 @@ public sealed partial class CombatHistoryStore(SqliteStore database, OperationSt
         """);
     public static IReadOnlyList<DatabaseMigration> Migrations { get; } = Array.AsReadOnly([Migration, EncounterReferenceMigration, PreferencesMigration, ControlRevisionsMigration, ReadIndexesMigration]);
     private const string ActiveWorkspaceReference = "EXISTS (SELECT 1 FROM combat_observations o WHERE o.encounter_id=combat_encounters.id AND o.terminal=0)";
+    private const string TimelineCompressedPrefix = "br1:";
+    private const int MaximumTimelinePageBytes = 128 * 1024;
+    private const int MaximumTimelineReadBytes = 17 * 1024 * 1024;
+
     private static CombatRetentionLimits CheckLimits(CombatRetentionLimits value)
     {
-        if (value.MaximumEncounters is < 1 or > 100 || value.SoftBytes is < 1024 or > 200 * 1024 * 1024 ||
+        if (value.MaximumEncounters is < 1 or > 100 || value.SoftBytes is < 1024 or > 30 * 1024 * 1024 ||
             value.MaximumObservations is < 1 or > 1000) throw new ArgumentException("战斗历史限制超出登记上限");
         return value;
+    }
+
+    internal static (string Document, int StoredBytes) EncodeTimelinePage(string json)
+    {
+        var raw = Encoding.UTF8.GetBytes(json);
+        using var output = new MemoryStream();
+        using (var compressor = new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true))
+            compressor.Write(raw);
+        var encoded = TimelineCompressedPrefix + Convert.ToBase64String(output.GetBuffer(), 0, (int)output.Length);
+        return (encoded, Encoding.UTF8.GetByteCount(encoded));
+    }
+
+    internal static CombatTimelineItem[] DecodeTimelinePage(string stored, int remainingBudgetBytes, out int uncompressedBytes)
+    {
+        if (remainingBudgetBytes <= 0) throw new OperationException("resource.capacityExceeded", "时间线读取超过预算");
+        if (!stored.StartsWith(TimelineCompressedPrefix, StringComparison.Ordinal))
+        {
+            uncompressedBytes = Encoding.UTF8.GetByteCount(stored);
+            if (uncompressedBytes > remainingBudgetBytes)
+                throw new OperationException("resource.capacityExceeded", "时间线读取超过预算");
+            return JsonSerializer.Deserialize<CombatTimelineItem[]>(stored, ContractJson.Options)!;
+        }
+        var maxAllowed = Math.Min(MaximumTimelinePageBytes, remainingBudgetBytes);
+        try
+        {
+            var compressed = Convert.FromBase64String(stored[TimelineCompressedPrefix.Length..]);
+            using var source = new MemoryStream(compressed);
+            using var stream = new BrotliStream(source, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            var block = new byte[16384];
+            int read;
+            while ((read = stream.Read(block, 0, block.Length)) > 0)
+            {
+                if (output.Length + read > maxAllowed)
+                    throw new OperationException("resource.capacityExceeded", "时间线读取超过预算");
+                output.Write(block, 0, read);
+            }
+            uncompressedBytes = (int)output.Length;
+            return JsonSerializer.Deserialize<CombatTimelineItem[]>(output.GetBuffer().AsSpan(0, uncompressedBytes), ContractJson.Options)
+                ?? throw new InvalidDataException();
+        }
+        catch (Exception error) when (error is InvalidDataException or FormatException or JsonException)
+        {
+            throw new StorageException("storage.assetDamaged", "战斗时间线页已损坏", error);
+        }
+    }
+
+    private void EvictEncounterCaches(string encounterId)
+    {
+        lock (timelineCache) timelineCache.Remove(encounterId);
+        lock (rangeGate)
+        {
+            var keys = rangeCache.Keys.Where(k => k.Encounter == encounterId).ToArray();
+            foreach (var key in keys) rangeCache.Remove(key);
+        }
     }
     public static string ETag(CombatEncounter value) => $"\"combat-boundary-{value.Id}-{value.BoundaryRevision ?? value.Revision}\"";
     public static string WorkspaceETag(CombatWorkspace value) => $"\"combat-boundary-{value.Observation.Id}-{value.BoundaryRevision ?? value.Revision}\"";
@@ -236,7 +296,11 @@ public sealed partial class CombatHistoryStore(SqliteStore database, OperationSt
         if (committed && terminal is not null) EndLive(checkpoint.Workspace.Observation.Id);
         // 预算清理放在检查点事务之后单独提交：检查点写事务只含本次观测数据，不随历史条数增长；清理失败时留到下一次关闭或手动清理。
         if (committed && historyClosed)
-            try { await database.WriteAsync(tx => Clean(tx), ct); }
+            try
+            {
+                var cleaned = await database.WriteAsync(tx => Clean(tx), ct);
+                if (cleaned.RemovedEncounters > 0) await database.ReclaimFreePagesAsync(null, ct);
+            }
             catch (OperationException) { }
         return committed;
     }
@@ -259,7 +323,8 @@ public sealed partial class CombatHistoryStore(SqliteStore database, OperationSt
             {
                 if (entries.Count == 0) return;
                 var json = "[" + string.Join(',', entries.Select(x => x.Json)) + "]";
-                pages.Add(new(group.Key, entries[0].Item.Index.ToString(), entries[^1].Item.Index.ToString(), json, Encoding.UTF8.GetByteCount(json)));
+                var (stored, storedBytes) = EncodeTimelinePage(json);
+                pages.Add(new(group.Key, entries[0].Item.Index.ToString(), entries[^1].Item.Index.ToString(), stored, storedBytes));
                 entries.Clear(); bytes = 2;
             }
         }
@@ -293,6 +358,7 @@ public sealed partial class CombatHistoryStore(SqliteStore database, OperationSt
             Append(tx, "combat-closed", value.Id, revision, "combat.encounter.closed", new CombatEncounterClosed(value.Owner, value.ObservationId, value.Id,
                 revision, value.Summary with { Revision = revision }, value.Summary.BoundaryReason, Deleted: true));
             tx.Execute("DELETE FROM combat_encounters WHERE id=$id", ("$id", value.Id)); count--; bytes -= size; historyRemoved = true;
+            EvictEncounterCaches(value.Id);
             if (reportedPrincipal is null || value.Owner == reportedPrincipal) { removed++; removedBytes += size; }
             var workspaceJson = tx.Scalar("SELECT workspace FROM combat_observations WHERE id=$id AND terminal=1 AND encounter_id=$encounter",
                 ("$id", value.ObservationId), ("$encounter", value.Id)) as string;
@@ -318,13 +384,18 @@ public sealed partial class CombatHistoryStore(SqliteStore database, OperationSt
         return new((int)count, new((ulong)bytes), (int)favorites, new((ulong)protectedBytes), count > limits.MaximumEncounters || bytes > limits.SoftBytes,
             removed, new((ulong)removedBytes));
     }
-    public Task<CombatStorageSummary> CleanAsync(string principal, string? key, CancellationToken ct = default, bool owner = false) => database.WriteAsync(tx =>
+    public async Task<CombatStorageSummary> CleanAsync(string principal, string? key, CancellationToken ct = default, bool owner = false)
     {
-        var hash = owner ? "cleanup:owner" : "cleanup:scoped";
-        var receipt = Receipt<CombatStorageSummary>(tx, principal, "cleanup", "history", key, hash);
-        if (receipt is not null) return receipt;
-        var result = Clean(tx, owner ? null : principal); SaveReceipt(tx, principal, "cleanup", "history", key!, hash, result); return result;
-    }, ct);
+        var result = await database.WriteAsync(tx =>
+        {
+            var hash = owner ? "cleanup:owner" : "cleanup:scoped";
+            var receipt = Receipt<CombatStorageSummary>(tx, principal, "cleanup", "history", key, hash);
+            if (receipt is not null) return receipt;
+            var cleaned = Clean(tx, owner ? null : principal); SaveReceipt(tx, principal, "cleanup", "history", key!, hash, cleaned); return cleaned;
+        }, ct);
+        if (result.RemovedEncounters > 0) await database.ReclaimFreePagesAsync(null, ct);
+        return result;
+    }
     public async Task<CombatEncounter> FavoriteAsync(string principal, bool owner, string id, CombatFavoriteRequest request, string? key, string? etag, CancellationToken ct = default)
     {
         if (etag is null) throw new OperationException("revision.required", "收藏操作需要 If-Match");

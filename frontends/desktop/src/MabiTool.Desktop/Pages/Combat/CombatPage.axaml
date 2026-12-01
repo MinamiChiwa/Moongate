@@ -269,7 +269,7 @@
 
       <!--
         卡片网格（三列，窄时两列、一列）：顺序与尺寸档在“编辑布局”里调整并按列数保存，这里写的是缺省布局。
-        统计范围、伤害、治疗、破防期间、明细、战斗记录全宽（高度随内容）；自身效果与怪物效果各半宽×2，等宽并排。
+        统计范围、伤害、治疗、副本房间、破防期间、明细、战斗记录全宽（高度随内容）；自身效果与怪物效果各半宽×2，等宽并排。
       -->
       <controls:CardGrid x:Name="CardsGrid">
 
@@ -335,7 +335,7 @@
                       <!-- 伤害与占比完整显示，名称在剩余宽度内截断。 -->
                       <DockPanel>
                         <TextBlock DockPanel.Dock="Right" Classes="muted" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center">
-                          <Run Text="{Binding Damage}" /><Run Text=" · " /><Run Text="{Binding Share}" />
+                          <Run Text="{Binding DisplayDamage}" /><Run Text=" · " /><Run Text="{Binding Share}" />
                         </TextBlock>
                         <TextBlock Classes="name strong" FontSize="13" MaxWidth="150" VerticalAlignment="Center" Text="{Binding Name}" />
                       </DockPanel>
@@ -365,6 +365,11 @@
         <controls:Card.Icon>
           <controls:IconTile Slot="panel.combat.damage" Fallback="{DynamicResource C.DamageGlyph}" Accent="{StaticResource CombatBrush}" />
         </controls:Card.Icon>
+        <controls:Card.Actions>
+          <Button x:Name="CompactNumbersButton" Classes="chip" Classes.active="{Binding CompactNumbers}"
+                  Content="{DynamicResource C.CompactNumbers}" ToolTip.Tip="{DynamicResource C.CompactNumbersTip}"
+                  Command="{Binding ToggleCompactNumbersCommand}" />
+        </controls:Card.Actions>
         <StackPanel Spacing="14">
           <ItemsControl x:Name="KpiTiles" ItemsSource="{Binding Kpis}">
             <ItemsControl.ItemsPanel>
@@ -377,10 +382,10 @@
                     <TextBlock Classes="name muted" FontSize="12" Text="{Binding Label}" />
                     <!-- 数值不截断：放不下时整体缩小。 -->
                     <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                      <TextBlock Classes="kpi" Classes.primary="{Binding Primary}" Text="{Binding Value}" />
+                      <TextBlock Classes="kpi" Classes.primary="{Binding Primary}" Text="{Binding DisplayValue}" />
                     </Viewbox>
                     <!-- 说明行始终占位：出现或消失时数值块高度不变。 -->
-                    <TextBlock Classes="name muted" FontSize="12" MinHeight="16" Text="{Binding Note}" ToolTip.Tip="{Binding Note}" />
+                    <TextBlock Classes="name muted" FontSize="12" MinHeight="16" Text="{Binding DisplayNote}" ToolTip.Tip="{Binding Note}" />
                   </StackPanel>
                 </Border>
               </DataTemplate>
@@ -412,7 +417,7 @@
               </DockPanel>
               <controls:MeterBar Value="{Binding TargetDetail.Ratio, FallbackValue=0}" Fill="{StaticResource CombatBrush}" Track="{DynamicResource TrackBrush}" />
               <TextBlock Classes="name muted" FontSize="12">
-                <Run Text="{DynamicResource C.MyContribution}" /><Run Text=" " /><Run Text="{Binding TargetDetail.Damage, FallbackValue=''}" />
+                <Run Text="{DynamicResource C.MyContribution}" /><Run Text=" " /><Run Text="{Binding TargetDetailDamage}" />
               </TextBlock>
             </StackPanel>
           </Border>
@@ -440,7 +445,7 @@
             <Border x:Name="FirstAttackRow" BorderBrush="{DynamicResource HairlineBrush}" BorderThickness="0,1,0,0" Padding="8,6">
               <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Classes="strong" Margin="12,0,0,0" VerticalAlignment="Center"
-                           Text="{Binding FirstAttack.Damage, FallbackValue=''}" />
+                           Text="{Binding FirstAttackDamage}" />
                 <controls:ReflowPanel MinItemWidth="160" Spacing="12" VerticalAlignment="Center">
                   <TextBlock Classes="name strong" Text="{Binding FirstAttack.Skill, FallbackValue=''}"
                              ToolTip.Tip="{Binding FirstAttack.SkillHint, FallbackValue=''}" />
@@ -500,7 +505,7 @@
                 <DataTemplate DataType="combat:HealingTile">
                   <StackPanel Orientation="Horizontal" Spacing="6" ToolTip.Tip="{Binding Note}">
                     <TextBlock Classes="name muted" FontSize="12" VerticalAlignment="Center" Text="{Binding Label}" />
-                    <TextBlock FontSize="16" FontWeight="Black" VerticalAlignment="Center" Text="{Binding Value}" />
+                    <TextBlock FontSize="16" FontWeight="Black" VerticalAlignment="Center" Text="{Binding DisplayValue}" />
                   </StackPanel>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -635,6 +640,34 @@
         </DataTemplate></controls:DeferredContent>
       </controls:Card>
 
+      <!--
+        副本房间：当前一局（不在副本时为最近一局）的关卡名、整局状态（标题行）、入口段用时与房间数，下方房间表（房间、房间用时、清场用时、状态）；
+        进行中的房间按本机时钟计时，相邻的过道默认折叠成一行，“展开过道”逐个列出。没有副本数据时只写一句原因。
+      -->
+      <controls:Card x:Name="DungeonPanel" CardId="dungeon" Title="{DynamicResource C.Dungeon}" TitleTip="{DynamicResource C.DungeonTip}"
+                     AllowedSizes="TwoByAuto,HalfByAuto">
+        <controls:Card.Status>
+          <TextBlock x:Name="DungeonStateText" Classes="note" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                     Text="{Binding DungeonState}" IsVisible="{Binding HasDungeon}" />
+        </controls:Card.Status>
+        <controls:Card.Actions>
+          <Button x:Name="CorridorsButton" Classes="chip" Classes.active="{Binding CorridorsExpanded}" Content="{Binding CorridorsToggleText}"
+                  Command="{Binding ToggleCorridorsCommand}" IsVisible="{Binding HasCorridors}" />
+        </controls:Card.Actions>
+        <Panel>
+          <TextBlock x:Name="DungeonNoteText" Classes="note" Text="{Binding DungeonNote}" IsVisible="{Binding NoDungeon}" />
+          <StackPanel Spacing="8" IsVisible="{Binding HasDungeon}">
+            <WrapPanel ItemSpacing="12" LineSpacing="2">
+              <TextBlock x:Name="DungeonTitleText" Classes="h2" FontSize="17" MaxWidth="420" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                         Text="{Binding DungeonTitle}" ToolTip.Tip="{Binding DungeonTitleTip}" />
+              <TextBlock x:Name="DungeonSummaryText" Classes="note" VerticalAlignment="Center" Text="{Binding DungeonSummary}" />
+            </WrapPanel>
+            <tables:DataTable x:Name="DungeonTable" TableId="combat.dungeonRooms" ColumnsSource="{Binding DungeonColumns}"
+                              ItemsSource="{Binding DungeonRows}" EmptyText="{DynamicResource C.DungeonNoRooms}" BodyMaxHeight="260" />
+          </StackPanel>
+        </Panel>
+      </controls:Card>
+
       <!-- 9. 破防期间 -->
       <controls:Card x:Name="BreakPanel" CardId="break" Title="{DynamicResource C.BreakTitle}" IsVisible="{Binding HasBreak}"
                      AllowedSizes="ThreeByTwo,TwoByTwo,HalfByTwo">
@@ -644,21 +677,21 @@
               <StackPanel>
                 <TextBlock Classes="name muted" FontSize="12" Text="{DynamicResource C.BreakDamage}" />
                 <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                  <TextBlock x:Name="BreakDamageText" FontSize="22" FontWeight="Black" Text="{Binding Break.Damage, FallbackValue=''}" />
+                  <TextBlock x:Name="BreakDamageText" FontSize="22" FontWeight="Black" Text="{Binding BreakDamage}" />
                 </Viewbox>
               </StackPanel>
             </Border>
             <Border Classes="inset" Padding="12,10">
               <StackPanel>
                 <TextBlock Classes="name muted" FontSize="12" Text="{DynamicResource C.BreakCount}" />
-                <TextBlock FontSize="22" FontWeight="Black" Text="{Binding Break.Count, FallbackValue=''}" />
+                <TextBlock FontSize="22" FontWeight="Black" Text="{Binding BreakCount}" />
               </StackPanel>
             </Border>
             <Border Classes="inset" Padding="12,10">
               <StackPanel>
                 <TextBlock Classes="name muted" FontSize="12" Text="{DynamicResource C.BreakAverage}" />
                 <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left">
-                  <TextBlock FontSize="22" FontWeight="Black" Text="{Binding Break.Average, FallbackValue=''}" />
+                  <TextBlock FontSize="22" FontWeight="Black" Text="{Binding BreakAverage}" />
                 </Viewbox>
               </StackPanel>
             </Border>
@@ -666,7 +699,7 @@
           <controls:ReflowPanel MinItemWidth="120" Spacing="10">
             <controls:PairRow>
               <TextBlock Classes="muted" FontSize="13" Text="{DynamicResource C.BreakDps}" />
-              <TextBlock x:Name="BreakDpsText" Classes="unconfirmed" FontSize="13" Text="{Binding Break.Dps, FallbackValue=''}" />
+              <TextBlock x:Name="BreakDpsText" Classes="unconfirmed" FontSize="13" Text="{Binding BreakDps}" />
             </controls:PairRow>
             <controls:PairRow>
               <TextBlock Classes="muted" FontSize="13" Text="{DynamicResource C.BreakDuration}" />
@@ -772,7 +805,7 @@
                       <TextBlock Classes="name" Text="{Binding Segment}" IsVisible="{Binding HasSegment}" />
                       <DockPanel>
                         <TextBlock DockPanel.Dock="Left" Margin="0,0,16,0" Text="{Binding Length}" />
-                        <TextBlock Classes="name" Text="{Binding Dps}" />
+                        <TextBlock Classes="name" Text="{Binding DisplayDps}" />
                       </DockPanel>
                       <TextBlock Classes="body strong" Text="{Binding Quality}" />
                       <TextBlock Classes="name strong" Foreground="{DynamicResource UnknownBrush}" Text="{DynamicResource C.DataIncomplete}"

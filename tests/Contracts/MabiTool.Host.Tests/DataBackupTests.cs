@@ -131,6 +131,37 @@ public sealed class DataBackupTests
         Assert.Equal("recovery", File.ReadAllText(path));
     }
 
+    [Fact]
+    public async Task CombinedBackupRetentionKeepsOnlyOneLatestAutomaticOrUpdateBackupWhileProtectingActiveUpdate()
+    {
+        await using var work = new StorageTestWorkspace();
+        var store = new DataBackupStore(work.Database, work.Paths);
+        var firstAuto = await work.Database.CreateOrdinaryDataSnapshotAsync(work.Assets);
+        work.Clock.Advance(TimeSpan.FromHours(1));
+        DatabaseBackupDescriptor updateOld, updateNew;
+        using (var maintenance = work.Database.Activities.TryEnterMaintenance("update")!)
+        {
+            updateOld = await work.Database.CreateDatabaseBackupAsync(maintenance);
+            work.Clock.Advance(TimeSpan.FromMinutes(10));
+            updateNew = await work.Database.CreateDatabaseBackupAsync(maintenance);
+        }
+        // 新建自动备份时，同时清掉旧自动备份和未受活动更新事务保护的更新前数据库备份；进行中更新所记备份不删。
+        await store.PruneSupersededCombinedBackupsAsync(null, updateNew.BackupId, updateNew.BackupId);
+        Assert.False(Directory.Exists(work.Paths.Resolve("backups", "data", firstAuto.SnapshotId)));
+        Assert.False(Directory.Exists(work.Paths.Resolve("backups", "database", updateOld.BackupId)));
+        Assert.True(Directory.Exists(work.Paths.Resolve("backups", "database", updateNew.BackupId)));
+
+        work.Clock.Advance(TimeSpan.FromHours(1));
+        var latestAuto = await work.Database.CreateOrdinaryDataSnapshotAsync(work.Assets);
+        await store.PruneSupersededCombinedBackupsAsync(latestAuto.SnapshotId, null, activeUpdateBackupId: updateNew.BackupId);
+        Assert.True(Directory.Exists(work.Paths.Resolve("backups", "database", updateNew.BackupId)));
+
+        // 更新事务结束后再清理，只留最新一份自动备份。
+        await store.PruneSupersededCombinedBackupsAsync(latestAuto.SnapshotId, null, activeUpdateBackupId: null);
+        Assert.False(Directory.Exists(work.Paths.Resolve("backups", "database", updateNew.BackupId)));
+        await work.Database.VerifyDataSnapshotAsync(latestAuto.SnapshotId, latestAuto);
+    }
+
     private static Task<MabiTool.Contracts.AssetSnapshot> Put(AssetStore assets, string text) =>
         assets.PutAsync("music-library", "saved", "text/plain", new MemoryStream(Encoding.UTF8.GetBytes(text)));
     private static object? Scalar(string path, string sql)

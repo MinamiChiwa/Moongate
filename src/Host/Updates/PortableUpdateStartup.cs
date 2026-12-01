@@ -7,10 +7,13 @@ namespace MabiTool.Host.Updates;
 
 /// <summary>
 /// 宿主启动时与替换器的约定：回退时旧宿主先恢复安装前的数据库备份再打开数据库；
-/// 替换器启动的版本就绪后写出健康标记；事务结束后的下一次成功启动清理上一版文件与暂存。
+/// 替换器启动的版本就绪后写出健康标记；新版本提交后由正在运行的新宿主立即清理上一版文件与暂存（删不掉时下次启动再删）。
 /// </summary>
 internal static class PortableUpdateStartup
 {
+    internal static readonly TimeSpan DefaultCommitWatchTimeout = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan DefaultCommitPollInterval = TimeSpan.FromMilliseconds(300);
+
     /// <summary>日志登记了恢复请求、且本宿主就是回退后启动的旧版本时，在数据根独占锁下用离线恢复换回安装前的数据库。</summary>
     internal static async Task RestoreDatabaseIfRequestedAsync(PortableInstallation? installation, StorageOptions storage)
     {
@@ -26,9 +29,10 @@ internal static class PortableUpdateStartup
     }
 
     /// <summary>宿主完成数据迁移并开始监听后调用；<paramref name="database"/> 用于事务结束后回收更早的更新前数据库备份。</summary>
-    internal static void ReportReady(PortableInstallation? installation, SqliteStore? database = null)
+    internal static Task ReportReady(PortableInstallation? installation, SqliteStore? database = null,
+        CancellationToken stoppingToken = default)
     {
-        if (installation is null) return;
+        if (installation is null) return Task.CompletedTask;
         var root = installation.ToolRoot;
         if (UpdateJournal.Read(root) is { } journal)
         {
@@ -39,23 +43,85 @@ internal static class PortableUpdateStartup
                 {
                     Directory.CreateDirectory(UpdateLayout.Transaction(root, journal.TransactionId));
                     File.WriteAllText(UpdateLayout.Healthy(root, journal.TransactionId, launched[1]), DateTimeOffset.UtcNow.ToString("O"));
+                    return WatchCommitAndCleanupAsync(installation, database, stoppingToken);
                 }
             }
             else
             {
-                // 事务结束后的下一次成功启动：上一版文件、暂存与下载缓存不再需要，结果文件保留给设置页显示；
-                // 计划按版本回收：提交后不高于新版本而删除，回退或中止后仍高于旧版本而保留。
-                foreach (var directory in new[] { "previous", "staging", "transactions", "downloads" })
-                    UpdatePaths.DeleteOwnedTree(Path.Combine(UpdateLayout.Root(root), directory));
-                // 更新前的数据库备份只留这次事务的一份，更早各次更新留下的删除（自动与手动备份有快照登记，不受影响）。
-                if (database is not null)
-                    try { database.PruneUpdateDatabaseBackupsAsync(journal.BackupId).GetAwaiter().GetResult(); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or StorageException or ObjectDisposedException or System.Data.Common.DbException) { }
-                File.Delete(UpdateLayout.Journal(root));
+                CleanupFinalizedUpdateAsync(root, installation.Identity.DisplayVersion, journal.BackupId, database, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                return Task.CompletedTask;
             }
         }
         // 已保存的计划、清单、暂存与下载不高于当前运行版本（更新成功、手动覆盖升级）或已过期时作废。
         try { UpdateRetention.RetainAsync(root, installation.Identity.DisplayVersion, DateTimeOffset.UtcNow).GetAwaiter().GetResult(); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or UpdatePackageException) { }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>新版本写出健康标记后等待替换器提交并退出，随即删除上一版文件、暂存、下载缓存与替换器副本，不等下一次启动。</summary>
+    internal static async Task WatchCommitAndCleanupAsync(PortableInstallation installation, SqliteStore? database,
+        CancellationToken stoppingToken, TimeSpan? timeout = null, TimeSpan? pollInterval = null)
+    {
+        var root = installation.ToolRoot;
+        var deadline = DateTimeOffset.UtcNow + (timeout ?? DefaultCommitWatchTimeout);
+        var interval = pollInterval ?? DefaultCommitPollInterval;
+        try
+        {
+            while (DateTimeOffset.UtcNow <= deadline)
+            {
+                stoppingToken.ThrowIfCancellationRequested();
+                var journal = UpdateJournal.Read(root);
+                if (journal is null) break;
+                if (journal.IsFinal && !UpdateLayout.ReplacerActive(root))
+                {
+                    await CleanupFinalizedUpdateAsync(root, installation.Identity.DisplayVersion, journal.BackupId, database, stoppingToken)
+                        .ConfigureAwait(false);
+                    return;
+                }
+                await Task.Delay(interval, stoppingToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+    }
+
+    private static async Task CleanupFinalizedUpdateAsync(string root, string displayVersion, string? keepBackupId,
+        SqliteStore? database, CancellationToken ct)
+    {
+        var updateRoot = UpdateLayout.Root(root);
+        // 上一版文件、暂存与下载缓存各自独立删除，避免替换器可执行映像尚未释放锁时阻挡删除 previous/staging/downloads。
+        var coreCleaned = true;
+        foreach (var directory in new[] { "previous", "staging", "downloads" })
+        {
+            try { UpdatePaths.DeleteOwnedTree(Path.Combine(updateRoot, directory)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or UpdatePackageException) { coreCleaned = false; }
+        }
+        var transactionsDeleted = false;
+        var transactionsPath = Path.Combine(updateRoot, "transactions");
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                UpdatePaths.DeleteOwnedTree(transactionsPath);
+                transactionsDeleted = true;
+                break;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or UpdatePackageException)
+            {
+                if (attempt == 5 || ct.IsCancellationRequested) break;
+                try { await Task.Delay(250, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+        if (database is not null && keepBackupId is not null)
+            try { await new DataBackupStore(database, database.Paths).PruneSupersededCombinedBackupsAsync(null, keepBackupId, null, ct: ct).ConfigureAwait(false); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or StorageException or ObjectDisposedException or System.Data.Common.DbException) { }
+        if (coreCleaned && transactionsDeleted)
+        {
+            try { File.Delete(UpdateLayout.Journal(root)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        try { await UpdateRetention.RetainAsync(root, displayVersion, DateTimeOffset.UtcNow, token: ct).ConfigureAwait(false); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or UpdatePackageException or OperationCanceledException) { }
     }
 }

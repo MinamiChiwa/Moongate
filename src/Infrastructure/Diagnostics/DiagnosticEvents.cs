@@ -160,11 +160,15 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition LifeFishingVision = new("life.fishing.vision", "life", "life.fishing", DiagnosticLevel.Info,
         ["frames", "sceneFrames", "unknownFrames", "dialogFrames", "mountedFrames", "luminance", "captureMs", "firstFrameMs"]);
 
+    /// <summary>生活读取一块失败（会自动重读）：section 为 gather/alter/works/craft，reason 为原因码，failures 为这块连续失败的次数。</summary>
+    public static readonly DiagnosticEventDefinition LifeReadFailed = new("life.read.failed", "life", "life.read", DiagnosticLevel.Info,
+        ["section", "reason", "failures"]);
+
     public static IReadOnlyList<DiagnosticEventDefinition> All { get; } = [BindingChanged, GameBuildChecked, AutomationChanged, ChannelSelected, CaptureSummary, CaptureParse, CaptureReassembly, CaptureConnections, CapturePrimary, CaptureDevice, WorkerStarted, WorkerStopped, WorkerFaulted, CaptureStarted,
         CaptureEnded, InventorySynced, InventoryFrameState, InventoryFrameRejected, SegmentStarted, SegmentEnded, CombatFrameRejected, CombatDisplayLatency, HostLog, ColorRunStarted, ColorRunEnded, RoomConnection, DebugCaptureStarted, DebugCaptureEnded, LegacyDataImported, HostPortFallback,
         FrameRejected, CaptureGap, InterestsChanged, SubscriptionChanged, ConnectionChanged, InventoryFrame,
         ChannelConnected, ChannelRequest, ChannelFault, ChannelClosed,
-        GameCliCall, GameCliCallFailed, GameCliState, GameCliAction, GameCliPerformance, GameCliRoom, GameCliData, LifeFishingCapability, LifeFishingEnded, LifeFishingVision];
+        GameCliCall, GameCliCallFailed, GameCliState, GameCliAction, GameCliPerformance, GameCliRoom, GameCliData, LifeFishingCapability, LifeFishingEnded, LifeFishingVision, LifeReadFailed];
     private static readonly Dictionary<string, DiagnosticEventDefinition> ByCode = All.ToDictionary(x => x.Code, StringComparer.Ordinal);
     public static DiagnosticEventDefinition? Find(string code) => ByCode.GetValueOrDefault(code);
     public static string LevelName(DiagnosticLevel level) => level switch

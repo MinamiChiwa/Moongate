@@ -9,7 +9,8 @@ namespace MabiTool.Providers.TwObservation.Tests;
 /// <summary>按客户端 Sheetdata 的键块与行正文编码合成效果、符文词条与符文参数表，核对数值代入、运行时模板与列结构不符时的原因。</summary>
 public sealed class ClientEquipmentCatalogTests
 {
-    private const uint BonusEffect = 1001, JewelEffect = 1002, HalfEffect = 1003, DescribedOption = 2001, ParameterOption = 2002;
+    private const uint BonusEffect = 1001, JewelEffect = 1002, HalfEffect = 1003, DescribedOption = 2001, ParameterOption = 2002,
+        ItemRune = 3001, UniqueRune = 3002, RuneItem = 4001;
 
     private sealed class Sheets
     {
@@ -88,7 +89,14 @@ public sealed class ClientEquipmentCatalogTests
         ["MagicEffect"] = ["Id", "GroupName", "Tier", "Activation", "Execution", "Action", "IsUnique", "Tooltip", "Grade"],
         ["RuneOption"] = ["Id", "Transcendable", "MagicEffectList", "Description", "UniqueOptionIdentifierDescription", "UniqueOptionIdentifier",
             "UniquePriority", "RemoveBuffList"],
-        ["MagicEffectRuneParameter"] = ["Id", "Value"]
+        ["MagicEffectRuneParameter"] = ["Id", "Value"],
+        ["Rune"] = ["Index", "Id", "Rarity", "Season", "CombatJobSheetId", "RuneTag", "IsOriginal", "BaseRuneSheetId",
+            "RuneAttachableType", "Tier", "CarvingProbabilityPresetId", "CombatScore", "TranscendCombatScore", "EnhanceCostGroupId", "RuneReturnRateOnCarvingFailed",
+            "CarvingRuneEnhanceMaxLevel", "IsAbleAlchemy", "MagicEffectNameForPrefix", "MagicEffectName", "ArcaneResistance", "Option1", "Option2", "Option3",
+            "Option4", "SkillSlotEnhancementSheetId", "CarvingRuneIconPath", "IconPath", "CommentRuneGroupSheetId"],
+        ["Socketable"] = ["Id", "DisplayName", "FlavorText", "SocketableType", "IsSellable", "SellingPrice", "CanDisassemble",
+            "DisassembleResult", "ShowItemGetEffect", "CanTrade", "CanTradeCount", "ListedMarketBoardType", "MarketCollectionDiscloseTime", "StorageAvailability",
+            "RuneSheetId", "JewelSheetId", "DisplayPriority"]
     };
 
     private static (byte[] Meta, byte[] Text, byte[] Data, byte[] Strings) Fixture()
@@ -121,6 +129,14 @@ public sealed class ClientEquipmentCatalogTests
         // 符文参数：Normal 197，Carved0–Carved20 为 197+等级。
         sheets.Table("MagicEffectRuneParameter", Bytes(Key("Rune_Test_Half")),
             Bytes(new object[] { Int(197) }.Concat(Enumerable.Range(0, 21).Select(level => (object)Int(197 + level))).ToArray()));
+        // 符文：键块为 Id、Rarity（枚举文字）、Season、CombatJobSheetId；行正文的 MagicEffectName 是符文自己的名称。
+        byte[] RuneKey(uint id) => Bytes(id, V(sheets.Text("Unique")), V(0), 0u);
+        byte[] Rune(string name) => Bytes(0u, (byte)0, 0u, V(0), Int(4), 0u, Int(0), V(0), 0u, (byte)0, Int(20), (byte)0, V(0), V(sheets.Text(name)), Int(0),
+            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, V(0), V(0), 0u);
+        sheets.Table("Rune", Bytes(RuneKey(ItemRune), RuneKey(UniqueRune)), Rune("致命的刻印"), Rune("妖精之弓"));
+        // 符文道具：键块为 Id、RuneSheetId、JewelSheetId。只有第一个符文有符文道具。
+        sheets.Table("Socketable", Bytes(RuneItem, ItemRune, 0u),
+            Bytes(V(sheets.Text("武器符文：致命")), V(0), V(sheets.Text("Rune")), (byte)0, Int(0), (byte)0, 0u, (byte)0, (byte)0, Int(0), V(0), V(0), V(0), V(0), Int(0)));
         var (meta, text, data) = sheets.Build();
         return (meta, text, data, Strings(("Common", "TimeUnit_Sec", "秒")));
     }
@@ -163,6 +179,18 @@ public sealed class ClientEquipmentCatalogTests
     }
 
     [Fact]
+    public void RunesAreNamedByTheirRuneItemOrOtherwiseByTheirOwnName()
+    {
+        var (meta, text, data, strings) = Fixture();
+        var catalog = ClientEquipmentCatalog.Decode(meta, text, data, strings, Fields, new Dictionary<string, int>(), "fixture");
+
+        Assert.DoesNotContain(ClientEquipmentCatalog.RuneKind, catalog.Unsupported.Keys);
+        // 有符文道具的符文用道具名；唯一装备自带的唯一符文没有符文道具，用符文表自己的名称，不再只给编号。
+        Assert.Equal("武器符文：致命", catalog.Rune(ItemRune)!.Name);
+        Assert.Equal("妖精之弓", catalog.Rune(UniqueRune)!.Name);
+    }
+
+    [Fact]
     public void ALayoutThatDoesNotMatchRecordsTheReasonAndLeavesTheReferencesUnknown()
     {
         var (meta, text, data, strings) = Fixture();
@@ -170,7 +198,7 @@ public sealed class ClientEquipmentCatalogTests
         var catalog = ClientEquipmentCatalog.Decode(meta, text, data, strings, moved, new Dictionary<string, int>(), "fixture");
 
         Assert.Equal("equipment.effectLayoutUnsupported", catalog.Unsupported[ClientEquipmentCatalog.EffectKind]);
-        Assert.Equal("equipment.runeTableMissing", catalog.Unsupported[ClientEquipmentCatalog.RuneKind]);
+        Assert.Equal("equipment.jewelTableMissing", catalog.Unsupported[ClientEquipmentCatalog.JewelKind]);
         Assert.Null(catalog.Effect(JewelEffect, null));
         // 词条表照常可读，引用效果表的模板换成“？”。
         Assert.Equal("暴擊機率增加？%。(冷卻時間:？)", catalog.RuneOption(DescribedOption));

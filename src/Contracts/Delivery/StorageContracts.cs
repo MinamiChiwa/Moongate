@@ -5,10 +5,21 @@ namespace MabiTool.Contracts;
 public sealed record StorageVolumeUsage(string VolumeId, UInt64String AvailableBytes, UInt64String ReservedBytes, int Reservations);
 public sealed record StorageCategoryUsage(string Category, string Module, UInt64String Bytes, UInt64String ProtectedBytes,
     UInt64String? BudgetBytes, bool OverBudget, IReadOnlyList<string> ProtectionReasons);
+/// <summary>
+/// 存储用量。<see cref="TotalBytes"/> 为工具产生的记录与备份合计（数据库、备份、战斗记录、诊断、日志、缓存、临时文件、恢复副本与更新残留，
+/// 不含用户主动保存的资产），<see cref="TotalBudgetBytes"/> 为合计上限（100 MiB），<see cref="DataRoot"/> 为本地数据根目录；旧宿主不提供这些项。
+/// </summary>
 public sealed record StorageUsageSnapshot(UInt64String Revision, DateTimeOffset MeasuredAt,
-    IReadOnlyList<StorageCategoryUsage> Categories, IReadOnlyList<StorageVolumeUsage> Volumes);
+    IReadOnlyList<StorageCategoryUsage> Categories, IReadOnlyList<StorageVolumeUsage> Volumes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? TotalBytes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? TotalBudgetBytes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DataRoot = null);
+/// <summary>
+/// 清理请求。<see cref="All"/> 为真表示玩家主动清理：所选类别里全部未受保护的内容都进入候选；省略或为假时只取超出预算或到期的内容。
+/// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record StorageCleanupRequest(IReadOnlyList<string>? Categories = null);
+public sealed record StorageCleanupRequest(IReadOnlyList<string>? Categories = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? All = null);
 public sealed record StorageCleanupCandidate(string Id, string Category, string Module, UInt64String SizeBytes, string Reason);
 public sealed record StorageCleanupPlan(string Id, string Owner, UInt64String Revision, DateTimeOffset CreatedAt,
     DateTimeOffset ExpiresAt, IReadOnlyList<StorageCleanupCandidate> Candidates, UInt64String ProtectedBytes,

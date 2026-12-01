@@ -182,17 +182,30 @@ public sealed class LifeServiceTests
     }
 
     [Fact]
-    public async Task ResidentReadsLoadWorksOncePerSessionThenOnlyWhenAWorkIsDue()
+    public async Task ResidentReadsLoadAllSectionsOncePerSessionAndRetryOnlyTheFailedOne()
     {
         using var rig = new Rig();
+        rig.Cli.Defaults["get_gatherable_items"] = Gatherables("原木");
+        rig.Cli.Defaults["get_alterable_items"] = "{\"items\":[{\"DisplayName\":\"未知配方\",\"Alterable\":true}]}";
+        rig.Cli.Defaults["get_craftable_items"] = "{\"craftingUnlocked\":true,\"items\":[{\"DisplayName\":\"長劍\",\"Variant\":2}]}";
+        rig.Life.ReadRetryDelay = TimeSpan.FromMilliseconds(300);
         await rig.ReadyAsync();
-        // CLI 工具连接后（与生活页是否打开无关）读一次加工队列与配方；之后没有到点的加工就不再调用命令行。
+        // CLI 工具连接后（与生活页是否打开无关）读一次全部四块；制作第一次被游戏拒绝（例如刚进游戏）时这一块显示失败。
         Enqueue(rig, "get_altering_works", Works);
-        Assert.Equal(["works", "alter"], await rig.Life.WatchOnceAsync(CancellationToken.None));
+        Enqueue(rig, "get_craftable_items", "{\"status\":\"rejected\",\"body\":{\"error\":\"system_error\",\"message\":\"x\"}}");
+        Assert.Equal(["works", "alter", "craft", "gather"], await rig.Life.WatchOnceAsync(CancellationToken.None));
         Assert.Equal(LifeReadState.Loaded, rig.Life.Current().Works.State.KnownValue);
+        Assert.Equal(LifeReadState.Failed, rig.Life.Current().Craft.State.KnownValue);
+        // 重读时刻未到、也没有到点的加工：不调用命令行。
         var calls = rig.Cli.Commands.Length;
         Assert.Empty(await rig.Life.WatchOnceAsync(CancellationToken.None));
         Assert.Equal(calls, rig.Cli.Commands.Length);
+        // 到重读时刻只重读失败的那一块，读到后不再重读。
+        await Task.Delay(400);
+        Assert.Equal(["craft"], await rig.Life.WatchOnceAsync(CancellationToken.None));
+        Assert.Equal(LifeReadState.Loaded, rig.Life.Current().Craft.State.KnownValue);
+        await Task.Delay(400);
+        Assert.Empty(await rig.Life.WatchOnceAsync(CancellationToken.None));
         // CLI 工具未连接时不读。
         using var down = new Rig(connect: false);
         Assert.Empty(await down.Life.WatchOnceAsync(CancellationToken.None));

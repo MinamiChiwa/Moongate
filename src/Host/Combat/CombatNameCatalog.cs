@@ -34,13 +34,13 @@ public sealed class CombatNameCatalog(GameControlContext controls, TimeProvider 
         var current = Current(out var reason);
         if (current is null) return new(kind, new(sheetId), null, CombatNames.Unavailable, reason);
         if (kind == CombatNames.AiCompanion) return new(kind, new(0), null, CombatNames.Generic, CombatNames.GenericReason);
-        var key = kind switch { CombatNames.Monster => "monster", CombatNames.Skill => "skill", CombatNames.Effect => "effect", _ => null };
+        var key = kind switch { CombatNames.Monster => "monster", CombatNames.Skill => "skill", CombatNames.Effect => "effect", CombatNames.Dungeon => "dungeon", _ => null };
         if (key is null && !CombatNames.ActorKinds.Contains(kind)) return new(kind, new(sheetId), null, CombatNames.Unknown, "combat.nameKindUnknown");
         key ??= kind;
         if (current.Unsupported.TryGetValue(key, out var unsupported)) return new(kind, new(sheetId), null, CombatNames.Unavailable, unsupported);
         var table = key switch
         {
-            "monster" => current.Monsters, "skill" => current.Skills, "effect" => current.Effects,
+            "monster" => current.Monsters, "skill" => current.Skills, "effect" => current.Effects, "dungeon" => current.Dungeons,
             _ => current.Actors?.GetValueOrDefault(key)
         };
         if (table is null) return new(kind, new(sheetId), null, CombatNames.Unavailable, "combat.nameTableMissing");

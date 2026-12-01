@@ -43,7 +43,28 @@ public sealed partial class CombatHistoryStore
     public CombatRangeSummary QueryRange(string principal, bool owner, CombatRangeQuery query)
     {
         var sources = ResolveRange(principal, owner, query);
-        lock (rangeGate) return Summarize(query, sources);
+        var dungeon = RangeDungeon(principal, owner, query, sources);
+        lock (rangeGate) return Summarize(query, sources, dungeon);
+    }
+
+    /// <summary>
+    /// 范围结果挂的一局副本：取范围内最后一个带副本的记录的快照（分段、定时测量与保存的记录各自保存结束时的快照）。
+    /// 整场或进行中的记录在观察的工作区仍是同一局时取工作区里的最新快照（分段结束后这一局还在继续）。不在副本时为空。
+    /// </summary>
+    private CombatDungeonRun? RangeDungeon(string principal, bool owner, CombatRangeQuery query, IReadOnlyList<RangeSource> sources)
+    {
+        var recorded = sources.Select(source => source.Encounter.Dungeon).LastOrDefault(value => value is not null);
+        if (recorded is null)
+        {
+            if (query.Scope != "observation") return null;
+            var liveRun = Workspace(principal, owner, sources[^1].Encounter.ObservationId)?.Dungeon;
+            if (liveRun is null) return null;
+            var firstStart = sources[0].Encounter.StartedAt;
+            var lastEnd = sources[^1].Encounter.EndedAt ?? DateTimeOffset.MaxValue;
+            return liveRun.StartedAt <= lastEnd && (liveRun.EndedAt ?? DateTimeOffset.MaxValue) >= firstStart ? liveRun : null;
+        }
+        if (query.Scope != "observation" && sources[^1].Encounter.Summary.Final) return recorded;
+        return Workspace(principal, owner, sources[^1].Encounter.ObservationId)?.Dungeon is { } live && live.RunId == recorded.RunId ? live : recorded;
     }
 
     private IReadOnlyList<RangeSource> ResolveRange(string principal, bool owner, CombatRangeQuery query)
@@ -86,7 +107,7 @@ public sealed partial class CombatHistoryStore
         return selected.Select(x => new RangeSource(x, 0, x.Summary.DurationMs)).ToArray();
     }
 
-    private CombatRangeSummary Summarize(CombatRangeQuery query, IReadOnlyList<RangeSource> sources)
+    private CombatRangeSummary Summarize(CombatRangeQuery query, IReadOnlyList<RangeSource> sources, CombatDungeonRun? dungeon)
     {
         var first = sources[0].Encounter;
         var healing = sources.Any(x => x.Encounter.Healing is not null);
@@ -156,7 +177,7 @@ public sealed partial class CombatHistoryStore
             Revision = last.Revision, StartedAt = first.StartedAt.AddMilliseconds(sources[0].From), EndedAt = last.EndedAt,
             StartedMonotonicMs = 0, EndedMonotonicMs = duration, Favorite = query.Scope == "encounter" && first.Favorite,
             BoundaryRevision = null, Segment = query.Scope == "encounter" ? first.Segment : null,
-            Record = query.Scope == "encounter" ? first.Record : null,
+            Record = query.Scope == "encounter" ? first.Record : null, Dungeon = dungeon,
             Healing = allSnapshot.Healing is not { } heal ? null : reasons.Contains("healing-not-retained")
                 ? heal with { EncounterHps = null, RollingHps = null, Reasons = heal.Reasons.Append("healing-not-retained").ToArray() }
                 : heal with { RollingHps = null },
@@ -225,12 +246,12 @@ public sealed partial class CombatHistoryStore
             using var command = connection.CreateCommand();
             command.CommandText = "SELECT document,bytes FROM combat_timeline_pages WHERE encounter_id=$id AND CAST(last_index AS INTEGER)>$last ORDER BY length(first_index),first_index";
             command.Parameters.AddWithValue("$id", value.Id); command.Parameters.AddWithValue("$last", (long)Math.Min(part.LastIndex, long.MaxValue));
-            using var rows = command.ExecuteReader(); var bytes = 0L;
+            using var rows = command.ExecuteReader(); var bytes = 0;
             while (rows.Read())
             {
-                bytes += rows.GetInt32(1);
-                if (bytes > 17 * 1024 * 1024) throw new OperationException("resource.capacityExceeded", "时间线读取超过预算");
-                foreach (var item in JsonSerializer.Deserialize<CombatTimelineItem[]>(rows.GetString(0), ContractJson.Options)!)
+                var decoded = DecodeTimelinePage(rows.GetString(0), MaximumTimelineReadBytes - bytes, out var uncompressedBytes);
+                bytes += uncompressedBytes;
+                foreach (var item in decoded)
                 {
                     if (item.Index.Value <= part.LastIndex) continue;
                     part.LastIndex = item.Index.Value;
@@ -287,6 +308,7 @@ public sealed partial class CombatHistoryStore
         var retry = await database.WriteAsync(tx => Receipt<CombatEncounter>(tx, principal, "save-range", "history", key, hash), ct);
         if (retry is not null) return retry;
         var sources = ResolveRange(principal, owner, request.Range with { TargetId = null });
+        var dungeon = RangeDungeon(principal, owner, request.Range, sources);
         var first = sources[0].Encounter;
         var healing = sources.Any(x => x.Encounter.Healing is not null);
         var state = Replay(first, healing);
@@ -387,7 +409,7 @@ public sealed partial class CombatHistoryStore
         {
             Id = id, Owner = principal, ObservationId = first.ObservationId, GameSessionId = first.GameSessionId, Generation = first.Generation,
             StartedAt = first.StartedAt.AddMilliseconds(sources[0].From), StartedMonotonicMs = 0, EndedMonotonicMs = cumulative, Favorite = true,
-            BoundaryRevision = new(1), Segment = null, Healing = savedHealing,
+            BoundaryRevision = new(1), Segment = null, Healing = savedHealing, Dungeon = dungeon,
             EffectUptime = RangeUptime(sources.TakeLast(MaximumRangeEncounters).ToArray(), sources.Count > MaximumRangeEncounters),
             Summary = snapshot.Summary with { EncounterId = id, Final = true, RollingDps = null,
                 Owner = principal, ObservationId = first.ObservationId, Revision = new(1),
@@ -419,12 +441,11 @@ public sealed partial class CombatHistoryStore
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT document,bytes FROM combat_timeline_pages WHERE encounter_id=$id ORDER BY length(first_index),first_index";
         command.Parameters.AddWithValue("$id", id);
-        using var rows = command.ExecuteReader(); var result = new List<CombatTimelineItem>(); var bytes = 0L;
+        using var rows = command.ExecuteReader(); var result = new List<CombatTimelineItem>(); var bytes = 0;
         while (rows.Read())
         {
-            bytes += rows.GetInt32(1);
-            if (bytes > 17 * 1024 * 1024) throw new OperationException("resource.capacityExceeded", "时间线读取超过预算");
-            result.AddRange(JsonSerializer.Deserialize<CombatTimelineItem[]>(rows.GetString(0), ContractJson.Options)!);
+            result.AddRange(DecodeTimelinePage(rows.GetString(0), MaximumTimelineReadBytes - bytes, out var uncompressedBytes));
+            bytes += uncompressedBytes;
         }
         return (IReadOnlyList<CombatTimelineItem>)result;
     });

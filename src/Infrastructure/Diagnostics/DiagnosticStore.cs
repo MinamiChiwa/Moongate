@@ -12,7 +12,7 @@ internal sealed record DiagnosticExportPlan(IReadOnlyList<DiagnosticSessionSnaps
 internal sealed record SavedDiagnosticExport(DiagnosticExportArtifact Artifact, string Pin);
 
 public sealed partial class DiagnosticStore(SqliteStore database, PathService paths, AssetStore assets,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null, string? appVersion = null)
 {
     public static DatabaseMigration Migration { get; } = new("platform-diagnostics", 1, """
         CREATE TABLE platform_diagnostic_policy (id INTEGER PRIMARY KEY CHECK(id=1), snapshot TEXT NOT NULL) STRICT;
@@ -51,8 +51,8 @@ public sealed partial class DiagnosticStore(SqliteStore database, PathService pa
     public static string PolicyETag(UInt64String revision) => "\"diagnostic-retention-" + revision + "\"";
     public static DiagnosticRetentionPolicy Normalize(DiagnosticRetentionPolicy policy) => policy with
     {
-        SessionBudgetBytes = policy.SessionBudgetBytes ?? new(1024 * 1024 * 1024),
-        LogBudgetBytes = policy.LogBudgetBytes ?? new(50 * 1024 * 1024)
+        SessionBudgetBytes = policy.SessionBudgetBytes ?? new(16 * 1024 * 1024),
+        LogBudgetBytes = policy.LogBudgetBytes ?? new(8 * 1024 * 1024)
     };
     public DiagnosticPolicySnapshot Policy() => database.ReadScalar("SELECT snapshot FROM platform_diagnostic_policy WHERE id=1") is string json
         ? JsonSerializer.Deserialize<DiagnosticPolicySnapshot>(json, ContractJson.Options)! : new(Normalize(new()), new(0));
@@ -302,7 +302,7 @@ public sealed partial class DiagnosticStore(SqliteStore database, PathService pa
             var candidate = new MemoryStream();
             await using (var gzip = new GZipStream(candidate, CompressionLevel.Fastest, true))
                 await JsonSerializer.SerializeAsync(gzip, new DiagnosticExportDocument(2, plan.CreatedAt, chosen.Select(x => x.Content).ToList(), captures,
-                    captures.Any(x => x.Capture.IncludeDetail), omissions.Count == 0 ? null : omissions), ContractJson.Options, ct);
+                    captures.Any(x => x.Capture.IncludeDetail), omissions.Count == 0 ? null : omissions, appVersion), ContractJson.Options, ct);
             if (candidate.Length <= ExportBudgetBytes) payload = candidate;
             else await candidate.DisposeAsync();
         }

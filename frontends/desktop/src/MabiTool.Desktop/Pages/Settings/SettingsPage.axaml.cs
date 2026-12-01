@@ -17,8 +17,26 @@ public sealed partial class SettingsPage : UserControl
         base.OnAttachedToVisualTree(e);
         host = TopLevel.GetTopLevel(this);
         host?.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
+        AttachStorageOpener();
         if (DataContext is SettingsPageModel model) ExtensionSettings.Attach(model.ExtensionBackend);
         if (DataContext is SettingsPageModel owner) ConnectorCard.Attach(owner.ExtensionBackend);
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        AttachStorageOpener();
+    }
+
+    private void AttachStorageOpener()
+    {
+        if (DataContext is SettingsPageModel model) model.OpenStorageFolder = OpenFolderAsync;
+    }
+
+    private Task OpenFolderAsync(string path)
+    {
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.GetFullPath(path)) { UseShellExecute = true })?.Dispose();
+        return Task.CompletedTask;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -67,6 +85,12 @@ public sealed partial class SettingsPage : UserControl
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
+        if (DataContext is SettingsPageModel { IsStorageConfirmOpen: true } storageModel && e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            storageModel.CloseStorageConfirm();
+            return;
+        }
         if (DataContext is not SettingsPageModel { IsRecording: true } model) return;
         e.Handled = true;
         _ = model.OnKeyAsync(e.Key, e.KeyModifiers);

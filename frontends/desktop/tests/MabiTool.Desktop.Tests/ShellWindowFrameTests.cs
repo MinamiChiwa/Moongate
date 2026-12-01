@@ -136,8 +136,10 @@ public sealed class ShellWindowFrameTests
         var drags = 0;
         mini.CaptionDragStarting += (_, _) => drags++;
 
-        // 顶部面板上方的窗口边距与面板内清单名一行都可拖动。
-        Press(mini, new Point(200, 4));
+        // 缩放边（最外 6 px）不误触发窗口拖动；顶部面板上方的窗口边距与面板内清单名一行可拖动。
+        Press(mini, new Point(200, 3));
+        Assert.Equal(0, drags);
+        Press(mini, new Point(200, 9));
         Press(mini, new Point(30, 30));
         Assert.Equal(2, drags);
         // 清单与按钮上不拖动。
@@ -197,7 +199,7 @@ public sealed class ShellWindowFrameTests
         }
     }
 
-    [Fact]
+    [AvaloniaFact]
     public void MaximizedClientShrinksByFrameThickness()
     {
         // 96 DPI 下系统把最大化窗口放到工作区外 7 像素，客户区收回后正好是工作区。
@@ -205,6 +207,99 @@ public sealed class ShellWindowFrameTests
         // 125% 显示器在主显示器左侧。
         Assert.Equal(new PixelRect(-1920, 0, 1536, 816), SnapFrame.Inset(new PixelRect(-1926, -6, 1548, 828), new Thickness(6)));
         Assert.Equal(0, SnapFrame.Inset(new PixelRect(0, 0, 10, 10), new Thickness(8)).Width);
+    }
+
+    [Fact]
+    public void NativeHitTestCoversEightBordersWithDpiScalingAndIgnoresInterior()
+    {
+        var rect = new PixelRect(100, 100, 800, 600);
+        // 96 DPI：边 6 px、角 14 px（左上、左下、左、上、右上、右、右下、下与内部）。
+        Assert.Equal(13, SnapFrame.HitTestBorder(rect, new PixelPoint(100, 100), 96));
+        Assert.Equal(16, SnapFrame.HitTestBorder(rect, new PixelPoint(105, 695), 96));
+        Assert.Equal(10, SnapFrame.HitTestBorder(rect, new PixelPoint(103, 300), 96));
+        Assert.Equal(12, SnapFrame.HitTestBorder(rect, new PixelPoint(500, 103), 96));
+        Assert.Equal(14, SnapFrame.HitTestBorder(rect, new PixelPoint(895, 105), 96));
+        Assert.Equal(11, SnapFrame.HitTestBorder(rect, new PixelPoint(897, 300), 96));
+        Assert.Equal(17, SnapFrame.HitTestBorder(rect, new PixelPoint(895, 695), 96));
+        Assert.Equal(15, SnapFrame.HitTestBorder(rect, new PixelPoint(500, 697), 96));
+        Assert.Equal(0, SnapFrame.HitTestBorder(rect, new PixelPoint(110, 300), 96));
+        // 144 DPI（150%）：边按比例扩到 9 px、角 21 px，避让右侧关闭按钮（距右 16 px 以上、距上 18 px 以上）。
+        Assert.Equal(10, SnapFrame.HitTestBorder(rect, new PixelPoint(108, 300), 144));
+        Assert.Equal(13, SnapFrame.HitTestBorder(rect, new PixelPoint(118, 118), 144));
+        Assert.Equal(0, SnapFrame.HitTestBorder(rect, new PixelPoint(878, 122), 144));
+    }
+
+    [Fact]
+    public void WindowPosSuppressionBlocksLayoutDriftDuringResizeAndPhantomFrameInflation()
+    {
+        var expected = new PixelRect(200, 120, 1020, 680);
+        var current = new PixelRect(220, 120, 1000, 680);
+        var phantom = new PixelSize(16, 8);
+        const uint SwpNoMove = 0x0002;
+        const uint SwpNoActivate = 0x0010;
+
+        // 拖拽缩放期间：与 WM_SIZING 目标一致的变更放行，布局回写的旧坐标或虚增宽度被拦下。
+        Assert.False(SnapFrame.ShouldSuppressWindowPosChange(true, true, false, expected, current, phantom, 200, 120, 1020, 680, 0));
+        Assert.True(SnapFrame.ShouldSuppressWindowPosChange(true, true, false, expected, current, phantom, 220, 120, 1020, 680, 0));
+        Assert.True(SnapFrame.ShouldSuppressWindowPosChange(true, true, false, expected, current, phantom, 200, 120, 1036, 688, 0));
+
+        // 拖拽移动期间：尺寸变动被拦下，正常位移放行。
+        Assert.True(SnapFrame.ShouldSuppressWindowPosChange(true, false, true, expected, current, phantom, 200, 120, 1020, 680, 0));
+        Assert.False(SnapFrame.ShouldSuppressWindowPosChange(true, false, true, new PixelRect(260, 150, 1000, 680), current, phantom, 260, 150, 1000, 680, 0));
+
+        // 静止时：Avalonia 按 WS_THICKFRAME 虚增外框导致的尺寸自膨胀被拦下，正常内容改尺寸放行。
+        Assert.True(SnapFrame.ShouldSuppressWindowPosChange(false, false, false, default, current, phantom, 0, 0, 1016, 688, SwpNoMove | SwpNoActivate));
+        Assert.False(SnapFrame.ShouldSuppressWindowPosChange(false, false, false, default, current, phantom, 0, 0, 1120, 740, SwpNoMove | SwpNoActivate));
+    }
+
+    [Fact]
+    public void WndProcDispatchShortCircuitsAndPreservesNonZeroResultWhenLaterHookReturnsZero()
+    {
+        var secondCalled = 0;
+        var handled = false;
+        IReadOnlyList<Win32Properties.CustomWndProcHookCallback> handlers =
+        [
+            (nint _, uint message, nint _, nint _, ref bool h) =>
+            {
+                if (message != 0x0084) return IntPtr.Zero;
+                h = true;
+                return new IntPtr(SnapFrame.HtTopLeft);
+            },
+            (nint _, uint _, nint _, nint _, ref bool _) =>
+            {
+                secondCalled++;
+                return IntPtr.Zero;
+            }
+        ];
+
+        var result = Win32WndProc.Dispatch(handlers, 1, 0x0084, IntPtr.Zero, IntPtr.Zero, ref handled);
+        Assert.True(handled);
+        Assert.Equal(new IntPtr(SnapFrame.HtTopLeft), result);
+        Assert.Equal(0, secondCalled);
+
+        // 第一个钩子未处理时，继续交给后续钩子处理。
+        handled = false;
+        var unhandled = Win32WndProc.Dispatch(handlers, 1, 0x001A, IntPtr.Zero, IntPtr.Zero, ref handled);
+        Assert.False(handled);
+        Assert.Equal(IntPtr.Zero, unhandled);
+        Assert.Equal(1, secondCalled);
+    }
+
+    [AvaloniaFact]
+    public void ResizeBordersDoNotBubbleIntoCaptionDrag()
+    {
+        var window = (MainWindow)LayoutProbe.Open(new SampleBackend(), 1280, 860, "presentation");
+        LayoutProbe.Render(window);
+        try
+        {
+            var drags = 0;
+            window.CaptionDragStarting += (_, _) => drags++;
+            Press(window, new Point(2, 2));
+            Press(window, new Point(2, 300));
+            Press(window, new Point(2, 858));
+            Assert.Equal(0, drags);
+        }
+        finally { window.Close(); }
     }
 
     private static void Press(Window window, Point point)

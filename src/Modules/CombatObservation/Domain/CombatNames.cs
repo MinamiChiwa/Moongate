@@ -8,6 +8,8 @@ namespace MabiTool.Modules.CombatObservation.Domain;
 public static class CombatNames
 {
     public const string Monster = "monster", Skill = "skill", Effect = "effect";
+    /// <summary>副本关卡（客户端 Dungeon 表，名称为“组名·关卡名”）。</summary>
+    public const string Dungeon = "dungeon";
     /// <summary>怪物以外按客户端表取名的自动体种类，与实体 actorType 相同；AiCompanion 没有表。</summary>
     public const string Npc = "npc", NpcCompanion = "npc-companion", Pet = "pet", SummonedAutomaton = "summoned-automaton", Gimmick = "gimmick",
         MemorialSagaMinion = "memorial-saga-minion", AiCompanion = "ai-companion";

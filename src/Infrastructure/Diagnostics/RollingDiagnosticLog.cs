@@ -60,7 +60,7 @@ public sealed partial class RollingDiagnosticLog(PathService paths, TimeProvider
         await gate.WaitAsync(ct);
         try
         {
-            var limit = checked((long)(policy.LogBudgetBytes?.Value ?? 50 * 1024 * 1024UL));
+            var limit = checked((long)(policy.LogBudgetBytes?.Value ?? 8 * 1024 * 1024UL));
             foreach (var record in records)
             {
                 if (!DiagnosticSanitizer.IsValid(record)) { dropped++; continue; }

@@ -40,7 +40,7 @@ public sealed class SharedGameStream : IDisposable
     public double? NextDueMs => combat?.NextDueMs;
     public ulong? LocalCharacterId => combat?.LocalCharacterId;
     private readonly LocalIdentityMemory identities;
-    private readonly bool identityEnabled, musicEnabled, combatEnabled, healthEnabled;
+    private readonly bool identityEnabled, musicEnabled, combatEnabled, healthEnabled, dungeonEnabled;
     private bool carrySeeded;
     private ulong carriedRevision = ulong.MaxValue;
     private double carriedAt = double.NegativeInfinity;
@@ -74,7 +74,7 @@ public sealed class SharedGameStream : IDisposable
         identities = localIdentities ?? new();
         this.layout = layout;
         identityEnabled = build?.Identity.Enabled ?? true; musicEnabled = build?.Music.Enabled ?? true; combatEnabled = build?.Combat.Enabled ?? true;
-        healthEnabled = build?.Health.Enabled ?? true;
+        healthEnabled = build?.Health.Enabled ?? true; dungeonEnabled = build?.Dungeon.Enabled ?? true;
         translation = build?.ProtocolTranslation ?? TwProtocolTranslation.None;
         Music = new(layout == CombatProtocolLayout.MusicOnly ? TwMusicProtocolMap.Reference : TwMusicProtocolMap.Tw20261110);
         inventorySelected = inventoryPrimary ?? (_ => true);
@@ -188,11 +188,12 @@ public sealed class SharedGameStream : IDisposable
             }
         }
         // 治疗随伤害开关，只在 v2 起的兴趣解析；v1 兴趣（旧宿主）的帧不含治疗条目。本机战斗状态在 v3 起解析；
-        // 实体血量、死亡、离场与本机主目标只在 v4 兴趣解析，且构建核对停用血量能力时不解析。
+        // 实体血量、死亡、离场与本机主目标在 v4 起解析，且构建核对停用血量能力时不解析；副本信号只在 v5 兴趣解析，构建核对停用副本能力时不解析。
         if (next.Combat is { } value) combat?.Configure(new(value.DamageEnabled, value.SelfEffectsEnabled, value.MonsterEffectsEnabled,
-            value.DamageEnabled && value.Profile is Tw20261110CombatProtocol.Profile or Tw20261110CombatProtocol.ProfileV3 or Tw20261110CombatProtocol.ProfileV2,
-            value.Profile is Tw20261110CombatProtocol.Profile or Tw20261110CombatProtocol.ProfileV3,
-            value.Profile == Tw20261110CombatProtocol.Profile && healthEnabled));
+            value.DamageEnabled && value.Profile is Tw20261110CombatProtocol.Profile or Tw20261110CombatProtocol.ProfileV4 or Tw20261110CombatProtocol.ProfileV3 or Tw20261110CombatProtocol.ProfileV2,
+            value.Profile is Tw20261110CombatProtocol.Profile or Tw20261110CombatProtocol.ProfileV4 or Tw20261110CombatProtocol.ProfileV3,
+            value.Profile is Tw20261110CombatProtocol.Profile or Tw20261110CombatProtocol.ProfileV4 && healthEnabled,
+            value.Profile == Tw20261110CombatProtocol.Profile && dungeonEnabled));
         if (old.Inventory != next.Inventory)
         {
             PostInventoryReset("inventory.interestChanged");
@@ -390,8 +391,8 @@ public sealed class SharedGameStream : IDisposable
         return primary is not null && LocalIdentity(null, memory.Last, primary.LocalEntity, primary.LocalCharacterId) is { } carried
             ? observation with { Identity = carried, Detail = memory.Carried ? "沿用本进程先前识别的本机角色，切换地图后确认。" : "已识别本机角色。" } : observation;
     }
-    /// <summary>战斗解析按线上协议号接收 v4 协议集合；v1–v3 兴趣的差异由 <see cref="CombatProtocolInterest"/> 开关决定。</summary>
-    private bool ObserveCombat(int code) => combat is not null && Tw20261110CombatProtocol.ProtocolsV4.Contains(code);
+    /// <summary>战斗解析按线上协议号接收 v5 协议集合；v1–v4 兴趣的差异由 <see cref="CombatProtocolInterest"/> 开关决定。</summary>
+    private bool ObserveCombat(int code) => combat is not null && Tw20261110CombatProtocol.ProtocolsV5.Contains(code);
     /// <summary>tw-music-v1 捕获的已知协议号：固定 MabiSync 构建的全部 GCProtocol（不含 0）。</summary>
     private static readonly IReadOnlySet<int> MusicOnlyProtocols = TwGameProtocol.KnownProtocols.Where(code => code != 0).ToHashSet();
     /// <summary>

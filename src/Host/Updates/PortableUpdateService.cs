@@ -429,6 +429,9 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         foreach (var stale in new[] { Path.Combine(UpdateLayout.Root(root), "previous"), Path.Combine(UpdateLayout.Root(root), "transactions") })
             UpdatePaths.DeleteOwnedTree(stale);
         var backup = await database.CreateDatabaseBackupAsync(maintenance, token).ConfigureAwait(false);
+        await database.VerifyDatabaseBackupAsync(backup.BackupId, backup, token).ConfigureAwait(false);
+        await new DataBackupStore(database, database.Paths).PruneSupersededCombinedBackupsAsync(
+            null, backup.BackupId, backup.BackupId, maintenance, token).ConfigureAwait(false);
         var transaction = UpdateLayout.Transaction(root, plan.PlanId);
         Directory.CreateDirectory(Path.GetDirectoryName(UpdateLayout.Replacer(root, plan.PlanId))!);
         await File.WriteAllBytesAsync(UpdateLayout.DatabaseBackup(root, plan.PlanId),

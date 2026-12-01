@@ -347,8 +347,7 @@ public sealed partial class MainWindow : Window
 
     private void OnResizePressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Control { Tag: string edge } && Enum.TryParse<WindowEdge>(edge, out var windowEdge)
-            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            BeginResizeDrag(windowEdge, e);
+        if (sender is Control { Tag: string edge } && Enum.TryParse<WindowEdge>(edge, out var windowEdge))
+            SnapFrame.BeginResize(this, windowEdge, e);
     }
 }

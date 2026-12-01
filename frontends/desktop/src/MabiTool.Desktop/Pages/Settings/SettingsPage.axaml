@@ -5,6 +5,7 @@
              x:Class="MabiTool.Desktop.Pages.Settings.SettingsPage"
              x:DataType="settings:SettingsPageModel"
              controls:Card.PageId="settings">
+  <Panel>
   <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="8,4,8,14">
       <!-- 标题行：标题之后紧跟卡片布局的编辑入口（各页同一位置）；右端留给窗口右上角的按钮。 -->
@@ -290,6 +291,44 @@
           </StackPanel>
         </controls:Card>
 
+        <!-- 存储空间：记录与备份合计上限 100 MB；支持勾选类别主动清理。 -->
+        <controls:Card x:Name="StoragePanel" CardId="storage" Title="{DynamicResource T.Storage}" Size="HalfByAuto" AllowedSizes="FullWidth">
+          <StackPanel Spacing="10">
+            <DockPanel>
+              <Button x:Name="RefreshStorageButton" DockPanel.Dock="Right" Classes="chip" Margin="10,0,0,0"
+                      Content="{DynamicResource S.RefreshWindows}" Command="{Binding RefreshStorageCommand}"
+                      IsEnabled="{Binding CanRefreshStorage}" />
+              <TextBlock x:Name="StorageSummaryText" Classes="body" TextWrapping="Wrap" Text="{Binding StorageSummaryText}"
+                         Classes.unconfirmed="{Binding StorageOverBudget}" />
+            </DockPanel>
+            <TextBlock Classes="note" TextWrapping="Wrap" Text="{DynamicResource T.StorageHint}" />
+            <TextBlock x:Name="StorageUnavailableText" Classes="note unconfirmed" TextWrapping="Wrap"
+                       Text="{Binding StorageUnavailableReason}" IsVisible="{Binding HasStorageUnavailableReason}" />
+            <ItemsControl x:Name="StorageCategoryList" ItemsSource="{Binding StorageCategories}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="settings:StorageCategoryRow">
+                  <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <CheckBox IsChecked="{Binding IsSelected}" IsEnabled="{Binding CanSelect}" Content="{Binding Label}" />
+                      <TextBlock Classes="note" VerticalAlignment="Center" Text="{Binding NoteText}" IsVisible="{Binding HasNote}" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Classes="mono" VerticalAlignment="Center" Margin="10,0,0,0" Text="{Binding UsageText}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <WrapPanel>
+              <Button x:Name="CleanStorageButton" Margin="0,0,8,4" Content="{DynamicResource T.StorageClean}"
+                      Command="{Binding CleanStorageCommand}" IsEnabled="{Binding CanCleanStorage}" />
+              <Button x:Name="OpenStorageFolderButton" Classes="chip" Margin="0,0,8,4" Content="{DynamicResource T.StorageOpenFolder}"
+                      Command="{Binding OpenStorageFolderCommand}" IsEnabled="{Binding CanOpenStorageFolder}" />
+            </WrapPanel>
+            <TextBlock x:Name="StorageStatusText" Classes="note" TextWrapping="Wrap"
+                       Classes.unconfirmed="{Binding StorageStatusError}"
+                       Text="{Binding StorageStatus}" IsVisible="{Binding HasStorageStatus}" />
+          </StackPanel>
+        </controls:Card>
+
         <!-- 扩展的设置项：按运行中扩展的清单声明生成，修改即保存。 -->
         <controls:Card x:Name="ExtensionSettingsPanel" CardId="extension-settings" Title="{Binding ExtensionSettingsTitle}" Size="HalfByAuto" AllowedSizes="FullWidth">
           <controls:ExtensionSettingsView x:Name="ExtensionSettings" />
@@ -309,4 +348,24 @@
       </controls:CardGrid>
     </ScrollViewer>
   </DockPanel>
+
+  <!-- 主动清理确认层：写明删除项数、可回收大小与不可恢复，Esc 或取消不执行。 -->
+  <Panel x:Name="StorageConfirmLayer" IsVisible="{Binding IsStorageConfirmOpen}">
+    <Border Background="Transparent" />
+    <Border x:Name="StorageConfirmPanel" Classes="panel popup" Classes.open="{Binding IsStorageConfirmOpen}" MaxWidth="460"
+            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14" KeyboardNavigation.TabNavigation="Cycle">
+      <StackPanel Spacing="12">
+        <TextBlock Classes="h2" FontSize="17" Text="{DynamicResource T.StorageConfirmTitle}" />
+        <TextBlock x:Name="StorageConfirmSummaryText" Classes="body" TextWrapping="Wrap" Text="{Binding StorageConfirmSummary}" />
+        <TextBlock x:Name="StorageConfirmWarningText" Classes="note unconfirmed" TextWrapping="Wrap" Text="{Binding StorageConfirmWarning}" />
+        <WrapPanel>
+          <Button x:Name="ConfirmStorageCleanupButton" Classes="stop" Margin="0,0,8,0"
+                  Content="{DynamicResource T.StorageConfirmAction}" Command="{Binding ConfirmStorageCleanupCommand}" />
+          <Button x:Name="CancelStorageCleanupButton"
+                  Content="{DynamicResource T.CancelShortcut}" Command="{Binding CancelStorageCleanupCommand}" />
+        </WrapPanel>
+      </StackPanel>
+    </Border>
+  </Panel>
+  </Panel>
 </UserControl>

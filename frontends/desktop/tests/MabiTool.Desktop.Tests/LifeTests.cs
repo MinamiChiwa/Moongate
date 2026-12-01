@@ -353,6 +353,19 @@ public sealed class LifeTests
     }
 
     [Fact]
+    public void TheLifeSnapshotCountsAsChangedWhenTheConnectorConnectsWithoutANewRevision()
+    {
+        // 游戏启动、CLI 工具连上时宿主的修订号不变，只有连接状态变了：仍算作变化并通知界面，生活页不再停在“游戏未运行”。
+        var offline = Snapshot(connector: GameConnectorStatus.GameNotRunning) with { ConnectorReason = "gameCli.gameNotRunning" };
+        var online = Snapshot();
+        Assert.Equal(offline.Revision, online.Revision);
+        Assert.NotEqual(LiveBackend.LifeStamp(offline), LiveBackend.LifeStamp(online));
+        Assert.Equal(LiveBackend.LifeStamp(online), LiveBackend.LifeStamp(Snapshot()));
+        // 游戏活动被其他功能占用或释放同样算作变化。
+        Assert.NotEqual(LiveBackend.LifeStamp(online), LiveBackend.LifeStamp(Snapshot(occupied: new("rooms", false))));
+    }
+
+    [Fact]
     public void RewardsOfTheSameItemAreMergedInFirstSeenOrder()
     {
         // 十批制作各得 10 个繃帶写成一项合计，不逐批列出。

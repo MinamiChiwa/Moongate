@@ -24,13 +24,13 @@ internal sealed class CombatCaptureBatch
     internal int Bytes, Events;
     internal double FirstMono;
     internal readonly int[] Inner = new int[CombatReportEncoding.Arrays], NonEmpty = new int[CombatReportEncoding.Arrays];
-    internal bool HealingPresent, StatesPresent, TimesValid = true;
+    internal bool HealingPresent, StatesPresent, DungeonPresent, TimesValid = true;
     internal double MinMono = double.PositiveInfinity, MaxMono = double.NegativeInfinity;
     internal DateTimeOffset MaxAt = DateTimeOffset.MinValue;
     internal IReadOnlyList<(CombatCaptureReport Report, CombatReportEncoding Encoding)> Parts => parts;
     internal void Add(CombatCaptureReport value, CombatReportEncoding encoding) { parts.Add((value, encoding)); report = null; }
 
-    /// <summary>合并后的报告：最后一份的外壳，各数组按入队顺序连接；治疗与战斗状态全部为空时为空。</summary>
+    /// <summary>合并后的报告：最后一份的外壳，各数组按入队顺序连接；治疗、战斗状态与副本信号全部为空时为空。</summary>
     public CombatCaptureReport Report => report ??= Merge();
     private CombatCaptureReport Merge()
     {
@@ -41,7 +41,8 @@ internal sealed class CombatCaptureBatch
         {
             Damage = Concat(frame => frame.Damage), Effects = Concat(frame => frame.Effects), Reconciliations = Concat(frame => frame.Reconciliations),
             Gaps = Concat(frame => frame.Gaps), Healing = HealingPresent ? Concat(frame => frame.Healing) : null,
-            CombatStates = StatesPresent ? Concat(frame => frame.CombatStates) : null
+            CombatStates = StatesPresent ? Concat(frame => frame.CombatStates) : null,
+            Dungeon = DungeonPresent ? Concat(frame => frame.Dungeon) : null
         } };
     }
 
@@ -56,7 +57,7 @@ internal sealed class CombatCaptureBatch
     public int WriteEnvelope(byte[] result, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> suffix)
     {
         prefix.CopyTo(result);
-        var written = parts[^1].Encoding.Write(result.AsSpan(prefix.Length), parts.Select(part => part.Encoding).ToArray(), HealingPresent, StatesPresent);
+        var written = parts[^1].Encoding.Write(result.AsSpan(prefix.Length), parts.Select(part => part.Encoding).ToArray(), HealingPresent, StatesPresent, DungeonPresent);
         if (written != Bytes) throw new InvalidOperationException("combat batch length");
         suffix.CopyTo(result.AsSpan(prefix.Length + written));
         return prefix.Length + written + suffix.Length;
@@ -97,9 +98,9 @@ public sealed class CombatCaptureQueue
     internal double? TailAgeMs(double nowMs) { lock (gate) return queue.Count == 0 ? null : nowMs - queue[^1].FirstMono; }
     public int PendingCount { get { lock (gate) return queue.Count + losses.Count; } }
     public int Bytes { get { lock (gate) return bytes + lossBytes; } }
-    /// <summary>不含实体快照的记录数（伤害、效果、缺口、治疗、战斗状态与效果校准）；批次记录数为它们之和加最后一份的实体数。</summary>
+    /// <summary>不含实体快照的记录数（伤害、效果、缺口、治疗、战斗状态、副本信号与效果校准）；批次记录数为它们之和加最后一份的实体数。</summary>
     private static int Events(CombatFrame value) => checked(value.Damage.Count + value.Effects.Count + value.Gaps.Count +
-        (value.Healing?.Count ?? 0) + (value.CombatStates?.Count ?? 0) + value.Reconciliations.Sum(x => Math.Max(1, x?.Effects?.Count ?? 0)));
+        (value.Healing?.Count ?? 0) + (value.CombatStates?.Count ?? 0) + (value.Dungeon?.Count ?? 0) + value.Reconciliations.Sum(x => Math.Max(1, x?.Effects?.Count ?? 0)));
 
     /// <summary>
     /// 一份报告内全部事件时点的汇总：都有效时给出最早、最晚单调时点与最晚 UTC。
@@ -133,7 +134,7 @@ public sealed class CombatCaptureQueue
         Span<int> inner = stackalloc int[CombatReportEncoding.Arrays], nonEmpty = stackalloc int[CombatReportEncoding.Arrays];
         for (var index = 0; index < CombatReportEncoding.Arrays; index++)
         { inner[index] = encoding.Items[index].Length; nonEmpty[index] = encoding.Items[index].IsEmpty ? 0 : 1; }
-        var length = encoding.Length(inner, nonEmpty, encoding.HealingPresent, encoding.StatesPresent);
+        var length = encoding.Length(inner, nonEmpty, encoding.HealingPresent, encoding.StatesPresent, encoding.DungeonPresent);
         lock (gate)
         {
             if (lost.Count == 0 && queue.Count > 0 && queue[^1] is { Encoded: true } previousBatch && previousBatch.Head is var previous &&
@@ -153,12 +154,13 @@ public sealed class CombatCaptureQueue
                     for (var index = 0; index < CombatReportEncoding.Arrays; index++)
                     { mergedInner[index] = previousBatch.Inner[index] + inner[index]; mergedNonEmpty[index] = previousBatch.NonEmpty[index] + nonEmpty[index]; }
                     var (healing, states) = (previousBatch.HealingPresent || encoding.HealingPresent, previousBatch.StatesPresent || encoding.StatesPresent);
-                    var merged = encoding.Length(mergedInner, mergedNonEmpty, healing, states);
+                    var dungeon = previousBatch.DungeonPresent || encoding.DungeonPresent;
+                    var merged = encoding.Length(mergedInner, mergedNonEmpty, healing, states, dungeon);
                     if (merged <= MaximumBatchBytes && bytes - previousBatch.Bytes + merged <= dataBudget)
                     {
                         previousBatch.Add(value, encoding);
                         mergedInner.CopyTo(previousBatch.Inner); mergedNonEmpty.CopyTo(previousBatch.NonEmpty);
-                        (previousBatch.HealingPresent, previousBatch.StatesPresent) = (healing, states);
+                        (previousBatch.HealingPresent, previousBatch.StatesPresent, previousBatch.DungeonPresent) = (healing, states, dungeon);
                         (previousBatch.TimesValid, previousBatch.MinMono, previousBatch.MaxMono, previousBatch.MaxAt) = (valid, min, max, at);
                         previousBatch.Events = mergedEvents;
                         bytes += merged - previousBatch.Bytes; previousBatch.Bytes = merged; return true;
@@ -170,7 +172,7 @@ public sealed class CombatCaptureQueue
             {
                 var count = value.Frame.Gaps.Aggregate((ulong)records, (sum, gap) => checked(sum + gap.DroppedEvents.Value));
                 var template = value with { Frame = value.Frame with { Entities = value.LocalEntity is { } local ? [local] : [],
-                    Damage = [], Effects = [], Reconciliations = [], Gaps = [], Healing = null } };
+                    Damage = [], Effects = [], Reconciliations = [], Gaps = [], Healing = null, Dungeon = null } };
                 var templateBytes = JsonSerializer.SerializeToUtf8Bytes(template, ContractJson.Options).Length;
                 if (templateBytes > MaximumLossBytes) throw new WorkerObservationException("combat.observationGap");
                 var key = (value.InterestId, value.Frame.Generation.Value);
@@ -190,7 +192,8 @@ public sealed class CombatCaptureQueue
             var batch = new CombatCaptureBatch(value, encoding)
             {
                 Bytes = length, Events = events, FirstMono = value.Frame.MonotonicMs, HealingPresent = encoding.HealingPresent,
-                StatesPresent = encoding.StatesPresent, TimesValid = times.Valid, MinMono = times.Min, MaxMono = times.Max, MaxAt = times.At
+                StatesPresent = encoding.StatesPresent, DungeonPresent = encoding.DungeonPresent, TimesValid = times.Valid, MinMono = times.Min,
+                MaxMono = times.Max, MaxAt = times.At
             };
             inner.CopyTo(batch.Inner); nonEmpty.CopyTo(batch.NonEmpty);
             queue.Add(batch);

@@ -34,10 +34,12 @@ public sealed record DiagnosticExportSession(DiagnosticSessionSnapshot Session, 
 /// <param name="Captures">所选会话中调试采集会话的采集信息及开始、结束时的运行状态总览。</param>
 /// <param name="ContainsDetail">任一所选采集包含文字详情时为 true。</param>
 /// <param name="OmittedSessions">v2 的可选字段：所选会话中没有写入本文档的会话及原因；没有省略时不输出，旧文档没有该字段。</param>
+/// <param name="AppVersion">生成诊断包的程序版本；旧文档没有该字段。</param>
 public sealed record DiagnosticExportDocument(int SchemaVersion, DateTimeOffset CreatedAt,
     IReadOnlyList<DiagnosticExportSession> Sessions, IReadOnlyList<DiagnosticCaptureExport>? Captures = null,
     bool? ContainsDetail = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DiagnosticExportOmission>? OmittedSessions = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DiagnosticExportOmission>? OmittedSessions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AppVersion = null);
 /// <summary>导出时省略的一个会话。</summary>
 /// <param name="Reason">
 /// exportBudget：压缩后的文档超过 16 MiB 导出上限，按最近写入时间从新到旧保留后放不下；

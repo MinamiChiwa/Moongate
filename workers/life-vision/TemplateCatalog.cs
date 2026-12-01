@@ -65,6 +65,7 @@ internal sealed class PreparedTemplate
 /// <summary>
 /// 从 Worker 输出目录的 <c>templates/</c> 读取全部识别模板，并按同目录的 <c>templates.lock.json</c> 核对文件长度与 SHA-256。
 /// 登记里 path 相对输出根（与仓库里 Assets/ 同构，如 <c>templates/fishing_hook.png</c>）。
+/// 模板只取一部分（<see cref="TemplateSpec.Part"/>）时按该部分裁出后再变换。
 /// 文件缺失、内容与登记不符、无法解码或尺寸与期望框不符，一律以 <c>life.fishing.componentMissing</c> 失败；
 /// 模板常驻内存，总量固定为 8 张小图。
 /// </summary>
@@ -105,6 +106,11 @@ internal sealed class TemplateCatalog
                 if (bytes.LongLength != entry.Length || !string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), entry.Sha256, StringComparison.Ordinal))
                     throw new InvalidDataException("模板内容与登记不符：" + relative);
                 var image = PngDecoder.Decode(bytes);
+                if (spec.Part is { } part)
+                {
+                    if (!part.IsInside(image.Width, image.Height)) throw new InvalidDataException("模板的匹配部分超出图片：" + relative);
+                    image = Crop(image, part);
+                }
                 if (image.Width != spec.Box.Width || image.Height != spec.Box.Height) throw new InvalidDataException("模板尺寸与期望框不符：" + relative);
                 loaded[spec.Id] = PreparedTemplate.Create(spec, image, transformer);
             }
@@ -115,5 +121,13 @@ internal sealed class TemplateCatalog
         {
             throw new WorkerException(ComponentMissing, error);
         }
+    }
+
+    private static RgbImage Crop(RgbImage image, PixelBox part)
+    {
+        var pixels = new byte[part.Width * part.Height * 3];
+        for (var row = 0; row < part.Height; row++)
+            Array.Copy(image.Pixels, ((part.Top + row) * image.Width + part.Left) * 3, pixels, row * part.Width * 3, part.Width * 3);
+        return new RgbImage(part.Width, part.Height, pixels);
     }
 }

@@ -442,15 +442,19 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
     /// 只有观测时刻、单调时点或时长推进时签名不变。
     /// </summary>
     internal readonly record struct LiveSignature(string State, string? LocalCombat, string? Encounter, string? Damage, bool Final,
-        string? HealingCast, string? HealingReceived, string? Target, CombatEntityHealth? Health, bool? Dead, string? Redirected)
+        string? HealingCast, string? HealingReceived, string? Target, CombatEntityHealth? Health, bool? Dead, string? Redirected, string? Dungeon = null)
     {
         public static LiveSignature Of(CombatWorkspace workspace)
         {
             var summary = workspace.Encounter?.Summary; var target = workspace.CurrentTarget;
             return new(workspace.Observation.State, workspace.Observation.LocalCombatState?.RawValue, workspace.Encounter?.Id,
                 summary?.AttributedDamage.ToString(), summary?.Final == true, summary?.Healing?.CastAmount.ToString(), summary?.Healing?.ReceivedAmount.ToString(),
-                target?.EntityId, target?.Health, target?.Dead, target?.RedirectedFrom);
+                target?.EntityId, target?.Health, target?.Dead, target?.RedirectedFrom, DungeonSignature(workspace.Dungeon));
         }
+        /// <summary>副本房间的可见变化：一局的身份与状态、房间数及最后一个房间的状态与清场、结束时刻。</summary>
+        private static string? DungeonSignature(CombatDungeonRun? run) => run is null ? null
+            : string.Join('|', run.RunId, run.State.RawValue, run.Rooms.Count, run.Rooms.LastOrDefault()?.State.RawValue,
+                run.Rooms.LastOrDefault()?.ClearedAt?.ToUnixTimeMilliseconds(), run.Rooms.LastOrDefault()?.EndedAt?.ToUnixTimeMilliseconds());
     }
 
     /// <summary>记下应用的帧中伤害与治疗记录最新的抓包时点（即时通知的抓包时点取自这些记录）。</summary>
@@ -463,6 +467,7 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
         }
         foreach (var damage in frame.Damage) Note(damage.MonotonicMs, damage.ObservedAt);
         foreach (var heal in frame.Healing ?? []) Note(heal.MonotonicMs, heal.ObservedAt);
+        foreach (var signal in frame.Dungeon ?? []) Note(signal.MonotonicMs, signal.ObservedAt);
     }
 
     /// <summary>即时通知的资源修订：宿主内全部观察共用一个递增序号，按序号顺序发布。</summary>

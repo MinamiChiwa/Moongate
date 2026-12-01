@@ -680,6 +680,16 @@ public sealed class DataTable : Border
     /// <summary>当前看到的内容：列顺序、可见列、筛选、排序与自定义列，UTF-8 带 BOM 的 CSV。</summary>
     public byte[] ExportBytes() => TableQuery.CsvBytes(view, visible, HeaderText);
 
+    /// <summary>当前看到的内容二维字符网格（首行为表头），供战斗明细整场统一导出汇总使用。</summary>
+    public IReadOnlyList<IReadOnlyList<string>> ExportGrid() => TableQuery.Grid(view, visible, HeaderText);
+
+    /// <summary>纯显示格式（如万位简写）变化时重刷当前可见行文字，不重排、不重筛选也不重新测量。</summary>
+    public void RefreshDisplay()
+    {
+        foreach (var presenter in list.GetVisualDescendants().OfType<TableRowPresenter>())
+            presenter.Refresh();
+    }
+
     /// <summary>
     /// 用系统保存对话框选位置后写出 CSV（经 <see cref="ExportFileWriter"/>，失败不留半个文件）；返回保存的文件名，取消或失败时为空。
     /// 结果写在表格上方：保存成功写文件名，失败写原因与做法。调用方不必等待，异常不会漏出。

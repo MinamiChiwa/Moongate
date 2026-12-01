@@ -313,6 +313,11 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+          <!-- 当前副本房间与计时：在副本内显示当前房间号与已用时间，不在副本时不占位。 -->
+          <DockPanel x:Name="DpsDungeonRow" Margin="0,0,0,2" IsVisible="{Binding DpsDungeonShown}">
+            <TextBlock x:Name="DpsDungeonTime" DockPanel.Dock="Right" FontWeight="Bold" Margin="8,0,0,0" Text="{Binding DpsDungeonTime}" />
+            <TextBlock x:Name="DpsDungeonLabel" Classes="dim" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding DpsDungeonLabel}" />
+          </DockPanel>
           <!-- 暴击、强击、连击、追击比率：两列对齐的文字，不画条形图。 -->
           <ItemsControl x:Name="DpsRates" Margin="0,2,0,0" controls:StableItems.Source="{Binding Rates}" ItemTemplate="{StaticResource RateCell}">
             <ItemsControl.ItemsPanel>
@@ -348,6 +353,41 @@
           <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding HealingEffectiveLabel}" />
         </DockPanel>
       </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+
+    <!--
+      副本房间（与 DPS检测页“副本房间”卡片同一份数据）：标题行左为关卡名、右为当前房间（过道另注）或“入口”，其下是已用时间大字与上一房间用时；
+      元件变高时按序列出已结束的战斗房间用时（过道不单列），放不下时在元件内滚动。不在副本时写“不在副本中”，有最近一局时其下写那一局并列出它的房间。
+    -->
+    <DockPanel x:Name="DungeonWidget" IsVisible="{Binding IsDungeon}">
+      <DockPanel DockPanel.Dock="Top">
+        <TextBlock x:Name="DungeonCurrentLabel" DockPanel.Dock="Right" Classes="dim" Margin="8,0,0,0" Text="{Binding DungeonCurrentLabel}"
+                   IsVisible="{Binding InDungeon}" />
+        <TextBlock x:Name="DungeonTitleText" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding DungeonTitle}" ToolTip.Tip="{Binding DungeonTitleTip}" />
+      </DockPanel>
+      <StackPanel DockPanel.Dock="Top" IsVisible="{Binding InDungeon}">
+        <TextBlock x:Name="DungeonCurrentTime" FontSize="30" FontWeight="Black" TextTrimming="CharacterEllipsis" Text="{Binding DungeonCurrentTime}" />
+        <DockPanel IsVisible="{Binding HasDungeonPrevious}">
+          <TextBlock x:Name="DungeonPreviousTime" DockPanel.Dock="Right" FontWeight="Bold" Margin="8,0,0,0" Text="{Binding DungeonPreviousTime}" />
+          <TextBlock Classes="dim" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding DungeonPreviousLabel}" />
+        </DockPanel>
+      </StackPanel>
+      <StackPanel DockPanel.Dock="Top" Margin="0,2,0,0" IsVisible="{Binding OutOfDungeon}">
+        <TextBlock x:Name="DungeonIdleText" FontSize="15" FontWeight="Bold" TextTrimming="CharacterEllipsis" Text="{Binding DungeonIdle}" />
+        <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding DungeonLastRun}" IsVisible="{Binding HasDungeonLastRun}" />
+      </StackPanel>
+      <ScrollViewer Margin="0,4,0,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+        <ItemsControl x:Name="DungeonFinishedList" controls:StableItems.Source="{Binding DungeonFinished}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="combat:DungeonLine">
+              <DockPanel Margin="0,0,0,2">
+                <TextBlock DockPanel.Dock="Right" FontWeight="Bold" Margin="8,0,0,0" Text="{Binding Value}" />
+                <TextBlock Classes="dim" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Label}" />
+              </DockPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
       </ScrollViewer>
     </DockPanel>
 

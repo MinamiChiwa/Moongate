@@ -2,6 +2,8 @@
   "protocols": {
     "CHANNEL_AppearingAutomaton_NTF": 20051,
     "CHANNEL_AppearingCharacter_NTF": 20054,
+    "CHANNEL_AppearingDoor_NTF": 20056,
+    "CHANNEL_AppearingNPC_NTF": 20061,
     "CHANNEL_DisappearingChannelObject_NTF": 20272,
     "CHANNEL_EnteringChannel_NTF": 20344,
     "CHANNEL_HitPresentation_NTF": 20526,
@@ -26,6 +28,9 @@
     "REPLICATION_ActorStatus_SetHealth_REPL": 170205,
     "REPLICATION_Concerts_Add_REPL": 170415,
     "REPLICATION_Concerts_Remove_REPL": 170416,
+    "REPLICATION_DoorState_SetState_REPL": 170491,
+    "REPLICATION_Dungeon_SetCurrentDungeon_REPL": 170496,
+    "REPLICATION_Dungeon_SetDungeonState_REPL": 170497,
     "REPLICATION_InstrumentPlayer_PlayInstrument_REPL": 170703,
     "REPLICATION_InstrumentPlayer_Stop_REPL": 170704,
     "REPLICATION_MainTarget_SetTarget_REPL": 170739,
@@ -37,6 +42,12 @@
     ],
     "CHANNEL_AppearingCharacter_NTF": [
       "Shared.Protocols.Replications.GroupReplicatedDatas.CharacterPublicReplicatedData"
+    ],
+    "CHANNEL_AppearingDoor_NTF": [
+      "Shared.Protocols.Replications.GroupReplicatedDatas.DoorPublicReplicatedData"
+    ],
+    "CHANNEL_AppearingNPC_NTF": [
+      "Shared.Protocols.Replications.GroupReplicatedDatas.NPCPublicReplicatedData"
     ],
     "CHANNEL_DisappearingChannelObject_NTF": [
       "Shared.ChannelObjects.ChannelObjectId"
@@ -135,6 +146,16 @@
     "IConcertsReplicated.Remove": [
       "Shared.GameLogic.Concerts.ConcertId"
     ],
+    "IDoorStateReplicated.SetState": [
+      "Shared.GameLogic.ChannelObjects.Doors.DoorState",
+      "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime"
+    ],
+    "IDungeonReplicated.SetCurrentDungeon": [
+      "Shared.Symbols.DungeonSheetId"
+    ],
+    "IDungeonReplicated.SetDungeonState": [
+      "Shared.GameLogic.ChannelObjects.Characters.Dungeon.CharacterDungeonState"
+    ],
     "IInstrumentPlayerReplicated.PlayInstrument": [
       "Shared.GameLogic.Concerts.ConcertId",
       "Silvervine.ManualMemory.MMList`1<int32>",
@@ -191,6 +212,24 @@
         {
           "name": "uint64Value",
           "type": "int64"
+        }
+      ]
+    },
+    "Shared.GameLogic.ChannelObjects.Characters.Dungeon.CharacterDungeonState": {
+      "parent": "System.Enum",
+      "fields": [
+        {
+          "name": "value__",
+          "type": "int32"
+        }
+      ]
+    },
+    "Shared.GameLogic.ChannelObjects.Doors.DoorState": {
+      "parent": "System.Enum",
+      "fields": [
+        {
+          "name": "value__",
+          "type": "uint8"
         }
       ]
     },
@@ -362,7 +401,71 @@
         }
       ]
     },
+    "Shared.Protocols.Replications.GroupReplicatedDatas.DoorPublicReplicatedData": {
+      "parent": "Shared.Protocols.Replications.GroupReplicatedDatas.PropPublicReplicatedData",
+      "fields": [
+        {
+          "name": "DoorIdentity",
+          "type": "Shared.Protocols.Replications.ReplicatedDatas.DoorIdentityReplicatedData"
+        },
+        {
+          "name": "DoorState",
+          "type": "Shared.Protocols.Replications.ReplicatedDatas.DoorStateReplicatedData"
+        }
+      ]
+    },
+    "Shared.Protocols.Replications.ReplicatedDatas.DoorIdentityReplicatedData": {
+      "parent": "object",
+      "fields": [
+        {
+          "name": "Width",
+          "type": "float32"
+        },
+        {
+          "name": "Thickness",
+          "type": "float32"
+        },
+        {
+          "name": "WaitTimeToOpenSec",
+          "type": "float32"
+        },
+        {
+          "name": "StageObjectModelId",
+          "type": "Shared.Symbols.StageObjectModelId"
+        },
+        {
+          "name": "HasLock",
+          "type": "bool"
+        }
+      ]
+    },
+    "Shared.Protocols.Replications.ReplicatedDatas.DoorStateReplicatedData": {
+      "parent": "object",
+      "fields": [
+        {
+          "name": "State",
+          "type": "Shared.GameLogic.ChannelObjects.Doors.DoorState"
+        },
+        {
+          "name": "StateSetAt",
+          "type": "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime"
+        },
+        {
+          "name": "LockState",
+          "type": "bool"
+        }
+      ]
+    },
     "Shared.Symbols.BuffSheetId": {
+      "parent": "System.ValueType",
+      "fields": [
+        {
+          "name": "Id",
+          "type": "int32"
+        }
+      ]
+    },
+    "Shared.Symbols.DungeonSheetId": {
       "parent": "System.ValueType",
       "fields": [
         {
@@ -386,6 +489,19 @@
         {
           "name": "Id",
           "type": "int32"
+        }
+      ]
+    },
+    "Shared.Symbols.StageObjectModelId": {
+      "parent": "System.ValueType",
+      "fields": [
+        {
+          "name": "Id",
+          "type": "int32"
+        },
+        {
+          "name": "uniqueString",
+          "type": "Silvervine.ManualMemory.UniqueString"
         }
       ]
     }

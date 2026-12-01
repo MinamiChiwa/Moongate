@@ -44,7 +44,7 @@ internal sealed class FishingRecognizer
         // 模式按钮与下坐骑图标在同一位置：骑乘时不判断模式。
         var mode = dismountVisible ? null : Mode(image);
         var sceneVisible = matcher.Match(image, FishingProfile.SceneBag, FishingProfile.SceneThreshold, true, FishingProfile.SceneThreshold) is not null &&
-            matcher.Match(image, FishingProfile.SceneMap, FishingProfile.SceneThreshold, true, FishingProfile.SceneThreshold) is not null;
+            matcher.Match(image, FishingProfile.SceneHandsStar, FishingProfile.SceneThreshold, true, FishingProfile.SceneThreshold) is not null;
         // 骑乘时直接返回：不评估上钩图标与进度条。
         if (dismountVisible)
             return Compose(nowMilliseconds, sceneVisible, true, backpackFull, null, null, null);

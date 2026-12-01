@@ -5,6 +5,7 @@ namespace MabiTool.Observation.Worker;
 /// <summary>
 /// 写出时校正排队超龄的帧。超过 <see cref="ObservationCaptureRun.MaximumQueueLagMs"/> 的战斗帧改用写出侧时点
 /// （不早于已写出帧），帧内事件随之改时，连续超龄段首帧记一条 combat.captureLag 缺口；库存帧只改时点。
+/// 副本信号保留抓包时点（宿主只要求它不晚于帧时点，房间耗时按抓包时点计）。
 /// 记录数已满的战斗帧不再携带事件，其事件计入缺口丢弃数。战斗与库存各自按写出顺序调用，内部加锁。
 /// </summary>
 internal sealed class QueueLagCorrector
@@ -48,12 +49,12 @@ internal sealed class QueueLagCorrector
         var stamp = Math.Max(threshold, combatFloor);
         combatFloor = stamp;
         var events = frame.Damage.Count + frame.Effects.Count + (frame.Healing?.Count ?? 0) + (frame.CombatStates?.Count ?? 0) +
-            frame.Reconciliations.Sum(x => Math.Max(1, x.Effects.Count));
+            (frame.Dungeon?.Count ?? 0) + frame.Reconciliations.Sum(x => Math.Max(1, x.Effects.Count));
         var records = frame.Entities.Count + frame.Gaps.Count + events;
         var addGap = !combatLagging;
         combatLagging = true;
         if (addGap && records + 1 > MaximumRecords)
-            return value with { Frame = frame with { MonotonicMs = stamp, Damage = [], Effects = [], Reconciliations = [], Healing = null, CombatStates = null,
+            return value with { Frame = frame with { MonotonicMs = stamp, Damage = [], Effects = [], Reconciliations = [], Healing = null, CombatStates = null, Dungeon = null,
                 Gaps = [.. frame.Gaps, new("combat.captureLag", frame.MonotonicMs, stamp, new((ulong)events))] } };
         var damage = frame.Damage.Select(item => item with { MonotonicMs = stamp }).ToArray();
         var effects = frame.Effects.Select(item => item with { MonotonicMs = stamp }).ToArray();

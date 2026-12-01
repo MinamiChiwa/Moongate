@@ -22,7 +22,7 @@ public sealed class CombatFrameBuffer(CombatLimits? configured = null, TimeProvi
     public bool TryWrite(CombatFrame frame)
     {
         if (!CombatFrameNormalization.TryNormalize(frame, out frame)) return Reject(1);
-        var size = (long)frame.Entities.Count + frame.Damage.Count + frame.Effects.Count + frame.Gaps.Count +
+        var size = (long)frame.Entities.Count + frame.Damage.Count + frame.Effects.Count + frame.Gaps.Count + (frame.Dungeon?.Count ?? 0) +
             frame.Reconciliations.Sum(x => (long)Math.Max(1, x.Effects.Count));
         size = Math.Max(1, size);
         ulong Lost() => frame.Gaps.Aggregate((ulong)size, (sum, value) => checked(sum + value.DroppedEvents.Value));

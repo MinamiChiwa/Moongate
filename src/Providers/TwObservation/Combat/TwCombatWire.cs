@@ -24,6 +24,8 @@ internal readonly record struct TwDeathUpdate(ulong Entity, bool Dead);
 internal readonly record struct TwMainTargetUpdate(ulong Owner, long Target);
 /// <summary>SetCombatState 170196：实体与客户端 CombatState 原值。</summary>
 internal readonly record struct TwCombatStateUpdate(ulong Entity, int State);
+/// <summary>门状态 170491 与门下发 20056 的门实体与 DoorState 原值（0 锁住、1 已解锁、2 预约开门、3 取消预约、4 开始开门、5 已打开）。</summary>
+internal readonly record struct TwDoorState(ulong Door, byte State);
 
 /// <summary>
 /// 台服 tw-20261110 战斗消息的定长字段读取。只做结构校验：长度、编码与必填 ID 不符时抛出 <see cref="InvalidDataException"/>；
@@ -37,6 +39,12 @@ internal static class TwCombatWire
     public const int HealthFixedBytes = 13;
     public const int HealthMaximumValueBytes = 4096;
     public const int DeathFixedBytes = 34, MainTargetBytes = 16, BroadcastKeyBytes = 40;
+    /// <summary>
+    /// 门状态 170491：门实体 Int64、DoorState UInt8、StateSetAt（ReplicatedTime，线上 4 字节）。门下发 20056 的正文以门实体开头、
+    /// 以 DoorIdentity（Width、Thickness、WaitTimeToOpenSec 各 float32，StageObjectModelId Int32，HasLock bool）与
+    /// DoorState（State UInt8、StateSetAt 4 字节、LockState bool）共 23 字节结尾；中段不读取。
+    /// </summary>
+    public const int DoorStateBytes = 13, DoorTailBytes = 23, DoorAppearanceMaximumBytes = 4096, DungeonValueBytes = 4;
 
     public static TwHitPresentation HitPresentation(ReadOnlySpan<byte> body, byte encoding)
     {
@@ -155,6 +163,37 @@ internal static class TwCombatWire
         var entity = U64(body, 0);
         Require(entity != 0);
         return new(entity, BinaryPrimitives.ReadInt32LittleEndian(body[8..]));
+    }
+
+    public static TwDoorState DoorState(ReadOnlySpan<byte> body, byte encoding)
+    {
+        Plain(body, encoding, DoorStateBytes);
+        var door = U64(body, 0);
+        Require(door != 0);
+        return new(door, body[8]);
+    }
+
+    /// <summary>门下发 20056：门实体 @0，DoorState 在末尾第 6 字节；HasLock 与 LockState 两个 bool 校验取值。</summary>
+    public static TwDoorState DoorAppearance(ReadOnlySpan<byte> body)
+    {
+        Require(body.Length is >= 8 + DoorTailBytes and <= DoorAppearanceMaximumBytes);
+        var door = U64(body, 0);
+        Require(door != 0 && body[^7] <= 1 && body[^1] <= 1);
+        return new(door, body[^6]);
+    }
+
+    /// <summary>副本私有复制 170496（DungeonSheetId）与 170497（CharacterDungeonState）：4 字节 Int32，不带实体。</summary>
+    public static int DungeonValue(ReadOnlySpan<byte> body, byte encoding)
+    {
+        Plain(body, encoding, DungeonValueBytes);
+        return BinaryPrimitives.ReadInt32LittleEndian(body);
+    }
+
+    /// <summary>进入频道 20344 的首个 Int32 为频道表 ID（在副本里等于 DungeonSheetId）；正文至少为已核实的 14 字节前缀。</summary>
+    public static int ChannelSheet(ReadOnlySpan<byte> body)
+    {
+        Require(body.Length >= 14);
+        return BinaryPrimitives.ReadInt32LittleEndian(body);
     }
 
     /// <summary>登录个人数据 20590 与角色出现 20054 只以 Brotli 形态出现，展开后至少含 8 字节前缀。</summary>

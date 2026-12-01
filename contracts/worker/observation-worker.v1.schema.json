@@ -306,7 +306,8 @@
                           "tw-combat-20261110-v1",
                           "tw-combat-20261110-v2",
                           "tw-combat-20261110-v3",
-                          "tw-combat-20261110-v4"
+                          "tw-combat-20261110-v4",
+                          "tw-combat-20261110-v5"
                         ]
                       },
                       "anyAddress": {
@@ -1927,6 +1928,59 @@
         }
       }
     },
+    "dungeonSignal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "observedAt",
+        "monotonicMs",
+        "sequence"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\u0000-\\u001f]*(?![\\s\\S])"
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "(?:Z|\\+00:00)(?![\\s\\S])"
+        },
+        "monotonicMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sequence": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/uint64"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "doorId": {
+          "$ref": "#/$defs/positiveUint64"
+        },
+        "doorState": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "dungeonState": {
+          "type": "integer",
+          "minimum": -2147483648,
+          "maximum": 2147483647
+        },
+        "sheetId": {
+          "$ref": "#/$defs/uint64"
+        }
+      }
+    },
     "combatState": {
       "type": "object",
       "additionalProperties": false,
@@ -2168,6 +2222,13 @@
         },
         "mainTarget": {
           "$ref": "#/$defs/mainTarget"
+        },
+        "dungeon": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/dungeonSignal"
+          }
         }
       }
     },

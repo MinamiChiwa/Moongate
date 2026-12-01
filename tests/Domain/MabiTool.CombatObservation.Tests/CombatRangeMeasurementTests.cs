@@ -550,6 +550,58 @@ public sealed class CombatRangeMeasurementTests
         Assert.Null(legacy.SavedAt); Assert.Null(legacy.DataIncomplete);
     }
 
+    // 范围结果挂覆盖它的那一局副本：单个记录取记录结束时的快照；整场在工作区仍是同一局时取最新快照；保存的记录带同一局，重新打开不变。
+    [Fact]
+    public async Task RangeResultsCarryTheDungeonRunCoveringThem()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        CombatDungeonSignal Signal(CombatDungeonSignalKind kind, double ms, ulong? door = null, int? state = null, int? dungeon = null, ulong? sheet = null) =>
+            new(kind, At.AddMilliseconds(ms), ms, null, door is null ? null : new(door.Value), state, dungeon, sheet is null ? null : new(sheet.Value));
+        await area.Commit(session, Frame(1, 10, entities: Monsters) with { Dungeon =
+        [
+            Signal(CombatDungeonSignalKind.Entered, 0, sheet: 1605937998), Signal(CombatDungeonSignalKind.DungeonState, 0, dungeon: 2),
+            Signal(CombatDungeonSignalKind.DoorAppeared, 10, 1, 1), Signal(CombatDungeonSignalKind.DoorAppeared, 10, 2, 0)
+        ] });
+        await area.Commit(session, Frame(2, 1000, [Hit("a1", 1000, 100, Monster)], entities: Monsters) with
+            { Dungeon = [Signal(CombatDungeonSignalKind.DoorState, 1000, 1, 4)] });
+        Assert.True(session.Split(At.AddMilliseconds(1500), 1500));
+        await area.Commit(session, Frame(3, 3000, entities: Monsters) with { Dungeon = [Signal(CombatDungeonSignalKind.DoorState, 3000, 2, 1)] });
+        var segment = Assert.Single(area.History.Query("client-a", false, new()).Items);
+        var observation = session.Capture().Workspace.Observation.Id;
+
+        var single = area.History.QueryRange("client-a", false, new("encounter", segment.Id)).Result.Dungeon!;
+        Assert.Equal(CombatDungeonRoomState.InProgress, Assert.Single(single.Rooms).State.KnownValue);
+        var whole = area.History.QueryRange("client-a", false, new("observation", ObservationId: observation)).Result.Dungeon!;
+        Assert.Equal((single.RunId, CombatDungeonRoomState.Cleared), (whole.RunId, Assert.Single(whole.Rooms).State.KnownValue));
+        var saved = await area.History.SaveRangeAsync("client-a", false, new(new("observation", ObservationId: observation), "副本"), "save-dungeon");
+        Assert.Equal(Json(whole), Json(saved.Dungeon));
+        Assert.Equal(Json(whole), Json(area.History.QueryRange("client-a", false, new("encounter", saved.Id)).Result.Dungeon));
+    }
+
+    // 分段本身没有副本快照（例如只更新了工作区副本状态）时，整场查询回落到时间重叠的工作区副本。
+    [Fact]
+    public async Task ObservationScopeFallsBackToOverlappingLiveDungeon()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        await area.Commit(session, Frame(1, 10, [Hit("a1", 10, 100, Monster)], entities: Monsters));
+        var cp = session.Capture();
+        var segmentId = cp.Workspace.Encounter!.Id;
+        var observation = cp.Workspace.Observation.Id;
+
+        var liveDungeon = new CombatDungeonRun("live-run", new(3101), At.AddMilliseconds(500), 500, null, CombatDungeonRunState.InProgress, null,
+            [], Name: new("dungeon", new(3101), "实时副本", CombatNames.Resolved));
+        var nextRevision = new UInt64String(cp.Workspace.Observation.Revision.Value + 1);
+        var updatedWorkspace = cp.Workspace with
+        {
+            Observation = cp.Workspace.Observation with { Revision = nextRevision },
+            Dungeon = liveDungeon
+        };
+        Assert.True(await area.History.SaveAsync(cp with { Workspace = updatedWorkspace, Encounters = [] }));
+
+        Assert.Null(area.History.QueryRange("client-a", false, new("encounter", segmentId)).Result.Dungeon);
+        Assert.Equal("live-run", area.History.QueryRange("client-a", false, new("observation", ObservationId: observation)).Result.Dungeon?.RunId);
+    }
+
     private sealed class Area : IAsyncDisposable
     {
         private readonly string root;

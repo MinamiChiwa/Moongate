@@ -294,10 +294,11 @@ public sealed partial class TwCombatObserver
         public double Mono { get; set; } = mono;
         public DateTimeOffset At { get; private set; } = at;
         public int Count => Damage.Count + Effects.Count + Healing.Count + States.Count;
-        public void Include(PendingRecord record)
+        public void Include(PendingRecord record) => Include(record.Mono, record.At);
+        public void Include(double mono, DateTimeOffset at)
         {
-            Mono = Math.Max(Mono, record.Mono);
-            if (record.At > At) At = record.At;
+            Mono = Math.Max(Mono, mono);
+            if (at > At) At = at;
         }
     }
 
@@ -345,7 +346,7 @@ public sealed partial class TwCombatObserver
                 due = head is AnchoredRecord anchored && lastStreamOffset < anchored.WindowEnd ? head.Mono + Op.CorrelationWaitMs : inputMs;
             else
             {
-                if (snapshotDirty) due = inputMs;
+                if (snapshotDirty || DungeonDue) due = inputMs;
                 if (healthDirty) due = Math.Min(due, publishedMs + (healthUrgent ? HealthUrgentMs : HealthPublishMs));
                 if (LocalEntity is not null) due = Math.Min(due, publishedMs + KeepAliveMs);
             }
@@ -354,9 +355,9 @@ public sealed partial class TwCombatObserver
         }
     }
 
-    /// <summary>队首记录已超过关联等待期（或强制发布）时继续成批发布。</summary>
+    /// <summary>队首记录已超过关联等待期（或强制发布），或还有可发布的副本信号时继续成批发布。</summary>
     private bool MoreDue(double nowMs, bool force) =>
-        queue.TryPeek(out var head) && (force || nowMs - head.Mono >= Op.CorrelationWaitMs);
+        queue.TryPeek(out var head) && (force || nowMs - head.Mono >= Op.CorrelationWaitMs) || DungeonDue;
 
     /// <summary>成批发布待发记录与缺口；每帧附有界实体快照，使新订阅取得本机及目标归属。</summary>
     private void Publish(double nowMs, bool force = false)
@@ -365,20 +366,23 @@ public sealed partial class TwCombatObserver
         do
         {
             var batch = Drain(nowMs, force);
-            if (batch.Count == 0 && gaps.Count == 0)
+            if (batch.Count == 0 && gaps.Count == 0 && !DungeonDue)
             {
                 if (!SnapshotDue(nowMs)) return;
                 batch.Mono = Math.Max(batch.Mono, nowMs);
             }
             var batchGaps = gaps.ToArray(); gaps.Clear();
             foreach (var gap in batchGaps) batch.Mono = Math.Max(batch.Mono, gap.ToMs ?? gap.FromMs);
+            // 副本信号与本批记录、缺口合计不超过单批上限，余下的随下一轮发布。
+            var dungeon = TakeDungeon(MaximumBatchRecords - batch.Count - batchGaps.Length);
+            foreach (var signal in dungeon ?? []) batch.Include(signal.MonotonicMs, signal.ObservedAt);
             // 已发布的帧时点是后续输入的下限：保活帧之后才读到的较早包不能落到 Host 的 250 ms 批内窗口之外。
             publishedMs = batch.Mono; inputMs = Math.Max(inputMs, batch.Mono); snapshotDirty = false; healthDirty = false; healthUrgent = false;
             if (localEntity is not null) reseed = null;
             publish(new(1, source, session, new(generation), new(checked(++sequence)), batch.At, batch.Mono,
                 ReportEntities(batch.Mono), batch.Damage, batch.Effects, [], batchGaps, LocalEntity is not null,
                 Healing: batch.Healing.Count > 0 ? batch.Healing : null, CombatStates: batch.States.Count > 0 ? batch.States : null,
-                MainTarget: MainTargetField()));
+                MainTarget: MainTargetField(), Dungeon: dungeon));
         } while (MoreDue(nowMs, force));
     }
 }

@@ -8,6 +8,8 @@ public sealed partial class DiagnosticStore : IStorageMaintenanceParticipant
 {
     string IStorageMaintenanceParticipant.Id => "diagnostics";
     IReadOnlyList<string> IStorageMaintenanceParticipant.VolumeRoots => [paths.Diagnostics, paths.Logs];
+    IReadOnlyList<(string Category, string Module)> IStorageMaintenanceParticipant.KnownCategories =>
+        [("diagnostics", "core"), ("logs", "core")];
     public Task<IReadOnlyList<StorageManagedItem>> InspectAsync(CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested(); var policy = Policy().Policy; var all = Sessions();
@@ -46,7 +48,7 @@ public sealed partial class DiagnosticStore : IStorageMaintenanceParticipant
             var current = (await InspectAsync(ct)).SingleOrDefault(x => x.Key == expected.Key);
             if (current is null) return new(false, 0, "missing");
             if (current.Revision != expected.Revision) return new(false, 0, "changed");
-            if (!current.Eligible) return new(false, 0, current.ProtectionReasons.FirstOrDefault() ?? "retentionProtected");
+            if (current.ProtectionReasons.Count > 0) return new(false, 0, current.ProtectionReasons[0]);
             var id = expected.Key[8..]; var session = Sessions().Single(x => x.Id == id);
             var encoded = JsonSerializer.Serialize(session with { State = "deleting" }, ContractJson.Options);
             await database.WriteMaintenanceAsync(maintenance, tx => tx.Execute(

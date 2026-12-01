@@ -31,4 +31,13 @@ public sealed class StableList<T> : AvaloniaList<T>
         }
         return changed;
     }
+
+    /// <summary>无条件按位置替换集合内容，用于在展示开关切换后强制列表容器重读显示属性。</summary>
+    public void ReplaceAll(IReadOnlyList<T> next)
+    {
+        var shared = Math.Min(Count, next.Count);
+        for (var i = 0; i < shared; i++) this[i] = next[i];
+        if (next.Count > Count) AddRange(next.Skip(Count).ToList());
+        else if (next.Count < Count) RemoveRange(next.Count, Count - next.Count);
+    }
 }

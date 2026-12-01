@@ -245,8 +245,8 @@ public sealed partial class LifeService : IDisposable
     {
         lock (gate)
         {
-            if (read.Ok) { store(read.Value!); SetStatus(section, new(LifeReadState.Loaded, null, clock.GetUtcNow())); }
-            else { clear(); SetStatus(section, new(LifeReadState.Failed, read.Code ?? "gameCli.failed", clock.GetUtcNow())); }
+            if (read.Ok) { store(read.Value!); SetStatus(section, new(LifeReadState.Loaded, null, clock.GetUtcNow())); NoteRead(section, null); }
+            else { clear(); SetStatus(section, new(LifeReadState.Failed, read.Code ?? "gameCli.failed", clock.GetUtcNow())); NoteRead(section, read.Code ?? "gameCli.failed"); }
             revision = checked(revision + 1);
         }
     }
@@ -263,6 +263,7 @@ public sealed partial class LifeService : IDisposable
                 case "craft": crafts = null; break;
             }
             SetStatus(section, new(LifeReadState.Failed, reason, clock.GetUtcNow()));
+            NoteRead(section, reason);
             revision = checked(revision + 1);
         }
     }

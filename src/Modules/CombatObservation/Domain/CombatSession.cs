@@ -56,6 +56,8 @@ public sealed class CombatSession
     private readonly Dictionary<string, (object Content, double At)> deduplication = new(StringComparer.Ordinal);
     // 当前攻击目标：本机有效伤害、主目标与实体状态由选取器评估，结果随快照投影；localHits 为本机命中过的实体，healthDrops 为最近一次掉血时点。
     private readonly CurrentTargetSelector targets = new();
+    /// <summary>副本房间：按副本信号组成的当前与上一局，随工作区与重叠的战斗记录返回。</summary>
+    private readonly DungeonRunTracker dungeon;
     private CurrentTargetSelection? selection;
     private readonly HashSet<EntityKey> localHits = [];
     private readonly Dictionary<EntityKey, double> healthDrops = [];
@@ -134,6 +136,7 @@ public sealed class CombatSession
         this.owner = owner; this.observationId = observationId; this.source = source; this.settings = settings;
         this.startedAt = startedAt; local = localEntity.Key;
         this.encounterIdFactory = encounterIdFactory ?? (() => "enc-" + Guid.NewGuid().ToString("N"));
+        dungeon = new(observationId);
         effects = new(this.limits, OtherCacheBytes, reason => MarkGap(reason, mono, mono, 1));
         if (!PutEntity(localEntity, startedAt)) throw new ArgumentException("本机实体观测无效");
     }
@@ -283,6 +286,7 @@ public sealed class CombatSession
                     var boundary = streamReset is null ? "observation-reconnected" : "stream-reset";
                     MarkGap(boundary, mono, frame.MonotonicMs, 0);
                     CloseCore(boundary, frame.ObservedAt, frame.MonotonicMs);
+                    dungeon.SourceGap();
                 }
                 streamReset = null; localCombatState = null; combatLeftAt = null;
                 var identities = frame.Entities.Where(x => x.Role.KnownValue == CombatEntityRole.LocalPlayer && x.Key.GameSessionId == settings.GameSessionId &&
@@ -300,6 +304,8 @@ public sealed class CombatSession
                             else MarkGap(gap.Reason, gap.FromMs, gap.ToMs, gap.DroppedEvents.Value);
                         awaitingGeneration = frame.Generation;
                     }
+                    // 副本信号不依赖本机身份：进副本换连接时它们先于本机出现帧到达。
+                    ApplyDungeon(frame);
                     return false;
                 }
                 var identity = identities[0];
@@ -316,7 +322,8 @@ public sealed class CombatSession
             { RejectFrame("frame.eventTime"); return false; }
             if (frame.Sequence.Value <= frameSequence)
             {
-                if (frame.Sequence.Value == frameSequence && (lastFrame is null || FrameHash(lastFrame) != FrameHash(frame))) MarkGap("frame-conflict", mono, frame.MonotonicMs, 1);
+                if (frame.Sequence.Value == frameSequence && (lastFrame is null || FrameHash(lastFrame) != FrameHash(frame)))
+                { MarkGap("frame-conflict", mono, frame.MonotonicMs, 1); dungeon.SourceGap(); }
                 return false;
             }
             mono = Math.Max(mono, frame.MonotonicMs); sourceMono = Math.Max(sourceMono, frame.MonotonicMs); lastObserved = frame.ObservedAt; frameSequence = frame.Sequence.Value; lastFrame = frame;
@@ -335,6 +342,7 @@ public sealed class CombatSession
             if (frame.Entities.Count > 0) sourceEntities = frame.Entities.Select(value => value.Key).ToHashSet();
             foreach (var value in frame.Entities)
                 PutEntity(value, frame.ObservedAt);
+            ApplyDungeon(frame);
             if (frame.MainTarget is { } main && (main.Target is null || Scope(main.Target))) targets.MainTarget(main.Target);
             if (frame.CombatStates is { Count: > 0 } states) ApplyInStreamOrder(frame, states);
             else
@@ -434,7 +442,30 @@ public sealed class CombatSession
     {
         frameRejections[branch] = frameRejections.GetValueOrDefault(branch) + 1;
         MarkGap("frame-invalid", mono, mono, 1);
+        dungeon.SourceGap();
     }
+    /// <summary>
+    /// 副本信号与来源缺口按时点交错处理（同一时点缺口在前）：缺口只影响它发生时进行中的房间。只取不晚于帧时点的信号。
+    /// </summary>
+    private void ApplyDungeon(CombatFrame frame)
+    {
+        var gapCount = 0;
+        foreach (var gap in frame.Gaps) if (DungeonSourceGap(gap)) gapCount++;
+        if (frame.Dungeon is not { Count: > 0 } && gapCount == 0) return;
+        var items = new List<(double Ms, int Order, ulong Offset, CombatDungeonSignal? Signal)>(gapCount + (frame.Dungeon?.Count ?? 0));
+        foreach (var gap in frame.Gaps) if (DungeonSourceGap(gap)) items.Add((gap.FromMs, 0, 0, null));
+        foreach (var signal in frame.Dungeon ?? [])
+            if (double.IsFinite(signal.MonotonicMs) && signal.MonotonicMs >= 0 && signal.MonotonicMs <= frame.MonotonicMs)
+                items.Add((signal.MonotonicMs, 1, signal.Sequence?.Value ?? ulong.MaxValue, signal));
+        foreach (var item in items.OrderBy(x => x.Ms).ThenBy(x => x.Order).ThenBy(x => x.Offset))
+            if (item.Signal is { } signal) dungeon.Apply(signal); else dungeon.SourceGap();
+    }
+    /// <summary>
+    /// 可能丢失门消息或改写其时点的来源缺口：流缺口（连接更换只在带丢弃事件时算）、捕获积压、帧解析失败、副本信号与传输容量缺口。
+    /// </summary>
+    private static bool DungeonSourceGap(CombatGapInput gap) =>
+        gap.Reason.StartsWith("combat.streamGap", StringComparison.Ordinal) && (!ConnectionChange(gap.Reason) || gap.DroppedEvents.Value > 0) ||
+        gap.Reason is "combat.captureLag" or "combat.protocolInvalid" or "combat.dungeonCapacity" or "combat.transportCapacity";
     /// <summary>按固定分支累计的帧级拒绝次数（frame.structure、frame.schema、frame.scope、frame.time、frame.late、frame.eventTime、frame.staleGeneration）。</summary>
     public IReadOnlyDictionary<string, ulong> FrameRejections { get { lock (gate) return new Dictionary<string, ulong>(frameRejections, StringComparer.Ordinal); } }
     /// <summary>台服切图时游戏更换数据连接；这些原因是分段边界，不表示分段内数据缺失。</summary>
@@ -629,6 +660,7 @@ public sealed class CombatSession
         if (encounter is null || encounter.Final) return;
         encounter.BoundaryRevision = new(checked(++boundaryRevision));
         encounter.EndedMs = Math.Max(encounter.StartedMs, time); encounter.EndedAt = at; encounter.Boundary = reason;
+        encounter.Dungeon = dungeon.Overlapping(encounter.StartedMs, encounter.EndedMs.Value);
         if (closed.Count < 128) closed.Add(encounter);
         else { encounter.Gap(new("boundary-capacity", 0, Math.Max(0, time - encounter.StartedMs), new(1))); dropped++; }
     }
@@ -704,6 +736,7 @@ public sealed class CombatSession
             // 观察停止时还在等待首次伤害的测量不保存；已开始的以停止时点结束并标为不完整。
             if (measurementPending is not null) CancelMeasurementCore();
             else if (measurement is { Final: false }) FinishMeasurementCore(at, "observation-stopped");
+            dungeon.Stop(at, mono);
             state = partial ? "interrupted" : "stopped";
             boundaryRevision = checked(boundaryRevision + 1);
             effects.Gap(); foreach (var key in entities.Keys) MarkEffect(key);
@@ -711,7 +744,7 @@ public sealed class CombatSession
         }
     }
     public void ReportGap(string reason, double fromMs, double? toMs, ulong lost)
-    { lock (gate) MarkGap(reason, fromMs, toMs, lost); }
+    { lock (gate) { MarkGap(reason, fromMs, toMs, lost); dungeon.SourceGap(); } }
     private void MarkGap(string reason, double fromMs, double? toMs, ulong lost)
     {
         if (string.IsNullOrWhiteSpace(reason) || reason.Length > 128 || reason.Any(char.IsControl)) reason = "observation-gap";
@@ -799,8 +832,12 @@ public sealed class CombatSession
         lock (gate)
         {
             var next = new UInt64String(checked(++revision)); var resources = Resources();
-            CombatEncounter Snapshot(EncounterState value) => value.Snapshot(next, mono, settings.RollingWindowMs,
-                resources with { TimelineItems = checked((int)value.TimelineCount), TimelineBytes = new(value.TimelineBytes), TruncatedTimelineItems = new(value.Truncated) });
+            CombatEncounter Snapshot(EncounterState value)
+            {
+                if (!value.Final) value.Dungeon = dungeon.Overlapping(value.StartedMs, mono);
+                return value.Snapshot(next, mono, settings.RollingWindowMs,
+                    resources with { TimelineItems = checked((int)value.TimelineCount), TimelineBytes = new(value.TimelineBytes), TruncatedTimelineItems = new(value.Truncated) });
+            }
             var changed = closed.Concat(encounter is null ? [] : new[] { encounter })
                 .Concat(measurement is { Final: false } running ? new[] { running } : []).Distinct().Select(Snapshot).ToArray();
             var statusReasons = reasons.Union(awaitingReasons, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -809,10 +846,12 @@ public sealed class CombatSession
                 statusReasons, new(dropped), localCombatState, wholeOrdinal, wholeExpired);
             var workspace = new CombatWorkspace(status, encounter is null ? null : Snapshot(encounter),
                 entities.Values.OrderBy(x => x.Id, StringComparer.Ordinal).Select(x => EffectiveHealth(x) is var health && ReferenceEquals(health, x.Health) ? x : x with { Health = health }).ToArray(),
-                settings.SelfEffectsEnabled ? effects.Snapshot(local, owner, observationId, mono, next) : null, next, new(boundaryRevision), CurrentTarget());
+                settings.SelfEffectsEnabled ? effects.Snapshot(local, owner, observationId, mono, next) : null, next, new(boundaryRevision), CurrentTarget(),
+                dungeon.Current);
             // HP 与当前目标只随快照返回：只有它们变化时不算需要保存的变化。
             var shape = new PersistedShape(workspace.Entities.Select(x => x with { LastObservedAt = default, Health = null }).ToArray(),
-                status with { Revision = default, LastObservedAt = null, MonotonicMs = 0 }, boundaryRevision, encounter?.Id, encounter?.Final, measurement?.Id, measurement?.Final);
+                status with { Revision = default, LastObservedAt = null, MonotonicMs = 0 }, boundaryRevision, encounter?.Id, encounter?.Final, measurement?.Id, measurement?.Final,
+                dungeon.Revision);
             var material = pendingTimeline.Count > 0 || dirtyEffects.Count > 0 || gapRevision != acknowledgedGapRevision || deletedRecords.Count > 0 ||
                 closed.Count > 0 || acknowledgedShape is null || !shape.Equals(acknowledgedShape);
             var urgent = closed.Count > 0 || deletedRecords.Count > 0 || encounter is { Final: false } || measurement is { Final: false } || state != "observing";
@@ -822,13 +861,14 @@ public sealed class CombatSession
               Material = material, Urgent = urgent, Shape = shape, EffectWatermark = effectChanges };
         }
     }
-    /// <summary>检查点中决定是否需要持久保存的部分：实体（不含观测时刻）与观察状态（不含修订、观测时刻与单调时点）及分段身份。</summary>
+    /// <summary>检查点中决定是否需要持久保存的部分：实体（不含观测时刻）与观察状态（不含修订、观测时刻与单调时点）、分段身份及副本房间的变化序号。</summary>
     internal sealed record PersistedShape(CombatEntity[] Entities, CombatObservationStatus Status, ulong BoundaryRevision,
-        string? EncounterId, bool? EncounterFinal, string? MeasurementId, bool? MeasurementFinal)
+        string? EncounterId, bool? EncounterFinal, string? MeasurementId, bool? MeasurementFinal, ulong DungeonRevision = 0)
     {
         public bool Equals(PersistedShape? other) => other is not null && Entities.AsSpan().SequenceEqual(other.Entities) &&
             StatusEquals(Status, other.Status) && BoundaryRevision == other.BoundaryRevision && EncounterId == other.EncounterId &&
-            EncounterFinal == other.EncounterFinal && MeasurementId == other.MeasurementId && MeasurementFinal == other.MeasurementFinal;
+            EncounterFinal == other.EncounterFinal && MeasurementId == other.MeasurementId && MeasurementFinal == other.MeasurementFinal &&
+            DungeonRevision == other.DungeonRevision;
         public override int GetHashCode() => HashCode.Combine(Entities.Length, BoundaryRevision, EncounterId);
         private static bool StatusEquals(CombatObservationStatus a, CombatObservationStatus b) =>
             a.State == b.State && a.LocalEntity == b.LocalEntity && a.Quality == b.Quality && a.DroppedEvents == b.DroppedEvents &&
@@ -985,6 +1025,7 @@ public sealed class CombatSession
         window.Record = new("timed-measurement", null, result, null);
         window.BoundaryRevision = new(checked(++boundaryRevision));
         window.EndedMs = end; window.EndedAt = result.EndedAt; window.Boundary = reason ?? "measurement-complete";
+        window.Dungeon = dungeon.Overlapping(window.StartedMs, end);
         if (closed.Count < 128) closed.Add(window);
         measurement = null;
         return window.Snapshot(new(revision), mono, settings.RollingWindowMs, Resources());

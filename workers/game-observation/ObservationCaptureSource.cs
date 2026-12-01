@@ -106,7 +106,7 @@ public sealed class NpcapObservationSource : IObservationCaptureSource
     public ObservationInventoryProfile? InventoryProfileFor(ObservationCaptureRequest request)
     { lock (inventoryGate) return prepared is { } value && Matches(request, value.Request) ? value.Profile : null; }
     public IReadOnlyList<ObservationCombatProfile> CombatProfiles => [Tw20261110CombatProtocol.CombatProfile];
-    /// <summary>v3 请求取当前（含治疗与本机战斗状态）配置；旧宿主的 v2、v1 请求取对应的旧配置。</summary>
+    /// <summary>v5 请求取当前（含治疗、本机战斗状态、实体血量与副本信号）配置；旧宿主的 v1–v4 请求取对应的旧配置。</summary>
     public IReadOnlyList<ObservationCombatProfile> CombatProfilesFor(ObservationCaptureRequest request) =>
         Tw20261110CombatProtocol.CombatProfileFor(request.Profile) is { } profile ? [profile] : [];
     public IReadOnlyList<CaptureChannelOption> Channels() => Channels(null);

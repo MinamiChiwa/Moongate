@@ -52,6 +52,7 @@ public sealed class DiagnosticApiTests
         Assert.Equal("1.2.3", record.ProviderVersion); Assert.Equal("InvalidOperationException", record.ExceptionType);
         Assert.Equal(fields[1].Value, record.OperationId);
         var text = JsonSerializer.Serialize(document, ContractJson.Options);
+        Assert.Equal(BackendApplication.HostVersion, document.AppVersion);
         Assert.DoesNotContain(secret, text); Assert.DoesNotContain(area.Root, text); Assert.DoesNotContain("\"packet\"", text);
         Assert.Equal(JsonSerializer.Serialize(finished, ContractJson.Options),
             JsonSerializer.Serialize(await sdk.ExportDiagnosticsAsync(request, "native-diagnostic-export"), ContractJson.Options));

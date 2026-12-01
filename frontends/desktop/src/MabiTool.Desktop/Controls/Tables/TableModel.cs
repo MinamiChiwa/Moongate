@@ -177,23 +177,41 @@ public static partial class TableQuery
         return builder.ToString();
     }
 
-    /// <summary>RFC 4180：含逗号、双引号、换行或首尾空白的字段加双引号，字段内的双引号写成两个；行之间用 CRLF。</summary>
-    public static string Csv(IEnumerable<object> rows, IReadOnlyList<TableColumn> visible, Func<TableColumn, string> header)
+    /// <summary>按当前显示的列、筛选与排序提取表格二维字符网格（首行为表头，其余为行数据）。</summary>
+    public static IReadOnlyList<IReadOnlyList<string>> Grid(IEnumerable<object> rows, IReadOnlyList<TableColumn> visible, Func<TableColumn, string> header)
     {
-        static string Field(string text) =>
-            text.IndexOfAny([',', '"', '\r', '\n']) >= 0 || text.Length > 0 && (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1]))
-                ? "\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\""
-                : text;
-        var builder = new StringBuilder();
-        builder.Append(string.Join(',', visible.Select(column => Field(header(column)))));
+        if (visible.Count == 0) return [];
+        var result = new List<IReadOnlyList<string>> { visible.Select(header).ToArray() };
         foreach (var row in rows)
+            result.Add(visible.Select(column => column.TextOf(row)).ToArray());
+        return result;
+    }
+
+    /// <summary>RFC 4180 字段转义：含逗号、双引号、换行或首尾空白的字段加双引号，字段内的双引号写成两个。</summary>
+    public static string CsvField(string text) =>
+        text.IndexOfAny([',', '"', '\r', '\n']) >= 0 || text.Length > 0 && (char.IsWhiteSpace(text[0]) || char.IsWhiteSpace(text[^1]))
+            ? "\"" + text.Replace("\"", "\"\"", StringComparison.Ordinal) + "\""
+            : text;
+
+    /// <summary>将二维字符串行序列拼为 RFC 4180 CSV（行之间用 CRLF，末尾带 CRLF）。</summary>
+    public static string CsvDocument(IEnumerable<IReadOnlyList<string>> lines)
+    {
+        var builder = new StringBuilder();
+        foreach (var line in lines)
         {
+            builder.Append(string.Join(',', line.Select(CsvField)));
             builder.Append("\r\n");
-            builder.Append(string.Join(',', visible.Select(column => Field(column.TextOf(row)))));
         }
-        builder.Append("\r\n");
         return builder.ToString();
     }
+
+    /// <summary>将二维字符串行序列写为 UTF-8 带 BOM 的 CSV 字节。</summary>
+    public static byte[] CsvDocumentBytes(IEnumerable<IReadOnlyList<string>> lines) =>
+        [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(CsvDocument(lines))];
+
+    /// <summary>RFC 4180：含逗号、双引号、换行或首尾空白的字段加双引号，字段内的双引号写成两个；行之间用 CRLF。</summary>
+    public static string Csv(IEnumerable<object> rows, IReadOnlyList<TableColumn> visible, Func<TableColumn, string> header) =>
+        CsvDocument(Grid(rows, visible, header));
 
     /// <summary>导出的 CSV 文件内容：UTF-8 带 BOM，Excel 直接打开时中文不乱码。</summary>
     public static byte[] CsvBytes(IEnumerable<object> rows, IReadOnlyList<TableColumn> visible, Func<TableColumn, string> header) =>

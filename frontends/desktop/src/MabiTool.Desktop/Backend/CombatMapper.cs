@@ -36,7 +36,7 @@ public sealed record CombatRecordState(bool Connected, string Id, CombatEncounte
 /// 把后端战斗契约排成页面数据。数值、比率分母和可用性都取自契约字段；
 /// 契约为空的项目显示「不适用」或「未知」，不以零代替。
 /// </summary>
-public static class CombatMapper
+public static partial class CombatMapper
 {
     private const string Dash = "—";
 
@@ -126,7 +126,11 @@ public static class CombatMapper
             AimEffects = observing && workspace!.CurrentTarget is { } aim && state.AimEffects is { } aimEffects && aimEffects.Id == aim.EntityId
                 ? Effects(aimEffects, entities, local, state.Coverage, state.AimEffectsAt != 0 ? state.AimEffectsAt : EffectsAt(state), aim.EntityId) : [],
             SelfRemoved = Removed(workspace?.SelfEffects),
-            Observing = observing
+            Observing = observing,
+            Dungeon = Dungeon(workspace?.Dungeon, ObservationClock(workspace)),
+            DungeonNote = DungeonNote(state.Connected, workspace),
+            ScopeDungeon = ScopeDungeon(workspace, shown),
+            ScopeDungeonNote = shown is not null && shown.Dungeon is null ? Pick("这个范围不在副本中", "這個範圍不在副本中") : string.Empty
         };
     }
 
@@ -199,8 +203,12 @@ public static class CombatMapper
             : !state.Loaded ? Pick("正在读取记录…", "正在讀取紀錄…")
             : data.Scope?.Problem ?? string.Empty;
         if (summaryOnly) data = data with { Kpis = Kpis(null, state.Record, false, state.Record!.Record?.Measurement, null, false) };
+        // 记录覆盖的那一局取记录文档上的 dungeon（没有时取按记录读取的范围结果），算到记录结束时。
+        var run = state.Record?.Dungeon ?? state.Range?.Result.Dungeon;
         return data with
         {
+            ScopeDungeon = Dungeon(run, RecordClock(record)),
+            ScopeDungeonNote = record is not null && run is null ? Pick("这条记录不在副本中", "這筆紀錄不在副本中") : string.Empty,
             Scope = (data.Scope ?? new(CombatScopeKind.Measurement, string.Empty, [], string.Empty, string.Empty)) with
                 { Title = string.Empty, TitleTip = string.Empty, Measurements = [], Problem = problem },
             SelectedScope = scope, SelectedTarget = summaryOnly ? null : state.Target,
@@ -1328,7 +1336,7 @@ public static class CombatMapper
 
     private static string Number(BigInteger value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
-    private static string Clock(double milliseconds)
+    internal static string Clock(double milliseconds)
     {
         var time = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
         return time.TotalHours >= 1

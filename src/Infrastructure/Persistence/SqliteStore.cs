@@ -43,6 +43,7 @@ public sealed partial class SqliteStore : IAsyncDisposable
     public ActivityBarrier Activities { get; }
     public VolumeSpaceReservations Space { get; }
     public TemporaryStorageRegistry TemporaryFiles { get; }
+    internal PathService Paths => paths;
     public string RuntimeId { get; } = Guid.NewGuid().ToString("N");
     internal bool IsStopping => Volatile.Read(ref stopped) != 0;
     internal TimeProvider StorageClock => storageClock;
@@ -137,6 +138,12 @@ public sealed partial class SqliteStore : IAsyncDisposable
             }
             else
             {
+                // 新库建表前启用增量空闲页回收，之后删除内容可局部缩文件，不需整库重建。
+                using (var autoVacuum = connection.CreateCommand())
+                {
+                    autoVacuum.CommandText = "PRAGMA auto_vacuum=INCREMENTAL;";
+                    autoVacuum.ExecuteNonQuery();
+                }
                 databaseId = Guid.NewGuid().ToString("N");
                 using var tx = connection.BeginTransaction();
                 using var initialize = connection.CreateCommand();
@@ -177,6 +184,17 @@ public sealed partial class SqliteStore : IAsyncDisposable
                     throw new StorageException("storage.configurationConflict", "模拟与正式数据根不能混用");
             }
             ApplyMigrations(connection, [CoreMigrations.Initial, CoreMigrations.Operations, CoreMigrations.ProjectionMetadata, CoreMigrations.BackendMode, .. moduleMigrations ?? []]);
+            // 旧数据库升级时一次改为增量回收模式，事务外重建一次让配置生效。
+            using (var vacuumCheck = connection.CreateCommand())
+            {
+                vacuumCheck.CommandText = "PRAGMA auto_vacuum;";
+                if (Convert.ToInt64(vacuumCheck.ExecuteScalar()) != 2L)
+                {
+                    vacuumCheck.CommandTimeout = 120;
+                    vacuumCheck.CommandText = "PRAGMA auto_vacuum=INCREMENTAL; VACUUM;";
+                    vacuumCheck.ExecuteNonQuery();
+                }
+            }
             using (var pragma = connection.CreateCommand())
             {
                 pragma.CommandText = "PRAGMA journal_mode=WAL;";
@@ -269,11 +287,33 @@ public sealed partial class SqliteStore : IAsyncDisposable
     public Task<T> WriteAsync<T>(Func<DatabaseTransaction, T> callback, CancellationToken cancellationToken = default)
         => EnqueueWrite(callback, cancellationToken);
 
-    internal Task<T> WriteMaintenanceAsync<T>(ActivityBarrier.MaintenanceLease maintenance,
+    public Task<T> WriteMaintenanceAsync<T>(ActivityBarrier.MaintenanceLease maintenance,
         Func<DatabaseTransaction, T> callback, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(maintenance);
         return EnqueueWrite(callback, cancellationToken, maintenance);
+    }
+
+    /// <summary>在写队列上于事务外回收空闲页并截断 WAL，使删除记录后的数据库文件变小。</summary>
+    public Task ReclaimFreePagesAsync(ActivityBarrier.MaintenanceLease? maintenance = null, CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref stopped) != 0) throw new ObjectDisposedException(nameof(SqliteStore));
+        cancellationToken.ThrowIfCancellationRequested();
+        var activity = maintenance is null ? Activities.EnterActivity("sqlite", "storage.reclaimPages") :
+            Activities.EnterMaintenanceActivity(maintenance, "storage.reclaimPages");
+        var job = new NonTransactionalWriteJob(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandTimeout = 30;
+            command.CommandText = "PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);";
+            command.ExecuteNonQuery();
+        }, cancellationToken, activity);
+        if (!queue.Writer.TryWrite(job))
+        {
+            activity.Dispose();
+            throw new StorageException("storage.writeQueueFull", "数据库写队列已满，请稍后重试");
+        }
+        return job.Task;
     }
 
     private Task<T> EnqueueWrite<T>(Func<DatabaseTransaction, T> callback, CancellationToken cancellationToken,
@@ -380,6 +420,26 @@ public sealed partial class SqliteStore : IAsyncDisposable
             if (cancelled is { } token) completion.TrySetCanceled(token);
             else if (failure is not null) completion.TrySetException(failure);
             else completion.TrySetResult(result);
+        }
+    }
+
+    private sealed class NonTransactionalWriteJob(Action<SqliteConnection> callback, CancellationToken cancellation, IDisposable activity) : IWriteJob
+    {
+        private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task Task => completion.Task;
+        public void Run(SqliteStore store)
+        {
+            try
+            {
+                using var combined = CancellationTokenSource.CreateLinkedTokenSource(cancellation, store.shutdown.Token);
+                combined.Token.ThrowIfCancellationRequested();
+                store.shutdown.Token.ThrowIfCancellationRequested();
+                callback(store.writer);
+                completion.TrySetResult();
+            }
+            catch (OperationCanceledException) { completion.TrySetCanceled(cancellation.IsCancellationRequested ? cancellation : store.shutdown.Token); }
+            catch (Exception error) { completion.TrySetException(error); }
+            finally { activity.Dispose(); }
         }
     }
 

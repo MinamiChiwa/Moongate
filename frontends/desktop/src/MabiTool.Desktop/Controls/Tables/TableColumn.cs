@@ -27,6 +27,8 @@ public sealed class TableColumn
     public string? GroupIcon { get; set; }
     public string? Path { get; set; }
     public Func<object, string?>? Value { get; set; }
+    /// <summary>纯显示格式化（例如万位简写）；为空时直接显示 <see cref="TextOf"/>，排序、筛选、检索、复制与导出始终使用 <see cref="TextOf"/>。</summary>
+    public Func<string, string>? Display { get; set; }
     /// <summary>为真时单元格文字显示为次要色（例如“未读取”）。</summary>
     public Func<object, bool>? Dim { get; set; }
     public string? DimPath { get; set; }
@@ -57,6 +59,12 @@ public sealed class TableColumn
         if (row is null) return string.Empty;
         if (Value is not null) return Value(row) ?? string.Empty;
         return Path is null ? string.Empty : Read(row, Path)?.ToString() ?? string.Empty;
+    }
+
+    public string DisplayTextOf(object? row)
+    {
+        var text = TextOf(row);
+        return Display is { } format ? format(text) : text;
     }
 
     public bool IsDim(object? row) => row is not null && (Dim?.Invoke(row) ?? (DimPath is not null && Read(row, DimPath) is true));

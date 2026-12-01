@@ -40,6 +40,8 @@ internal sealed class EncounterState(string id, string owner, string observation
     private bool partial;
     /// <summary>本段的破防区间，时点相对本段开始；由会话按本机伤害标记与目标破防值归零写入。</summary>
     public BreakIntervals Breaks { get; } = new();
+    /// <summary>与本段时间范围重叠的一局副本：进行中的分段随每次捕获更新，结束时固定为结束时刻的快照；不在副本时为空。</summary>
+    public CombatDungeonRun? Dungeon;
     public void Gap(CombatGap gap)
     {
         partial = true;
@@ -114,7 +116,7 @@ internal sealed class EncounterState(string id, string owner, string observation
             skills.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value.Value.Group(x.Key, x.Value.Name) is var group &&
                 x.Key.EndsWith(TeammateSuffix, StringComparison.Ordinal) ? group with { Teammate = true } : group).ToArray(),
             targets.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value.Value.Group(x.Key, x.Value.Name) with { ResolvedName = x.Value.Label }).ToArray(),
-            Gaps.ToArray(), resources, false, BoundaryRevision, Segment, healing, Record, BreakSummary(end), Uptime?.Snapshot(duration, Gaps));
+            Gaps.ToArray(), resources, false, BoundaryRevision, Segment, healing, Record, BreakSummary(end), Uptime?.Snapshot(duration, Gaps), Dungeon);
     }
     // 进行中的区间截止到当前时点；本段结束后截止到最后一次无防备命中（估计终点）。
     private CombatBreakSummary BreakSummary(double end)

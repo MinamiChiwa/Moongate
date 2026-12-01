@@ -99,9 +99,9 @@ public sealed partial class CombatHistoryStore
         using (var rows = command.ExecuteReader())
             while (rows.Read())
             {
-                bytes += rows.GetInt32(1);
-                if (bytes > 17 * 1024 * 1024) throw new OperationException("resource.capacityExceeded", "时间线读取超过预算");
-                added.AddRange(JsonSerializer.Deserialize<CombatTimelineItem[]>(rows.GetString(0), ContractJson.Options)!);
+                var decoded = DecodeTimelinePage(rows.GetString(0), MaximumTimelineReadBytes - bytes, out var uncompressedBytes);
+                bytes += uncompressedBytes;
+                added.AddRange(decoded);
                 if ((cached?.Items.Length ?? 0) + added.Count > 10000) throw new OperationException("resource.capacityExceeded", "时间线条目超过预算");
                 lastIndex = Math.Max(lastIndex, UInt64String.Parse(rows.GetString(2)).Value);
             }

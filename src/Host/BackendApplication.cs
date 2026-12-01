@@ -202,10 +202,17 @@ public static class BackendApplication
                 DatabaseMigrations, mock: mock,
                 activityBarrier: sp.GetRequiredService<ActivityBarrier>(), spaceReservations: sp.GetRequiredService<VolumeSpaceReservations>(),
                 clock: sp.GetRequiredService<TimeProvider>()), sp));
+            var updateToolRoot = portableUpdate?.ToolRoot ?? storage.PortableRoot;
+            string? ActiveUpdateBackupId() => updateToolRoot is not null &&
+                MabiTool.PortableUpdate.UpdateJournal.Read(updateToolRoot) is { IsFinal: false } journal ? journal.BackupId : null;
             builder.Services.AddSingleton<AssetStore>();
-            builder.Services.AddSingleton<DataBackupStore>();
+            builder.Services.AddSingleton(sp => new DataBackupStore(sp.GetRequiredService<SqliteStore>(),
+                sp.GetRequiredService<PathService>(), ActiveUpdateBackupId));
             builder.Services.AddSingleton(sp => new StorageDataCatalog(sp.GetRequiredService<SqliteStore>(), sp.GetRequiredService<PathService>(), StorageData));
-            builder.Services.AddSingleton<StorageBackupOperations>();
+            builder.Services.AddSingleton(sp => new StorageBackupOperations(sp.GetRequiredService<OperationStore>(),
+                sp.GetRequiredService<SqliteStore>(), sp.GetRequiredService<AssetStore>(), sp.GetRequiredService<DataBackupStore>(),
+                sp.GetRequiredService<StorageDataCatalog>(), sp.GetRequiredService<LocalAuthService>(),
+                sp.GetRequiredService<TimeProvider>(), ActiveUpdateBackupId));
             AddBackground(sp => sp.GetRequiredService<StorageBackupOperations>());
             AddBackground<StorageAutomaticBackupLifetime>();
             builder.Services.AddSingleton(sp => new StorageMaintenancePlanStore(sp.GetRequiredService<SqliteStore>(), sp.GetRequiredService<DataBackupStore>(),
@@ -285,16 +292,50 @@ public static class BackendApplication
             AddBackground(sp => sp.GetRequiredService<RoomRoundOperations>());
             builder.Services.AddSingleton<RoomScoreDraftOperations>();
             AddBackground(sp => sp.GetRequiredService<RoomScoreDraftOperations>());
-            builder.Services.AddSingleton<DiagnosticStore>();
-            builder.Services.AddSingleton(sp => new StorageControlStore(sp.GetRequiredService<SqliteStore>(), sp.GetRequiredService<PathService>(),
-                [sp.GetRequiredService<AssetStore>(), sp.GetRequiredService<DiagnosticStore>(), sp.GetRequiredService<DataBackupStore>(),
-                    new PhysicalStorageMaintenance(sp.GetRequiredService<SqliteStore>(), sp.GetRequiredService<PathService>())],
-                info.InstanceId, sp.GetRequiredService<TimeProvider>(), () => new Dictionary<string, long>
+            builder.Services.AddSingleton(sp => new DiagnosticStore(sp.GetRequiredService<SqliteStore>(),
+                sp.GetRequiredService<PathService>(), sp.GetRequiredService<AssetStore>(), clock,
+                portableUpdate?.Identity.DisplayVersion ?? HostVersion));
+            builder.Services.AddSingleton(sp =>
+            {
+                var paths = sp.GetRequiredService<PathService>();
+                var colorRoot = Path.GetFullPath(paths.Resolve("temp", "color-previews"));
+                (bool Managed, string Module, string? Protection) ColorTemporaryPolicy(string path)
                 {
-                    ["cache"] = 512L * 1024 * 1024,
-                    ["logs"] = (long)sp.GetRequiredService<DiagnosticStore>().Policy().Policy.LogBudgetBytes!.Value.Value,
-                    ["diagnostics"] = (long)sp.GetRequiredService<DiagnosticStore>().Policy().Policy.SessionBudgetBytes!.Value.Value
-                }));
+                    if (!StoragePaths.IsWithin(path, colorRoot) || string.Equals(path, colorRoot, StringComparison.OrdinalIgnoreCase))
+                        return default;
+                    var relative = Path.GetRelativePath(colorRoot, path);
+                    var separator = relative.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+                    if (separator <= 0) return default;
+                    var runId = relative[..separator];
+                    if (!WorkerProtocol.IsId(runId)) return default;
+                    var runFolder = Path.Combine(colorRoot, runId);
+                    return (true, "color", ColorRunFolders.IsInUse(runFolder) ? "activeTask" : null);
+                }
+                var participants = new List<IStorageMaintenanceParticipant>
+                {
+                    sp.GetRequiredService<AssetStore>(),
+                    sp.GetRequiredService<DiagnosticStore>(),
+                    sp.GetRequiredService<DataBackupStore>(),
+                    sp.GetRequiredService<CombatHistoryStore>(),
+                    new PhysicalStorageMaintenance(sp.GetRequiredService<SqliteStore>(), paths, temporaryPolicy: ColorTemporaryPolicy)
+                };
+                if (updateToolRoot is not null)
+                    participants.Add(new UpdateStorageMaintenance(updateToolRoot, portableUpdate?.Identity.DisplayVersion,
+                        sp.GetRequiredService<TimeProvider>()));
+                return new StorageControlStore(sp.GetRequiredService<SqliteStore>(), paths, participants,
+                    info.InstanceId, sp.GetRequiredService<TimeProvider>(), () =>
+                    {
+                        var policy = sp.GetRequiredService<DiagnosticStore>().Policy().Policy;
+                        return new Dictionary<string, long>
+                        {
+                            ["cache"] = 16L * 1024 * 1024,
+                            ["temporary"] = 16L * 1024 * 1024,
+                            ["logs"] = (long)policy.LogBudgetBytes!.Value.Value,
+                            ["diagnostics"] = (long)policy.SessionBudgetBytes!.Value.Value,
+                            ["combat-records"] = 30L * 1024 * 1024
+                        };
+                    });
+            });
             AddBackground<StorageRetentionLifetime>();
             builder.Services.AddSingleton<DiagnosticRecorder>();
             builder.Services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<DiagnosticRecorder>());

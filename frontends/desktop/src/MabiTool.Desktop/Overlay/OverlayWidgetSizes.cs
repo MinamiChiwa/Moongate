@@ -27,6 +27,8 @@ public static class OverlayWidgetSizes
         ["combat.target-effects"] = (new(352, 120), new(136, 120)),
         ["combat.measurement"] = (new(248, 168), new(184, 144)),
         ["combat.healing"] = (new(240, 128), new(168, 112)),
+        // 副本房间：最小尺寸放下标题行、当前房间的大字与上一房间一行；默认再放下约四个已结束的房间。
+        ["combat.dungeon"] = (new(240, 184), new(168, 112)),
         // 收藏浮窗：默认竖排约 5 项；最小一项加“+N”。
         [FavoriteBoard.First] = (new(256, 128), new(136, 64)),
         [FavoriteBoard.Second] = (new(256, 128), new(136, 64)),

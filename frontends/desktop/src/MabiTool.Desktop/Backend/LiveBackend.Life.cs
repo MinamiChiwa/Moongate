@@ -84,7 +84,7 @@ public sealed partial class LiveBackend
 
     private void ApplyLife(LifeSnapshot snapshot)
     {
-        var stamp = snapshot.BackendEpoch + "|" + snapshot.Revision;
+        var stamp = LifeStamp(snapshot);
         bool changed;
         lock (gate)
         {
@@ -94,6 +94,15 @@ public sealed partial class LiveBackend
         }
         if (changed) Notify();
     }
+
+    /// <summary>
+    /// 判断生活快照是否变化的标记。修订号只随宿主读到的数据与队列变化；CLI 工具连接状态、客户端表状态、指令是否可用与游戏活动占用
+    /// 是宿主组成快照时的现场状态，变化时修订号不变，也要通知界面（否则游戏启动、CLI 工具连上后生活页仍停在“游戏未运行”）。
+    /// </summary>
+    internal static string LifeStamp(LifeSnapshot snapshot) => string.Join('|', snapshot.BackendEpoch, snapshot.Revision.Value,
+        snapshot.Connector.RawValue, snapshot.ConnectorReason, snapshot.Client.RawValue, snapshot.ClientReason,
+        snapshot.Occupied is { } occupied ? occupied.OwnerId + ":" + occupied.Life : "-",
+        string.Join(',', snapshot.Commands.Select(command => $"{command.Command}:{command.Available}:{command.Reason}:{command.CostText}")));
 
     /// <summary>新连接：旧快照作废（后端重启后的执行状态与读取结果都不再适用）。</summary>
     private void ResetLife()

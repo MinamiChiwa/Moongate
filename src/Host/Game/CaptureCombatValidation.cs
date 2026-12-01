@@ -37,8 +37,10 @@ internal static class CaptureCombatValidation
             throw Invalid("frame.header");
         var healing = frame.Healing ?? [];
         var states = frame.CombatStates ?? [];
+        var dungeon = frame.Dungeon ?? [];
         if (frame.Entities.Count > 128 || frame.Damage.Count > 256 || frame.Effects.Count > 256 ||
-            frame.Reconciliations.Count > 256 || frame.Gaps.Count > 256 || healing.Count > 256 || states.Count > 256) throw Invalid("frame.limits");
+            frame.Reconciliations.Count > 256 || frame.Gaps.Count > 256 || healing.Count > 256 || states.Count > 256 || dungeon.Count > 256)
+            throw Invalid("frame.limits");
         if (frame.Entities.Any(value => !Entity(value)) ||
             frame.Entities.Select(value => value.Key).Distinct().Count() != frame.Entities.Count ||
             frame.Entities.Count(value => value.Role.KnownValue == CombatEntityRole.LocalPlayer) > 1) throw Invalid("entity");
@@ -65,6 +67,14 @@ internal static class CaptureCombatValidation
         if (healing.Any(value => !Time(value.MonotonicMs, value.ObservedAt))) throw Invalid("heal.time");
         if (states.Any(value => value is null || !Text(value.State.RawValue, 128) || !Time(value.MonotonicMs, value.ObservedAt)))
             throw Invalid("combatState");
+        // 副本信号在本机身份确认前暂存于 Worker，确认后才随帧发布，因此只要求不晚于帧时点、不受 250 ms 批内窗口限制。
+        if (dungeon.Any(value => value is null || !Text(value.Kind.RawValue, 128) || !double.IsFinite(value.MonotonicMs) || value.MonotonicMs < 0 ||
+                value.MonotonicMs > frame.MonotonicMs || !Utc(value.ObservedAt) || value.ObservedAt > frame.ObservedAt ||
+                value.DoorId is { Value: 0 } || value.DoorState is < 0 or > 255 ||
+                value.Kind.KnownValue is CombatDungeonSignalKind.DoorAppeared or CombatDungeonSignalKind.DoorState && (value.DoorId is null || value.DoorState is null) ||
+                value.Kind.KnownValue is CombatDungeonSignalKind.Entered or CombatDungeonSignalKind.ChannelEntered && value.SheetId is null ||
+                value.Kind.KnownValue == CombatDungeonSignalKind.DungeonState && value.DungeonState is null))
+            throw Invalid("dungeon");
         if (frame.Effects.Any(value => !EffectFields(value))) throw Invalid("effect.fields");
         if (frame.Effects.Any(value => !Time(value.MonotonicMs, value.ObservedAt))) throw Invalid("effect.time");
         if (frame.Reconciliations.Any(value => value is null || !Key(value.EntityKey) || value.Effects is null ||
@@ -75,7 +85,7 @@ internal static class CaptureCombatValidation
                 (!double.IsFinite(end) || end < value.FromMs || end > frame.MonotonicMs)))
             throw Invalid("gap");
         var records = (long)frame.Entities.Count + frame.Damage.Count + frame.Effects.Count + frame.Gaps.Count + healing.Count + states.Count +
-            frame.Reconciliations.Sum(value => (long)Math.Max(1, value.Effects.Count));
+            dungeon.Count + frame.Reconciliations.Sum(value => (long)Math.Max(1, value.Effects.Count));
         if (records > 256) throw Invalid("frame.records");
         if (report.LocalEntity is { } local &&
             (!Entity(local) || local.Role.KnownValue != CombatEntityRole.LocalPlayer || !local.InScope ||

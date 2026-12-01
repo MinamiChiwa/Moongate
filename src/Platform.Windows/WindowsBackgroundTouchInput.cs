@@ -13,7 +13,7 @@ namespace MabiTool.Platform.Windows;
 /// 原理：在本进程创建一个合成触控设备，把触点注入到本进程的两个辅助窗口（一个远离手势的锚定小窗、一个只在触点处可点中的覆盖窗，
 /// 都不激活、不抢前台），覆盖窗登记为传统触控窗口，系统为每帧生成 WM_TOUCH 句柄；宿主核对整条手势的帧序列与计划一致后，
 /// 把这些 WM_TOUCH 消息逐帧转交（PostMessage）给游戏窗口。合成触点从不直达游戏，游戏窗口不被前置，用户的鼠标位置不变。
-/// 按键用 WM_KEYDOWN／WM_KEYUP（按目标线程键盘布局取扫描码）投递，按键前先向游戏投递一次激活提示（WM_ACTIVATE），触控前撤回。
+/// 按键用 WM_KEYDOWN／WM_KEYUP（按目标线程键盘布局取扫描码）投递，每次后台按键按下前（目标窗口不在前台时）向游戏投递一次激活提示（WM_ACTIVATE），触控前撤回。
 /// 前提：Windows 10 1809 及以上（合成指针设备）、游戏窗口存在且未最小化、未被系统按显示器缩放虚拟化、手势在同一显示器内；
 /// 不满足时返回原因码，不回退为前台输入。
 /// </summary>
@@ -22,7 +22,9 @@ public sealed class WindowsBackgroundTouchInput : IGameBackgroundInputDevice
 {
     private readonly object gate = new();
     private readonly HashSet<(nint Window, ushort Key)> held = [];
-    private bool activationHinted;
+
+    /// <summary>判断是否需要在投递后台按键前向游戏窗口发送 <c>WM_ACTIVATE(WA_ACTIVE)</c>：只在按下且游戏不在前台时发送，前后台切换后仍能唤醒按键处理。</summary>
+    internal static bool ShouldSendActivationHint(nint target, nint foreground, bool down) => down && foreground != target;
 
     public string? Unavailable(GameWindowBinding binding)
     {
@@ -47,7 +49,6 @@ public sealed class WindowsBackgroundTouchInput : IGameBackgroundInputDevice
         {
             // 键盘激活提示可能来自之前的会话或进程；每次触控前按实际前台撤回，不依赖本实例的记录（来源同 MabiAgent PreparePointerInput）。
             if (TouchNative.Foreground != target) Post(target, 0x0006, 0, TouchNative.Foreground);
-            activationHinted = false;
             var plan = new TouchGesturePlan(frames.Select(f => f.Select(p => new PixelPoint(p.X, p.Y)).ToArray()).ToArray(), releaseDelayMilliseconds);
             for (var attempt = 1; ; attempt++)
             {
@@ -66,7 +67,11 @@ public sealed class WindowsBackgroundTouchInput : IGameBackgroundInputDevice
         {
             var thread = TouchNative.GetWindowThreadProcessId(target, out _);
             if (thread == 0) throw new GameInputException("input.bindingChanged");
-            if (down && !activationHinted) { Post(target, 0x0006, 1, 0); activationHinted = true; Thread.Sleep(10); }
+            if (ShouldSendActivationHint(target, TouchNative.Foreground, down))
+            {
+                Post(target, 0x0006, 1, 0);
+                Thread.Sleep(10);
+            }
             var scan = TouchNative.MapVirtualKeyEx(virtualKey, 4, TouchNative.GetKeyboardLayout(thread));
             if (scan == 0) throw new GameInputException("input.keyUnsupported");
             Post(target, down ? 0x0100u : 0x0101u, virtualKey, EncodeKey(scan, !down));

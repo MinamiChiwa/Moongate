@@ -46,6 +46,8 @@ public sealed partial class CombatDetailWindow : Window
             Frame.CornerRadius = new CornerRadius(WindowState == WindowState.Maximized ? 0 : 26);
             UpdateMaximizeButton();
         };
+        CombatNumberFormat.Changed += OnNumberFormatChanged;
+        Closed += (_, _) => CombatNumberFormat.Changed -= OnNumberFormatChanged;
         Closing += (_, _) =>
         {
             if (recordId is not null) return;
@@ -150,6 +152,12 @@ public sealed partial class CombatDetailWindow : Window
             Clamp(origin.Y + RecordOffset * slot, area.Y, area.Height, size.Height)));
     }
 
+    private void OnNumberFormatChanged(object? sender, EventArgs e)
+    {
+        DetailTable.RefreshDisplay();
+        HealingDetailTable.RefreshDisplay();
+    }
+
     // 排行条目按下后：表格选中同名的行（没有时清除选择）；记录名称读到后更新标题栏文字。
     private void OnModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -215,25 +223,45 @@ public sealed partial class CombatDetailWindow : Window
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 
-    // 导出表格：按表格当前显示的列、筛选与排序写出 CSV（与右键菜单的“导出 CSV”同一流程，结果写在表格下方）。
-    // 文件名带表格种类、记录名（记录明细窗口）与导出时刻。
-    private void OnExportDetailClick(object? sender, RoutedEventArgs e) =>
-        Export(DetailTable, Localization.UiText.Pick("战斗明细", "戰鬥明細"));
+    // 导出表格：整场统一导出为单张 CSV（概览与副本总耗时、当前筛选排序后的伤害总表、时间占比、房间耗时与治疗明细）。
+    private void OnExportAllClick(object? sender, RoutedEventArgs e) =>
+        _ = ExportAllAsync((name, bytes) => Infrastructure.ExportFileWriter.SaveWithPickerAsync(StorageProvider, name, bytes));
 
-    private void OnExportUptimeClick(object? sender, RoutedEventArgs e) =>
-        Export(UptimeDetailTable, Localization.UiText.Pick("时间占比", "時間佔比"));
-
-    private void Export(Controls.Tables.DataTable table, string kind)
+    internal async Task<string?> ExportAllAsync(Func<string, byte[], Task<string?>> save)
     {
-        var record = DataContext is CombatPageModel { RecordLabel.Length: > 0 } model ? "-" + model.RecordLabel : string.Empty;
-        table.ExportFileName = $"Moongate-{kind}{record}-{DateTime.Now:yyyyMMdd-HHmmss}";
-        _ = table.ExportCsvAsync();
+        if (DataContext is not CombatPageModel model) return null;
+        var record = model.RecordLabel.Length > 0 ? "-" + model.RecordLabel : string.Empty;
+        var kind = Localization.UiText.Pick("战斗明细", "戰鬥明細");
+        var fileName = Controls.Tables.TableQuery.SafeFileName($"Moongate-{kind}{record}-{DateTime.Now:yyyyMMdd-HHmmss}") + ".csv";
+        var bytes = CombatTableExport.BuildCsvBytes(
+            model,
+            DetailTable.ExportGrid(),
+            UptimeDetailTable.ExportGrid(),
+            DungeonDetailTable.ExportGrid(),
+            HealingDetailTable.ExportGrid());
+
+        string? saved = null;
+        string message;
+        var failed = false;
+        try
+        {
+            saved = await save(fileName, bytes);
+            message = saved is null ? string.Empty : Localization.UiText.Pick($"已导出：{saved}", $"已匯出：{saved}");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            message = Localization.UiText.Pick("导出失败：", "匯出失敗：") + Localization.CodeText.SaveError(error);
+            failed = true;
+        }
+        ExportNoticeText.Text = message;
+        ExportNoticeText.IsVisible = message.Length > 0;
+        ExportNoticeText.Classes.Set("unconfirmed", failed);
+        return saved;
     }
 
     private void OnResizePressed(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is Control { Tag: string edge } && Enum.TryParse<WindowEdge>(edge, out var windowEdge)
-            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
-            BeginResizeDrag(windowEdge, e);
+        if (sender is Control { Tag: string edge } && Enum.TryParse<WindowEdge>(edge, out var windowEdge))
+            SnapFrame.BeginResize(this, windowEdge, e);
     }
 }

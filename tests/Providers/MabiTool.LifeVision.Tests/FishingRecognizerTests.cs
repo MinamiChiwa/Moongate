@@ -134,15 +134,50 @@ public sealed class FishingRecognizerTests
     }
 
     [Fact]
-    public void SceneIsVisibleOnlyWhenBagIconAndMapKeyBothMatch()
+    public void SceneIsVisibleOnlyWhenBagIconAndHandsStarIconBothMatch()
     {
         var both = TestAssets.Black();
         TestAssets.PasteTemplate(both, FishingProfile.SceneBag);
-        TestAssets.PasteTemplate(both, FishingProfile.SceneMap);
+        TestAssets.PasteTemplate(both, FishingProfile.SceneHandsStar);
         Assert.True(NewRecognizer().Recognize(both, 0).SceneVisible);
         var bagOnly = TestAssets.Black();
         TestAssets.PasteTemplate(bagOnly, FishingProfile.SceneBag);
         Assert.False(NewRecognizer().Recognize(bagOnly, 0).SceneVisible);
+    }
+
+    [Fact]
+    public void BagIconIsStillFoundWhenAStatusBadgeCoversItsLowerMiddle()
+    {
+        // 背包图标下部中间会叠加沙漏角标（黑底圆形、黄色沙漏）：在实机帧的背包上画出同位置的角标，场景背包图标仍然识别。
+        var frame = TestAssets.Fixture("fishing-mounted-current.png");
+        const int centerX = 1081, centerY = 911, radius = 10;
+        for (var y = centerY - radius; y <= centerY + radius; y++)
+            for (var x = centerX - radius; x <= centerX + radius; x++)
+            {
+                if ((x - centerX) * (x - centerX) + (y - centerY) * (y - centerY) > radius * radius) continue;
+                byte[] color = Math.Abs(x - centerX) <= 4 && Math.Abs(y - centerY) <= 6 ? [240, 190, 40] : [16, 16, 16];
+                color.CopyTo(frame.Pixels, (y * frame.Width + x) * 3);
+            }
+        var hit = new TemplateMatcher(TestAssets.Catalog).Match(frame, FishingProfile.SceneBag, FishingProfile.SceneThreshold, true, FishingProfile.SceneThreshold);
+        Assert.NotNull(hit);
+        Assert.Equal(FishingProfile.SceneBag.Box, hit.Value.Box);
+    }
+
+    [Fact]
+    public void SceneDoesNotDependOnKeyHintsOrTheNotificationDot()
+    {
+        // 按键提示会随改键变化、红点随通知出现：在实机帧上抹掉地图键提示与手与星星按钮的按键提示和红点，场景仍然可见。
+        var frame = TestAssets.Fixture("fishing-mounted-current.png");
+        void Fill(int left, int top, int right, int bottom, byte red, byte green, byte blue)
+        {
+            for (var y = top; y < bottom; y++)
+                for (var x = left; x < right; x++)
+                    new[] { red, green, blue }.CopyTo(frame.Pixels, (y * frame.Width + x) * 3);
+        }
+        Fill(1240, 125, 1266, 151, 60, 60, 60);
+        Fill(998, 907, 1022, 928, 200, 200, 200);
+        Fill(1004, 857, 1020, 875, 150, 190, 100);
+        Assert.True(NewRecognizer().Recognize(frame, 0).SceneVisible);
     }
 
     [Fact]
@@ -212,7 +247,7 @@ public sealed class FishingRecognizerTests
     {
         var spec = FishingProfile.Templates.Single(item => item.Id == id);
         // 与识别器的调用参数一致：场景图标使用放宽到 0.85 的阈值，其余用默认下限。
-        var scene = spec == FishingProfile.SceneBag || spec == FishingProfile.SceneMap;
+        var scene = spec == FishingProfile.SceneBag || spec == FishingProfile.SceneHandsStar;
         double? thresholdOverride = scene ? FishingProfile.SceneThreshold : null;
         var minimum = scene ? FishingProfile.SceneThreshold : FishingProfile.DefaultMinimum;
         var frame = TestAssets.Black();
@@ -232,9 +267,10 @@ public sealed class FishingRecognizerTests
         Assert.Equal(.97, TemplateMatcher.ResolveThreshold(FishingProfile.FocusedDialog, .97, null));
         Assert.Equal(.97, TemplateMatcher.ResolveThreshold(FishingProfile.Dismount, .97, null));
         Assert.Equal(.85, TemplateMatcher.ResolveThreshold(FishingProfile.SceneBag, .85, .85));
-        Assert.Equal(.85, TemplateMatcher.ResolveThreshold(FishingProfile.SceneMap, .85, .85));
+        Assert.Equal(.85, TemplateMatcher.ResolveThreshold(FishingProfile.SceneHandsStar, .85, .85));
         // 没有字形阈值的字形类模板：不超过 0.93；灰度模板不受该上限约束。
-        Assert.Equal(.93, TemplateMatcher.ResolveThreshold(FishingProfile.SceneMap, .97, null));
+        var glyph = new TemplateSpec("glyph", "glyph.png", TransformMode.LightText, 180, false, .94, null, new(0, 0, 8, 8), new(0, 0, 16, 16), "字形");
+        Assert.Equal(.93, TemplateMatcher.ResolveThreshold(glyph, .97, null));
         Assert.Equal(.97, TemplateMatcher.ResolveThreshold(FishingProfile.SceneBag, .97, null));
     }
 

@@ -12,6 +12,7 @@ public interface IStorageMaintenanceParticipant
 {
     string Id { get; }
     IReadOnlyList<string> VolumeRoots => [];
+    IReadOnlyList<(string Category, string Module)> KnownCategories => [];
     Task<IReadOnlyList<StorageManagedItem>> InspectAsync(CancellationToken ct = default);
     Task<StorageManagedItem> FreezeAsync(StorageManagedItem item, CancellationToken ct = default) => Task.FromResult(item);
     Task<StorageDeletion> DeleteAsync(StorageManagedItem expected, ActivityBarrier.MaintenanceLease maintenance,

@@ -64,8 +64,9 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
             _ = backend.SendIntentAsync(split < 0 ? text : text[..split], split < 0 ? null : text[(split + 1)..], CancellationToken.None);
         });
         backend.Changed += OnChanged;
-        // Buff 收藏筛选与主页面共用一份状态，变化时随之重读。
+        // Buff 收藏筛选与主页面共用一份状态，变化时随之重读；万位简写切换时只重排显示。
         CombatEffectFavorites.Changed += OnChanged;
+        CombatNumberFormat.Changed += OnNumberFormatChanged;
         clockTimer.Tick += (_, _) => OnClockTick();
     }
 
@@ -111,6 +112,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     public bool IsTargetEffects => Live && WidgetId == "combat.target-effects";
     public bool IsMeasurement => Live && WidgetId == "combat.measurement";
     public bool IsHealing => Live && WidgetId == "combat.healing";
+    public bool IsDungeon => Live && WidgetId == "combat.dungeon";
     public bool IsFavorites => Live && FavoriteBoard.IsBoard(WidgetId);
     public bool IsAwakening => Live && WidgetId == AwakeningBoard.Id;
     public bool IsLifeFacilities => Live && WidgetId == "life.facilities";
@@ -188,9 +190,9 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
 
     // 治疗元件：与 DPS 页治疗卡片同一份数据（当前统计范围）；后端没有治疗块时只显示“未读取治疗数据”。
     public bool HealingAvailable => Combat.Healing is { Available: true };
-    public string HealingHps => Combat.Healing?.Hps ?? "—";
-    public string HealingCast => Combat.Healing?.Cast ?? "—";
-    public string HealingCount => Combat.Healing?.CastCount ?? "—";
+    public string HealingHps => CombatNumberFormat.Format(Combat.Healing?.Hps ?? "—");
+    public string HealingCast => CombatNumberFormat.Format(Combat.Healing?.Cast ?? "—");
+    public string HealingCount => CombatNumberFormat.Format(Combat.Healing?.CastCount ?? "—");
     public string HealingEffective => Combat.Healing?.Effective ?? "—";
     public static string HealingCastLabel => UiText.Pick("总治疗量", "總治療量");
     public static string HealingCountLabel => UiText.Pick("治疗次数", "治療次數");
@@ -215,16 +217,49 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         ? Math.Max(0, remaining - (Measure.ReadAt == 0 ? 0 : System.Diagnostics.Stopwatch.GetElapsedTime(Measure.ReadAt).TotalMilliseconds)) : null;
     public string MeasureRunningText => MeasureRemaining is { } ms ? CombatPageModel.DurationText(Math.Ceiling(ms / 1000) * 1000) : "—";
     public double MeasureProgress => MeasureRemaining is { } ms && Measure.DurationMs > 0 ? Math.Clamp(1 - ms / Measure.DurationMs, 0, 1) : 0;
-    public string MeasureDamage => Measure.Damage;
-    public string MeasureDps => Measure.Dps;
+    public string MeasureDamage => CombatNumberFormat.Format(Measure.Damage);
+    public string MeasureDps => CombatNumberFormat.Format(Measure.Dps);
     public bool HasMeasureResult => MeasureIdle && Measure.Last is not null;
-    public MeasurementResultView? MeasureResult => Measure.Last;
+    public MeasurementResultView? MeasureResult => Measure.Last is { } last
+        ? last with { Dps = CombatNumberFormat.Format(last.Dps), Damage = CombatNumberFormat.Format(last.Damage) }
+        : null;
     public string MeasureResultLine => Measure.Last is { } last
-        ? UiText.Pick($"总伤害 {last.Damage} · {last.Length}", $"總傷害 {last.Damage} · {last.Length}") : string.Empty;
+        ? UiText.Pick($"总伤害 {CombatNumberFormat.Format(last.Damage)} · {last.Length}", $"總傷害 {CombatNumberFormat.Format(last.Damage)} · {last.Length}")
+        : string.Empty;
     public bool MeasureResultIncomplete => Measure.Last?.IsIncomplete == true;
     public string MeasureHint => Measure.StartHint;
     public bool HasMeasureHint => MeasureIdle && Measure.StartHint.Length > 0;
     public bool CanStartMeasure => Measure.CanStart;
+
+    // 副本房间元件：与 DPS检测页“副本房间”卡片同一份数据（当前一局）。在副本里显示关卡名、当前房间与已用时间、上一房间用时，
+    // 元件变高时按序列出已结束的战斗房间（过道不单列）；不在副本时写“不在副本中”，有最近一局时其下列出那一局。
+    // 进行中的用时与页面相同按本机时钟推算，元件显示且有进行中的用时时每 200 ms 重算。
+    private DungeonView? DungeonRun => Combat.Dungeon;
+    public bool InDungeon => DungeonRun is { Active: true };
+    public bool OutOfDungeon => !InDungeon;
+    public string DungeonTitle => InDungeon ? DungeonRun!.Title : UiText.Pick("副本房间", "副本房間");
+    public string DungeonTitleTip => InDungeon ? DungeonRun!.TitleTip : string.Empty;
+    private DungeonLine? DungeonCurrent => InDungeon ? DungeonRun!.CurrentLine(DateTimeOffset.Now) : null;
+    /// <summary>当前房间（过道另注）或“入口”，在标题行右侧。</summary>
+    public string DungeonCurrentLabel => DungeonCurrent?.Label ?? string.Empty;
+    public string DungeonCurrentTime => DungeonCurrent?.Value ?? "—";
+    private DungeonLine? DungeonPrevious => InDungeon ? DungeonRun!.PreviousLine(DateTimeOffset.Now) : null;
+    public bool HasDungeonPrevious => DungeonPrevious is not null;
+    public string DungeonPreviousLabel => DungeonPrevious?.Label ?? string.Empty;
+    public string DungeonPreviousTime => DungeonPrevious?.Value ?? string.Empty;
+    /// <summary>不在副本时的大字：没有任何一局时沿用页面的说明（未连接后端、未观测或不在副本中）。</summary>
+    public string DungeonIdle => DungeonRun is null ? (Combat.DungeonNote is { Length: > 0 } note ? note : UiText.Pick("不在副本中", "不在副本中"))
+        : UiText.Pick("不在副本中", "不在副本中");
+    /// <summary>不在副本时最近一局的关卡名与结局，例如“上一局 · 示例副本 · 已通关”。</summary>
+    public string DungeonLastRun => DungeonRun is { Active: false } run
+        ? UiText.Pick($"上一局 · {run.Title} · {run.State}", $"上一局 · {run.Title} · {run.State}") : string.Empty;
+    public bool HasDungeonLastRun => DungeonLastRun.Length > 0;
+    public IReadOnlyList<DungeonLine> DungeonFinished => DungeonRun?.Finished(DateTimeOffset.Now) ?? [];
+
+    /// <summary>DPS 浮窗内联的当前副本房间与计时：仅在进行中的副本里显示。</summary>
+    public bool DpsDungeonShown => IsDps && InDungeon;
+    public string DpsDungeonLabel => DungeonCurrentLabel;
+    public string DpsDungeonTime => DungeonCurrentTime;
 
     public CombatPageData Combat { get; private set; } = null!;
     public MusicPageData Music { get; private set; } = null!;
@@ -259,7 +294,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     public string NowPlayingNote => NowPlaying is { } row ? $"{row.Note}，{row.Length}" : Music.QueueSummary;
     public QueueRow? Upcoming => Music.Queue.SkipWhile(row => !row.Current).Skip(1).FirstOrDefault();
     public string UpcomingTitle => Upcoming?.Title ?? UiText.Pick("没有下一首", "沒有下一首");
-    public string PrimaryDps => Combat.Kpis.FirstOrDefault(tile => tile.Primary)?.Value ?? "—";
+    public string PrimaryDps => CombatNumberFormat.Format(Combat.Kpis.FirstOrDefault(tile => tile.Primary)?.Value ?? "—");
 
     /// <summary>
     /// 版面里这个元件的“怪物血量”开关（画布按摆放数据写入）；默认显示。
@@ -277,13 +312,24 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     public bool HealthExpanded => IsDps && showHealth;
 
     /// <summary>血量区块显示的内容：当前目标的血量（或能力停用说明）；没有目标时为“没有攻击目标”占位。</summary>
-    public TargetHealthView HealthShown => Combat.Health ?? TargetHealthView.NoTarget;
+    public TargetHealthView HealthShown
+    {
+        get
+        {
+            var health = Combat.Health ?? TargetHealthView.NoTarget;
+            return CombatNumberFormat.Compact ? health with { Value = CombatNumberFormat.Format(health.Value) } : health;
+        }
+    }
     private bool showHealth = true;
     /// <summary>战斗状态标签（战斗中／战斗外／空闲／切图中／未观测），与 DPS检测页工具栏的状态标签同一来源。</summary>
     public string CombatState => Combat.Location?.Activity ?? string.Empty;
-    public string RollingDps => Combat.Kpis.Count > 1 ? $"{Combat.Kpis[1].Label} {Combat.Kpis[1].Value}" : string.Empty;
+    public string RollingDps => Combat.Kpis.Count > 1 ? $"{Combat.Kpis[1].Label} {CombatNumberFormat.Format(Combat.Kpis[1].Value)}" : string.Empty;
     /// <summary>主要 DPS 之外的其余指标；元件越高显示越多。</summary>
-    public IReadOnlyList<KpiTile> OtherKpis => Combat.Kpis.Where(tile => !tile.Primary).ToList();
+    public IReadOnlyList<KpiTile> OtherKpis => Combat.Kpis.Where(tile => !tile.Primary)
+        .Select(tile => CombatNumberFormat.Compact
+            ? tile with { Value = CombatNumberFormat.FormatCompact(tile.Value), Note = CombatNumberFormat.FormatCompact(tile.Note) }
+            : tile)
+        .ToList();
     // 列表全部交给元件，按元件尺寸显示能放下的部分，其余在元件内滚动。
     public IReadOnlyList<DamageRow> TopSkills => Combat.Skills;
     // 浮窗的效果元件跟随 DPS 页对应卡片的“只显示收藏”开关（筛选已在同一份数据里套用）：顺序与页面相同，收藏在前、其余按首次出现；
@@ -405,7 +451,11 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
             backend.SetSurfaceVisible("overlay", value);
             if (DataSurface is { } surface) backend.SetSurfaceVisible(surface, value);
             Life?.SetShown(value);
-            if (value && stale && Read()) Raise(string.Empty);
+            if (value && stale)
+            {
+                if (!Read()) stale = false;
+                Raise(string.Empty);
+            }
         }
         UpdateClock();
     }
@@ -429,6 +479,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     {
         backend.Changed -= OnChanged;
         CombatEffectFavorites.Changed -= OnChanged;
+        CombatNumberFormat.Changed -= OnNumberFormatChanged;
         SetShown(false);
         clockTimer.Stop();
         life?.Dispose();
@@ -441,6 +492,13 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         if (shownReported && !shown) { stale = true; return; }
         if (Read()) Raise(string.Empty);
         UpdateClock();
+    }
+
+    private void OnNumberFormatChanged(object? sender, EventArgs e)
+    {
+        if (!Combatant) return;
+        if (shownReported && !shown) { stale = true; return; }
+        Raise(string.Empty);
     }
 
     private bool Read()
@@ -475,7 +533,8 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     private void UpdateClock()
     {
         var run = shown && (IsReadiness && Rooms.Room?.Round is { Active: true } || IsMeasurement && MeasureRunning ||
-            IsColor && Color.Progress is not null || WidgetId == "performance.nearby" && nearbyCaption.Active);
+            IsColor && Color.Progress is not null || WidgetId == "performance.nearby" && nearbyCaption.Active ||
+            (IsDungeon || IsDps) && Combat.Dungeon?.Ticking == true);
         if (run && !clockTimer.IsEnabled) clockTimer.Start();
         else if (!run && clockTimer.IsEnabled) clockTimer.Stop();
     }
@@ -494,6 +553,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         nameof(RoomCountdownStarting), nameof(RoomCountdownStopping), nameof(HasRoomScoreProgress), nameof(HasRoomScoreFraction),
         nameof(RoomScoreFraction), nameof(RoomScoreProgressText), nameof(MeasureRunningText), nameof(MeasureProgress),
         nameof(ColorRemaining), nameof(HasColorRemaining), nameof(ColorLowTime), nameof(ColorElapsed), nameof(HasColorElapsed),
-        nameof(NearbyCaption), nameof(HasNearbyCaption), nameof(NoNearbyCaption)
+        nameof(NearbyCaption), nameof(HasNearbyCaption), nameof(NoNearbyCaption), nameof(DungeonCurrentTime),
+        nameof(DpsDungeonLabel), nameof(DpsDungeonTime)
     ];
 }

@@ -210,6 +210,102 @@ public sealed class StorageMaintenanceTests
         Assert.Equal(second, work.Assets.Get(second.Id));
     }
 
+    [Fact]
+    public async Task TotalBudgetReclaimsByPriorityOrderAcceptsAllCleanupAndProtectsCombatFavorites()
+    {
+        await using var work = new StorageTestWorkspace(cacheBudget: 10 * 1024 * 1024);
+        await work.Database.DisposeAsync();
+        await using var combinedDb = SqliteStore.Open(work.Lease, BackendApplication.DatabaseMigrations,
+            spaceReservations: work.Space, clock: work.Clock);
+        Assert.Equal(2L, combinedDb.ReadScalar("PRAGMA auto_vacuum;"));
+        var assets = new AssetStore(combinedDb, work.Paths, work.Clock);
+        var files = new PhysicalStorageMaintenance(combinedDb, work.Paths);
+        var backups = new DataBackupStore(combinedDb, work.Paths);
+        var combatOps = new OperationStore(combinedDb, work.Clock);
+        var combat = new MabiTool.Modules.CombatObservation.Adapters.CombatHistoryStore(combinedDb, combatOps, "storage-test", work.Clock);
+        var control = new StorageControlStore(combinedDb, work.Paths, [assets, files, backups, combat], "storage-test", work.Clock,
+            () => new Dictionary<string, long> { ["cache"] = 10 * 1024 * 1024, ["temporary"] = 10 * 1024 * 1024 },
+            totalBudgetBytes: 5000);
+
+        work.Cache("a.cache", new string('c', 3000));
+        var temp = work.Paths.Resolve("temp", "done.tmp");
+        await using (await combinedDb.TemporaryFiles.TrackAsync("color", temp)) await File.WriteAllTextAsync(temp, new string('t', 2500));
+        work.Clock.Advance(TimeSpan.FromHours(25));
+
+        var usage = await control.UsageAsync();
+        Assert.Equal(work.Paths.DataRoot, usage.DataRoot);
+        Assert.NotNull(usage.TotalBytes);
+        Assert.Equal(5000UL, usage.TotalBudgetBytes!.Value.Value);
+        Assert.Single(usage.Categories, x => x.Category == "combat-records");
+        var dbCat = Assert.Single(usage.Categories, x => x.Category == "database");
+        Assert.True(usage.TotalBytes!.Value.Value >= dbCat.Bytes.Value);
+
+        var plan = await control.PreviewAsync("owner", new(["temporary", "cache"]), "cascade-preview");
+        Assert.Equal(["cache", "temporary"], plan.Candidates.Select(x => x.Category).Order(StringComparer.Ordinal).ToArray());
+        var result = await control.ExecuteAsync(plan.Id, "owner", "cascade-exec", StorageControlStore.ETag(plan));
+        Assert.Equal("completed", result.State);
+        Assert.False(File.Exists(temp));
+        Assert.False(File.Exists(work.Paths.Resolve("cache", "a.cache")));
+
+        // 玩家主动全清（All=true）：在总量未超限（100 MiB）时，预算内的缓存与未收藏战斗记录也会被清理。
+        var normalControl = new StorageControlStore(combinedDb, work.Paths, [assets, files, backups, combat], "storage-test", work.Clock);
+        work.Cache("within-budget.cache", "small");
+        Assert.Empty((await normalControl.PreviewAsync("owner", new(["cache"]), "budget-skip")).Candidates);
+        var allPlan = await normalControl.PreviewAsync("owner", new(["cache"], All: true), "all-preview");
+        Assert.Single(allPlan.Candidates);
+        var allExec = await normalControl.ExecuteAsync(allPlan.Id, "owner", "all-exec", StorageControlStore.ETag(allPlan));
+        Assert.True(allExec.ReclaimedBytes.Value > 0);
+        Assert.False(File.Exists(work.Paths.Resolve("cache", "within-budget.cache")));
+
+        // 插入 1 条收藏与 1 条未收藏的已结束战斗记录：TotalBytes 不把 combat-records 与 database 重复计入，All=true 只清未收藏项。
+        async Task<MabiTool.Contracts.CombatEncounter> AddClosedAsync(string suffix)
+        {
+            var selfKey = new MabiTool.Contracts.EntityKey("gs-1", new(1), new(100), new(1));
+            var targetKey = selfKey with { RawInstanceId = new(200) };
+            var source = new MabiTool.Contracts.ObservationSource("replay", "1.0", "TW", "test");
+            var req = new MabiTool.Contracts.CombatObservationRequest("gs-1");
+            var op = (await combatOps.AdmitCombatAsync("owner", req, "op-combat-" + suffix)).Snapshot;
+            var self = new MabiTool.Contracts.CombatEntityObservation(
+                selfKey, "Self", "Self", MabiTool.Contracts.CombatEntityRole.LocalPlayer, null, true, true, MabiTool.Contracts.ObservationQuality.Confirmed);
+            var target = new MabiTool.Contracts.CombatEntityObservation(
+                targetKey, "Boss", "Boss", MabiTool.Contracts.CombatEntityRole.Monster, null, true, true, MabiTool.Contracts.ObservationQuality.Confirmed);
+            var session = new MabiTool.Modules.CombatObservation.Domain.CombatSession("owner", op.Id, source, self, req, work.Clock.GetUtcNow());
+            session.Apply(new MabiTool.Contracts.CombatFrame(
+                1, source, "gs-1", selfKey.ObservationGeneration, new(1), work.Clock.GetUtcNow().AddMilliseconds(1000), 1000,
+                [target],
+                [new MabiTool.Contracts.CombatDamageEvent(
+                    "d-" + suffix, source, selfKey, targetKey, new(1), new(100),
+                    MabiTool.Contracts.CombatDamageKind.ActualHp,
+                    work.Clock.GetUtcNow().AddMilliseconds(1000), 1000, new(1), 0, null, null,
+                    MabiTool.Contracts.ObservationQuality.Confirmed)],
+                [], [], []));
+            var cp1 = session.Capture();
+            await combat.SaveAsync(cp1);
+            session.Acknowledge(cp1);
+            session.Stop("manual-stop", work.Clock.GetUtcNow().AddSeconds(1), 2000, false);
+            var cp2 = session.Capture();
+            await combat.SaveAsync(cp2, MabiTool.Contracts.OperationState.Succeeded);
+            return cp2.Workspace.Encounter!;
+        }
+        var fav = await AddClosedAsync("fav");
+        await combat.FavoriteAsync("owner", true, fav.Id, new(true), "fav-key-0001",
+            MabiTool.Modules.CombatObservation.Adapters.CombatHistoryStore.ETag(fav));
+        work.Clock.Advance(TimeSpan.FromSeconds(5));
+        await AddClosedAsync("free");
+
+        var combatUsage = await normalControl.UsageAsync();
+        var dbBytes = combatUsage.Categories.Single(x => x.Category == "database").Bytes.Value;
+        var combatBytes = combatUsage.Categories.Single(x => x.Category == "combat-records").Bytes.Value;
+        Assert.True(combatBytes > 0);
+        Assert.True(combatUsage.TotalBytes!.Value.Value < dbBytes + combatBytes);
+        var combatPlan = await normalControl.PreviewAsync("owner", new(["combat-records"], All: true), "combat-all-preview");
+        Assert.Single(combatPlan.Candidates);
+        var combatExec = await normalControl.ExecuteAsync(combatPlan.Id, "owner", "combat-all-exec", StorageControlStore.ETag(combatPlan));
+        Assert.True(combatExec.ReclaimedBytes.Value > 0);
+        Assert.Equal(1L, combinedDb.ReadScalar("SELECT count(*) FROM combat_encounters WHERE favorite=1"));
+        Assert.Equal(0L, combinedDb.ReadScalar("SELECT count(*) FROM combat_encounters WHERE favorite=0"));
+    }
+
     private static string Json<T>(T value) => JsonSerializer.Serialize(value, ContractJson.Options);
     private sealed class AfterDelete(IStorageMaintenanceParticipant inner, Action after) : IStorageMaintenanceParticipant
     {

@@ -27,6 +27,18 @@ public sealed class MonsterHealthProtocolTests
     }
 
     [Fact]
+    public void NpcAppearanceGivesTheNpcItsTypeAndNpcTableId()
+    {
+        // 修練用稻草人等 NPC 经 NPC 出现消息下发：正文是自动体出现正文加 NPC 外观（两个表 ID），按同一前缀读出类型与 NPC 表 ID，名称由宿主按 NPC 表关联。
+        const ulong npc = 5003;
+        var replay = new Replay();
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingNpc,
+            [.. TwAutomatonAppearanceTests.Prefix(type: 1, entity: npc, sheet: 1135507964, healthMax: 1000), .. new byte[8]], 1));
+        var entity = replay.Entity(npc);
+        Assert.Equal(("npc", "1135507964"), (entity.ActorType, entity.SheetId?.ToString()));
+    }
+
+    [Fact]
     public void EncryptedHealthIsDecryptedWithTheEntityKeyAndAppearanceIv()
     {
         var replay = new Replay();

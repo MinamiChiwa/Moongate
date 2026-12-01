@@ -203,7 +203,7 @@ internal sealed class TableRowPresenter : Panel
                 ToolTip.SetTip(content, tip);
                 continue;
             }
-            var text = cell.Column.TextOf(row);
+            var text = cell.Column.DisplayTextOf(row);
             var dim = cell.Column.IsDim(row);
             cell.Tip = tip;
             if (text == cell.Text && dim == cell.Dim && cell.Layout is not null) continue;

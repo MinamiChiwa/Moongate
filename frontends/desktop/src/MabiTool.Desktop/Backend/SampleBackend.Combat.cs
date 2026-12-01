@@ -49,6 +49,32 @@ public sealed partial class SampleBackend
         new(new(current), maximum is { } max ? new(max) : null, DateTimeOffset.UnixEpoch, "read"), IsBoss: true,
         ResolvedName: new("monster", new(1), name ?? Pick("示例首领", "示例首領"), CombatNames.Resolved), ActorType: "monster");
 
+    /// <summary>
+    /// 示例的一局副本（契约形状，经与真实后端相同的映射显示）：入口段，两个已通过的战斗房间，三个过道（相邻两个之一跨实例），
+    /// 以及 42 秒前进入、进行中的第 6 个房间。测试设为空表示不在副本中。
+    /// </summary>
+    internal MabiTool.Contracts.CombatDungeonRun? SampleDungeon { get; set; } = SampleRun(DateTimeOffset.Now);
+
+    /// <summary>示例的一局：<paramref name="now"/> 为第 6 个房间进入后 42 秒；时间轴与房间用时互相一致。</summary>
+    internal static MabiTool.Contracts.CombatDungeonRun SampleRun(DateTimeOffset now)
+    {
+        var start = now.AddSeconds(-248);
+        const double origin = 1_000_000;
+        MabiTool.Contracts.CombatDungeonRoom Room(int ordinal, double at, double? clear, double? duration, bool combat,
+            MabiTool.Contracts.CombatDungeonRoomState state, bool transferred = false) =>
+            new(ordinal, start.AddMilliseconds(at), origin + at, clear is { } c ? start.AddMilliseconds(at + c) : null,
+                duration is { } d ? start.AddMilliseconds(at + d) : null, clear, duration, combat, state, Transferred: transferred);
+        return new("sample-run", new(3101), start, origin, null, MabiTool.Contracts.CombatDungeonRunState.InProgress, 14_000,
+        [
+            Room(1, 14_000, 52_000, 61_000, true, MabiTool.Contracts.CombatDungeonRoomState.Passed),
+            Room(2, 75_000, null, 9_000, false, MabiTool.Contracts.CombatDungeonRoomState.Passed),
+            Room(3, 84_000, 95_000, 104_000, true, MabiTool.Contracts.CombatDungeonRoomState.Passed),
+            Room(4, 188_000, null, 7_000, false, MabiTool.Contracts.CombatDungeonRoomState.Passed),
+            Room(5, 195_000, null, 11_000, false, MabiTool.Contracts.CombatDungeonRoomState.Passed, transferred: true),
+            Room(6, 206_000, null, null, true, MabiTool.Contracts.CombatDungeonRoomState.InProgress)
+        ], Name: new("dungeon", new(3101), "示例副本：巨魔洞穴", CombatNames.Resolved));
+    }
+
     // 明细窗口自己的范围与目标；窗口打开时取主页面当时的选择。
     private CombatScopeKind detailScope = CombatScopeKind.Whole;
     private string? detailTarget;
@@ -86,7 +112,8 @@ public sealed partial class SampleBackend
     /// <summary>样本的记录明细：沿用明细窗口的样本数据，标题为样本记录。</summary>
     public CombatPageData GetCombatRecord(string id) => GetCombatDetail() with
     {
-        RecordInfo = new(Pick("样本记录", "樣本紀錄"), Pick("保存于 11/14 21:30", "儲存於 11/14 21:30"), false, false, string.Empty)
+        RecordInfo = new(Pick("样本记录", "樣本紀錄"), Pick("保存于 11/14 21:30", "儲存於 11/14 21:30"), false, false, string.Empty),
+        ScopeDungeonNote = SampleDungeon is null ? Pick("这条记录不在副本中", "這筆紀錄不在副本中") : string.Empty
     };
 
     public CombatTimelineView? GetCombatRecordTimeline(string id) => GetCombatTimeline();
@@ -176,6 +203,10 @@ public sealed partial class SampleBackend
             ],
             CanSave = true,
             DefaultRecordName = Pick("整场 11/14 21:30", "整場 11/14 21:30"),
+            Dungeon = CombatMapper.Dungeon(SampleDungeon, new(true, null)),
+            DungeonNote = Pick("不在副本中", "不在副本中"),
+            ScopeDungeon = CombatMapper.Dungeon(SampleDungeon, new(true, null)),
+            ScopeDungeonNote = SampleDungeon is null ? Pick("这个范围不在副本中", "這個範圍不在副本中") : string.Empty,
             Kpis =
             [
                 new("DPS", SampleDps, true, Pick("最近 60 秒 22,310", "最近 60 秒 22,310")),

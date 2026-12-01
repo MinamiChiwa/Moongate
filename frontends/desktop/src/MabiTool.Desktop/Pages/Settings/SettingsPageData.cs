@@ -112,6 +112,7 @@ public sealed partial class SettingsPageModel : BackendPageModel<SettingsPageDat
         UiTheme.Changed += OnThemeChanged;
         UiMotion.Changed += OnMotionChanged;
         InitializeCapture();
+        InitializeStorage();
     }
 
     /// <summary>下载限速的“不限速／自定义”。</summary>
@@ -361,6 +362,8 @@ public sealed partial class SettingsPageModel : BackendPageModel<SettingsPageDat
         ResetCapture();
         SyncLimit();
         if (recording is not null && !Data.Shortcuts.Any(row => row.Id == recording && row.CanEdit)) recording = null;
+        if (!Data.Connected || storageUsage is null || !storageUsage.Connected) _ = RefreshStorageUsageAsync();
+        else RaiseStorageState();
     }
 
     private void StopRecording()

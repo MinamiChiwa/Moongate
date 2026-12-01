@@ -150,12 +150,15 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
         runes = First(sheets.Load(RuneKind, "Rune", RuneColumns, ReadRunes));
         var socketRows = sheets.Load(SocketableKind, "Socketable", SocketableColumns, ReadSocketables);
         socketables = First(socketRows);
-        // 符文名称取自引用它的 Socketable；多个 Socketable 名称不同时视为歧义，不给名称。
+        // 符文名称取自引用它的 Socketable（符文道具名）；多个 Socketable 名称不同时视为歧义。没有 Socketable 名称的符文（唯一装备自带的唯一符文
+        // 没有对应的符文道具）取 Rune 表自己的 MagicEffectName（例如“妖精之弓”）。
         runeNames = [];
         var conflicts = new HashSet<uint>();
         foreach (var (_, row) in socketRows ?? [])
             if (row.Rune != 0 && row.Name is { } name && !runeNames.TryAdd(row.Rune, name) && runeNames[row.Rune] != name) conflicts.Add(row.Rune);
         foreach (var rune in conflicts) runeNames.Remove(rune);
+        foreach (var (rune, row) in runes)
+            if (row.Name is { } own) runeNames.TryAdd(rune, own);
         jewels = First(sheets.Load(JewelKind, "Jewel", JewelColumns, ReadJewels));
         jewelTypes = First(sheets.Load(JewelTypeKind, "JewelType", JewelTypeColumns, ReadJewelTypes), StringComparer.Ordinal);
         enchants = First(sheets.Load(EnchantKind, "EnchantScroll", EnchantColumns, ReadEnchants));
@@ -312,7 +315,8 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
 
     private sealed record EffectRow(string? Tooltip, string[] Args, decimal? SuccessRate, double Cooldown, string?[] ActivationParams);
     private sealed record RuneOptionRow(uint[] Effects, string? Description, string? Label);
-    private sealed record RuneRow(string? Rarity, int? Tier, uint[] Options, string? IconPath, string? CarvedIconPath, int? MaxLevel);
+    /// <param name="Name">MagicEffectName：符文自己的名称，没有符文道具的唯一符文以它显示。</param>
+    private sealed record RuneRow(string? Rarity, int? Tier, uint[] Options, string? IconPath, string? CarvedIconPath, int? MaxLevel, string? Name);
     private sealed record SocketableRow(string? Name, string? Kind, uint Rune, uint Jewel);
     private sealed record JewelRow(string? Rarity, int? Tier, string? JewelType, uint[] Effects, string? IconPath);
     private sealed record EnchantRow(string? Name, uint[] StepEffects, uint Second, uint Third);
@@ -470,13 +474,15 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
             var tier = row.Int(); row.UInt32(); row.Int();
             for (var count = Count(row, 64); count > 0; count--) row.Int();
             row.UInt32(); Float(row);
-            var maxLevel = row.Int(); row.Take(1); row.Var(); row.Var(); row.Int();
+            var maxLevel = row.Int(); row.Take(1); row.Var();
+            var name = sheets.Text(row.Var()) is { } raw ? DisplayName(raw, sheets) : null;
+            row.Int();
             var options = new List<uint>(4);
             for (var i = 0; i < 4; i++) { var option = row.UInt32(); row.UInt32(); if (option != 0) options.Add(option); }
             row.UInt32();
             var carved = sheets.Text(row.Var()); var icon = sheets.Text(row.Var());
             row.UInt32();
-            return new RuneRow(key.rarity, tier, options.ToArray(), icon, carved, maxLevel);
+            return new RuneRow(key.rarity, tier, options.ToArray(), icon, carved, maxLevel, name);
         });
         return rows.Select(pair => (pair.Item1.id, pair.Item2)).ToList();
     }

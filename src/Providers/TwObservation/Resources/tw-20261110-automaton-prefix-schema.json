@@ -1,4 +1,8 @@
 {
+  "Shared.Protocols.Replications.GroupReplicatedDatas.NPCPublicReplicatedData": {
+    "parent": "Shared.Protocols.Replications.GroupReplicatedDatas.AutomatonPublicReplicatedData",
+    "fields": []
+  },
   "Shared.Protocols.Replications.GroupReplicatedDatas.AutomatonPublicReplicatedData": {
     "parent": "Shared.Protocols.Replications.GroupReplicatedDatas.ActorPublicReplicatedData",
     "fields": [

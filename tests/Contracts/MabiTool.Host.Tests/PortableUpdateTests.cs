@@ -300,7 +300,7 @@ public sealed class PortableUpdateTests : IDisposable
         File.WriteAllText(ResumableAssetDownloader.CachePath(UpdateLayout.Downloads(root), installed.Sha256) + ".part", "partial");
         File.WriteAllText(Path.Combine(UpdateLayout.Plans(root), "manifest-" + new string('e', 64) + ".json"), "{}");
         Directory.CreateDirectory(UpdateLayout.Previous(root, installed.PlanId));
-        PortableUpdateStartup.ReportReady(installation);
+        await PortableUpdateStartup.ReportReady(installation);
         Assert.Empty(Directory.EnumerateFileSystemEntries(UpdateLayout.Plans(root)));
         Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(UpdateLayout.Root(root), "staging")));
         Assert.Empty(Directory.EnumerateFileSystemEntries(UpdateLayout.Downloads(root)));
@@ -313,7 +313,7 @@ public sealed class PortableUpdateTests : IDisposable
         await UpdatePlanStore.SaveAsync(toolRoot, Plan("0.2.0-preview", 10, new string('a', 64)));
         UpdateJournal.Read(toolRoot)!.Append(UpdateJournal.RolledBack);
         new UpdateResult(transaction, "op-test", UpdateResult.RolledBack, "0.2.0-preview", "0.3.0-preview", "update.healthTimeout", DateTime.UtcNow).Write(toolRoot);
-        PortableUpdateStartup.ReportReady(new PortableInstallation(oldPackage, toolRoot, ReleaseIdentity.Read(oldPackage)!));
+        await PortableUpdateStartup.ReportReady(new PortableInstallation(oldPackage, toolRoot, ReleaseIdentity.Read(oldPackage)!));
         Assert.Equal([transaction + ".json"], Directory.EnumerateFiles(UpdateLayout.Plans(toolRoot)).Select(Path.GetFileName));
         Assert.False(Directory.Exists(Path.Combine(UpdateLayout.Root(toolRoot), "staging")));
         Assert.Equal("update.healthTimeout", UpdateResult.Read(toolRoot)!.Reason);
@@ -788,6 +788,35 @@ public sealed class PortableUpdateTests : IDisposable
         Assert.Null(UpdateJournal.Read(movedToolRoot));
         Assert.False(Directory.Exists(Path.Combine(UpdateLayout.Root(movedToolRoot), "staging")));
         Assert.NotNull(UpdateResult.Read(movedToolRoot));
+    }
+
+    [Fact]
+    public async Task ImmediatePostCommitCleanupDeletesResidueAfterReplacerExits()
+    {
+        var (package, toolRoot, transaction) = Prepared();
+        Directory.CreateDirectory(UpdateLayout.Previous(toolRoot, transaction));
+        File.WriteAllText(Path.Combine(UpdateLayout.Previous(toolRoot, transaction), "old.dll"), "old");
+        Directory.CreateDirectory(UpdateLayout.Downloads(toolRoot));
+        File.WriteAllText(Path.Combine(UpdateLayout.Downloads(toolRoot), "pkg.blob"), "zip");
+        var replacerLock = new FileStream(UpdateLayout.ReplacerLock(toolRoot), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var journal = UpdateJournal.Read(toolRoot)!;
+        journal.Append(UpdateJournal.Launch, "0.3.0-preview");
+        var identity = ReleaseIdentity.Read(package)!;
+        identity.DisplayVersion = "0.3.0-preview";
+        var installation = new PortableInstallation(package, toolRoot, identity);
+        var watch = PortableUpdateStartup.WatchCommitAndCleanupAsync(installation, null, CancellationToken.None,
+            timeout: TimeSpan.FromSeconds(5), pollInterval: TimeSpan.FromMilliseconds(20));
+        await Task.Delay(60);
+        // 替换器仍持锁且未提交：残留尚未被删。
+        Assert.True(Directory.Exists(UpdateLayout.Previous(toolRoot, transaction)));
+        journal.Append(UpdateJournal.Committed);
+        replacerLock.Dispose();
+        await watch;
+        Assert.False(Directory.Exists(Path.Combine(UpdateLayout.Root(toolRoot), "previous")));
+        Assert.False(Directory.Exists(Path.Combine(UpdateLayout.Root(toolRoot), "staging")));
+        Assert.False(Directory.Exists(Path.Combine(UpdateLayout.Root(toolRoot), "downloads")));
+        Assert.False(Directory.Exists(Path.Combine(UpdateLayout.Root(toolRoot), "transactions")));
+        Assert.Null(UpdateJournal.Read(toolRoot));
     }
 
     [Fact]

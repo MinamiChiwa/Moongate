@@ -48,8 +48,11 @@ public sealed partial class CombatHistoryStore
         var entities = value.Entities.Select(entity => entity.BreakGauge is { } gauge
             ? entity with { BreakGauge = gauge with { Stale = true, Quality = ObservationQuality.Stale, Reason = reason } }
             : entity).ToArray();
+        // 进行中的一局以来源中断结束（结局未知），进行中的房间在收尾时刻结束；结束的分段带同一局的收尾快照。
+        var dungeon = DungeonRunTracker.Interrupt(value.Dungeon, at, value.Observation.MonotonicMs);
+        if (current is { Dungeon: { } run } && value.Encounter is { Summary.Final: false } && run.RunId == dungeon?.RunId) current = current with { Dungeon = dungeon };
         var workspace = value with { Observation = observation, Encounter = current, SelfEffects = self, Entities = entities,
-            Revision = revision, BoundaryRevision = boundaryRevision };
+            Revision = revision, BoundaryRevision = boundaryRevision, Dungeon = dungeon };
         // 观察异常结束或宿主重启时，未结束的定时测量不保存。
         var measurements = database.Read(connection =>
         {
@@ -153,5 +156,52 @@ public sealed partial class CombatHistoryStore
                 AdvanceHistory(tx); Clean(tx); return true;
             }, ct);
         }
+        await UpgradeUncompressedTimelinePagesAsync(ct);
+    }
+
+    /// <summary>升级旧版未压缩的时间线页：按场次压缩为 br1 格式并重算 timeline_bytes，随后回收空闲页。</summary>
+    private async Task UpgradeUncompressedTimelinePagesAsync(CancellationToken ct)
+    {
+        var encounterIds = database.Read(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT DISTINCT encounter_id FROM combat_timeline_pages WHERE substr(document, 1, 4) <> 'br1:'";
+            using var rows = command.ExecuteReader();
+            var ids = new List<string>();
+            while (rows.Read()) ids.Add(rows.GetString(0));
+            return ids;
+        });
+        if (encounterIds.Count == 0) return;
+        foreach (var encounterId in encounterIds)
+        {
+            ct.ThrowIfCancellationRequested();
+            var rawPages = database.Read(connection =>
+            {
+                using var command = connection.CreateCommand();
+                command.CommandText = "SELECT first_index, document FROM combat_timeline_pages WHERE encounter_id=$id AND substr(document, 1, 4) <> 'br1:' ORDER BY length(first_index),first_index";
+                command.Parameters.AddWithValue("$id", encounterId);
+                using var rows = command.ExecuteReader();
+                var list = new List<(string FirstIndex, string Document)>();
+                while (rows.Read()) list.Add((rows.GetString(0), rows.GetString(1)));
+                return list;
+            });
+            if (rawPages.Count == 0) continue;
+            var compressed = rawPages.Select(p =>
+            {
+                var (doc, bytes) = EncodeTimelinePage(p.Document);
+                return (p.FirstIndex, Document: doc, Bytes: bytes);
+            }).ToArray();
+            await database.WriteAsync(tx =>
+            {
+                foreach (var page in compressed)
+                    tx.Execute("UPDATE combat_timeline_pages SET document=$doc,bytes=$bytes WHERE encounter_id=$id AND first_index=$first AND substr(document, 1, 4) <> 'br1:'",
+                        ("$doc", page.Document), ("$bytes", page.Bytes), ("$id", encounterId), ("$first", page.FirstIndex));
+                tx.Execute("UPDATE combat_encounters SET timeline_bytes=(SELECT coalesce(sum(bytes),0) FROM combat_timeline_pages WHERE encounter_id=$id) WHERE id=$id",
+                    ("$id", encounterId));
+                return 0;
+            }, ct);
+        }
+        await database.WriteAsync(tx => { AdvanceHistory(tx); return Clean(tx); }, ct);
+        await database.ReclaimFreePagesAsync(null, ct);
     }
 }

@@ -16,11 +16,12 @@ internal enum TransformMode
 }
 
 /// <summary>
-/// 一张识别模板的固定参数。<see cref="Box"/> 是模板在 1280×960 客户区的期望位置，<see cref="Search"/> 是搜索区域；
+/// 一张识别模板的固定参数。<see cref="Box"/> 是参与匹配的模板部分在 1280×960 客户区的期望位置，<see cref="Search"/> 是搜索区域；
 /// <see cref="Threshold"/> 与 <see cref="GlyphThreshold"/> 对应配置里的 threshold 与 glyph_threshold。
+/// <see cref="Part"/> 是模板图里参与匹配的部分（相对模板图左上角），为空时使用整张图；图标上会叠加变化的角标时只取不受影响的部分。
 /// </summary>
 internal sealed record TemplateSpec(string Id, string File, TransformMode Mode, int LightThreshold, bool RelativeContrast,
-    double Threshold, double? GlyphThreshold, PixelBox Box, PixelBox Search, string Role)
+    double Threshold, double? GlyphThreshold, PixelBox Box, PixelBox Search, string Role, PixelBox? Part = null)
 {
     /// <summary>字形类模式（二值化后模糊）使用较低的字形阈值。</summary>
     public bool IsGlyph => Mode is TransformMode.LightText or TransformMode.RedGlyph;
@@ -47,13 +48,20 @@ internal static class FishingProfile
     public static readonly TemplateSpec LeisureDialog = new("fishing_leisure_dialog_title", "fishing_leisure_dialog_title.png", TransformMode.LightText, 200, false, .97, .97,
         new(582, 693, 697, 725), new(576, 687, 703, 731), "“改为悠闲”弹窗标题");
 
-    /// <summary>场景背包图标。配置键 ui.templates.scene_bag_core_current（anchor_variants.scene_bag）。</summary>
+    /// <summary>
+    /// 场景背包图标。配置键 ui.templates.scene_bag_core_current（anchor_variants.scene_bag）。只用模板图上部 24 行（盖子与扣带，原框 1062,877,1099,911）：
+    /// 背包下部中间会叠加沙漏等状态角标，整张模板在有角标时相关系数约 0.73–0.79，低于场景阈值；上部在有无角标时都在 0.96 以上。
+    /// </summary>
     public static readonly TemplateSpec SceneBag = new("scene_bag_core_current", "scene_bag_core_current.png", TransformMode.Grayscale, 0, false, .97, null,
-        new(1062, 877, 1099, 911), new(1057, 872, 1104, 916), "场景背包图标");
+        new(1062, 877, 1099, 901), new(1057, 872, 1104, 916), "场景背包图标", Part: new(0, 0, 37, 24));
 
-    /// <summary>场景地图键。配置键 screen_maintenance ui.templates.maint_scene_map（图片 scene_map_key_core.png）。</summary>
-    public static readonly TemplateSpec SceneMap = new("scene_map_key_core", "scene_map_key_core.png", TransformMode.LightText, 180, false, .94, null,
-        new(1244, 129, 1261, 146), new(1240, 125, 1265, 150), "场景地图键");
+    /// <summary>
+    /// 场景手与星星图标（背包左侧的圆形按钮）。替代原端口的场景地图键：地图键与这个按钮旁都是按键提示，玩家改键后会变，不作锚点。
+    /// 模板裁自 1280×960 实采帧（测试夹具 fishing-mounted-current.png 的 962,871–1004,908），只含圆内的手与星星，
+    /// 不含圆外随场景变化的背景、右上角红点与右下角按键提示；灰度比对，实采帧其余位置的最高相关系数约 0.55。
+    /// </summary>
+    public static readonly TemplateSpec SceneHandsStar = new("scene_hands_star_core", "scene_hands_star_core.png", TransformMode.Grayscale, 0, false, .97, null,
+        new(962, 871, 1004, 908), new(957, 866, 1009, 913), "场景手与星星图标");
 
     /// <summary>下坐骑图标。配置键 screen_maintenance ui.templates.maint_dismount。</summary>
     public static readonly TemplateSpec Dismount = new("maint_dismount", "maint_dismount.png", TransformMode.RedGlyph, 200, false, .94, .97,
@@ -64,7 +72,7 @@ internal static class FishingProfile
         new(540, 50, 790, 82), new(480, 20, 850, 110), "满包提示");
 
     public static readonly IReadOnlyList<TemplateSpec> Templates =
-        [Hook, FocusedDialog, FocusedDialogCurrent, LeisureDialog, SceneBag, SceneMap, Dismount, BackpackFull];
+        [Hook, FocusedDialog, FocusedDialogCurrent, LeisureDialog, SceneBag, SceneHandsStar, Dismount, BackpackFull];
 
     /// <summary>弹窗确认按钮的期望框。配置键 ui.idle_fishing.controls.confirm_mode。</summary>
     public static readonly PixelBox ConfirmButton = new(729, 852, 775, 877);

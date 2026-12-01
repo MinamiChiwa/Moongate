@@ -70,7 +70,7 @@ public sealed class AssetRegistryTests
             Directory.CreateDirectory(Path.Combine(copy, TemplateCatalog.FolderName));
             foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, TemplateCatalog.FolderName)))
                 File.Copy(file, Path.Combine(copy, TemplateCatalog.FolderName, Path.GetFileName(file)));
-            var target = Path.Combine(copy, TemplateCatalog.FolderName, FishingProfile.SceneMap.File);
+            var target = Path.Combine(copy, TemplateCatalog.FolderName, FishingProfile.SceneHandsStar.File);
             if (replace) File.WriteAllBytes(target, [.. File.ReadAllBytes(target), 0]);
             else File.Delete(target);
             var error = Assert.Throws<WorkerException>(() => TemplateCatalog.Load(copy));

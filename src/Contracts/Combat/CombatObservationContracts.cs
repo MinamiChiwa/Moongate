@@ -120,7 +120,49 @@ public sealed record CombatFrame(int SchemaVersion, ObservationSource Source, st
     IReadOnlyList<CombatGapInput> Gaps, bool ObservationResumed = false, bool EncounterEnded = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CombatHealEvent>? Healing = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CombatStateChange>? CombatStates = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatMainTarget? MainTarget = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatMainTarget? MainTarget = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<CombatDungeonSignal>? Dungeon = null);
+
+/// <summary>
+/// 副本信号的种类（Worker 从副本相关消息直接转出，宿主据此划分房间）：<c>Entered</c> 进入副本（DungeonSheetId，私有复制 170496）；
+/// <c>DungeonState</c> 本人的副本状态（170497：0 不在副本、1 进入中、2 进行中、3 已通关）；<c>DoorAppeared</c> 副本频道下发的门（20056，带初始门状态）；
+/// <c>DoorState</c> 门状态变化（170491：0 锁住、1 已解锁、2 预约开门、3 取消预约、4 开始开门、5 已打开）；<c>ChannelEntered</c> 进入频道（20344，带频道表 ID）。
+/// </summary>
+public enum CombatDungeonSignalKind { Entered, DungeonState, DoorAppeared, DoorState, ChannelEntered }
+
+/// <summary>一条副本信号；Sequence 为流偏移，与伤害事件同一序列。字段按种类给出，其余为空。</summary>
+public sealed record CombatDungeonSignal(OpenEnum<CombatDungeonSignalKind> Kind, DateTimeOffset ObservedAt, double MonotonicMs, UInt64String? Sequence,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? DoorId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DoorState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DungeonState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? SheetId = null);
+
+/// <summary>一局副本的状态：<c>InProgress</c> 进行中；<c>Cleared</c> 已通关；<c>Left</c> 中途离开或重试（没有通关信号）；<c>Unknown</c> 来源中断，结局未知。</summary>
+public enum CombatDungeonRunState { InProgress, Cleared, Left, Unknown }
+
+/// <summary>
+/// 一个房间的状态：<c>InProgress</c> 正在这个房间；<c>Cleared</c> 已清场、还没走出去；<c>Passed</c> 已走出（下一扇门开始打开）；
+/// <c>Incomplete</c> 没有完整的开始或结束（中途接入、局结束时仍在房间里、来源中断）。
+/// </summary>
+public enum CombatDungeonRoomState { InProgress, Cleared, Passed, Incomplete }
+
+/// <summary>
+/// 副本里的一个房间（按门的顺序编号，从 1 开始；中途接入没有门表、序号未知时为 0）。开始为进入这个房间（入口门开始打开）的时刻，清场为出口门解锁的时刻，结束为出口门开始打开的时刻；
+/// ClearMs、DurationMs 为开始到清场、开始到结束的毫秒数（按抓包单调时钟）。Combat 为假表示没有战斗的过道（出口门进房时已解锁或与入口同时解锁）。
+/// Partial 表示开始不是由门打开得到（中途接入），Transferred 表示房间进行中换过副本实例（偶遇等转移）。
+/// </summary>
+public sealed record CombatDungeonRoom(int Ordinal, DateTimeOffset StartedAt, double StartedMonotonicMs,
+    DateTimeOffset? ClearedAt, DateTimeOffset? EndedAt, double? ClearMs, double? DurationMs, bool Combat,
+    OpenEnum<CombatDungeonRoomState> State, bool Partial = false, bool Transferred = false);
+
+/// <summary>
+/// 一局副本：从进入副本频道到通关、离开或下一局开始。DungeonSheetId 为客户端 Dungeon 表 ID，Name 为关卡名（读取侧投影，表不可用时为空或未知）；
+/// EntranceMs 为进入副本到第一次开门的毫秒数；EndReason 为结束原因码（dungeon.cleared、dungeon.left、dungeon.retry、dungeon.channelChanged、dungeon.sourceGap）。
+/// </summary>
+public sealed record CombatDungeonRun(string RunId, UInt64String DungeonSheetId, DateTimeOffset StartedAt, double StartedMonotonicMs,
+    DateTimeOffset? EndedAt, OpenEnum<CombatDungeonRunState> State, double? EntranceMs, IReadOnlyList<CombatDungeonRoom> Rooms,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? EndReason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? Name = null);
 
 public sealed record CombatObservationRequest(string GameSessionId, bool DamageEnabled = true,
     bool SelfEffectsEnabled = true, bool MonsterEffectsEnabled = true, bool IncludeOwnedEntities = true,
@@ -207,7 +249,8 @@ public sealed record CombatEncounter(string Id, string Owner, string Observation
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatHealingSummary? Healing = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatRecordInfo? Record = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatBreakSummary? Break = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatEffectUptimeSummary? EffectUptime = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatEffectUptimeSummary? EffectUptime = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatDungeonRun? Dungeon = null);
 /// <summary>
 /// 本机效果在统计范围内的生效时长（口径 self-effect-uptime-v1）。RangeMs 为统计范围时长（与 summary.durationMs 相同），
 /// ObservedMs 为扣除观测缺口时段后的时长；Effects 每种效果编号一项，同一效果的多层、多施放者与刷新按区间并集计时、不重复计算。
@@ -267,7 +310,8 @@ public sealed record CombatStorageSummary(int Encounters, UInt64String Bytes, in
 public sealed record CombatWorkspace(CombatObservationStatus Observation, CombatEncounter? Encounter,
     IReadOnlyList<CombatEntity> Entities, CombatEntityEffects? SelfEffects, UInt64String Revision,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? BoundaryRevision = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatCurrentTarget? CurrentTarget = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatCurrentTarget? CurrentTarget = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatDungeonRun? Dungeon = null);
 public sealed record CombatSnapshot(string BackendEpoch, string EventCursor, UInt64String ResourceRevision,
     CombatWorkspace? Data, CombatStorageSummary Storage);
 public sealed record CombatEncounterQuery(int PageSize = 25, string? Cursor = null,

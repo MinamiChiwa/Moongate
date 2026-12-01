@@ -35,6 +35,13 @@ public sealed class SharedCaptureCombatSource(GameObservationService observation
             capabilities.Add(new("combat.health.monster", profile.Damage && compatible && installed && health is null ? CapabilityStatus.Available : CapabilityStatus.Unavailable,
                 profile.Source, !profile.Damage ? "combat.buildUnsupported" : !compatible ? buildReason : !installed ? "observation.workerUnavailable" : health ?? buildReason, null, null));
         }
+        // 副本房间耗时（v5 配置）：未登记构建的副本信号核对不过时单独停用，与统计开关无关。
+        if (profile.Id == MabiTool.Providers.TwObservation.Combat.Tw20261110CombatProtocol.Profile)
+        {
+            var rooms = verdict is { Registered: false, Dungeon.Enabled: false } ? verdict.Dungeon.Reason ?? "combat.buildUnsupported" : null;
+            capabilities.Add(new("combat.dungeon.rooms", compatible && installed && rooms is null ? CapabilityStatus.Available : CapabilityStatus.Unavailable,
+                profile.Source, !compatible ? buildReason : !installed ? "observation.workerUnavailable" : rooms ?? buildReason, null, null));
+        }
         return new(profile.Simulation, capabilities);
     }
     /// <summary>战斗来源可用于该绑定（见 <see cref="GameObservationService.CombatAccepts"/>）。</summary>

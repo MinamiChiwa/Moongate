@@ -5,9 +5,10 @@ using Op = MabiTool.Providers.TwObservation.Combat.Tw20261110CombatProtocol;
 namespace MabiTool.Providers.TwObservation.Combat;
 
 /// <param name="CombatState">解析本机战斗状态 170196（v3 起）。</param>
-/// <param name="Health">解析实体 HP、死亡、离场与本机主目标（仅 v4 兴趣），独立于治疗开关。</param>
+/// <param name="Health">解析实体 HP、死亡、离场与本机主目标（v4 起），独立于治疗开关。</param>
+/// <param name="Dungeon">解析副本信号（门下发、门状态、进入副本、副本状态与进入频道，仅 v5 兴趣），独立于各统计开关。</param>
 public sealed record CombatProtocolInterest(bool Damage, bool SelfEffects, bool MonsterEffects, bool Healing = false, bool CombatState = false,
-    bool Health = false);
+    bool Health = false, bool Dungeon = false);
 public sealed record CombatProtocolUsage(int Entities, int AppearanceEntries, int AppearanceBytes,
     int PendingRecords, int Skills, int EffectInstances);
 
@@ -111,7 +112,11 @@ public sealed partial class TwCombatObserver
     public CombatProtocolUsage Usage => new(entities.Count, unboundCharacters.Count, unboundBytes, queue.Count, recentSkills.Count, activeBuffs.Count);
     /// <summary>因帧内容无法解析而记为 combat.protocolInvalid 缺口的帧数，供 Worker 诊断计数。</summary>
     public ulong ProtocolRejections { get; private set; }
-    public void Configure(CombatProtocolInterest value) => interest = value;
+    public void Configure(CombatProtocolInterest value)
+    {
+        interest = value;
+        if (!value.Dungeon) dungeonSignals.Clear();
+    }
 
     public void Accept(int opcode, ReadOnlySpan<byte> body, ulong streamOffset, int wireLength,
         double monotonicMs, DateTimeOffset utc, byte encoding = 0)
@@ -140,7 +145,9 @@ public sealed partial class TwCombatObserver
         {
             case Op.PersonalData: OnPersonalData(body, encoding); break;
             case Op.AppearingCharacter: OnCharacterAppeared(body, encoding); break;
-            case Op.AppearingAutomaton: OnAutomatonAppeared(body, encoding); break;
+            case Op.AppearingAutomaton:
+            // NPC 出现与自动体出现共用前缀：修練用稻草人等 NPC 由此取得类型与 NPC 表 ID，伤害目标不再是未知实体。
+            case Op.AppearingNpc: OnAutomatonAppeared(body, encoding); break;
             case Op.HitPresentation when interest.Damage:
                 OnHitPresentation(TwCombatWire.HitPresentation(body, encoding), offset); break;
             case Op.DamageFloater when interest.Damage:
@@ -173,6 +180,8 @@ public sealed partial class TwCombatObserver
             case Op.SetMainTarget when interest.Health: OnMainTarget(TwCombatWire.MainTarget(body, encoding)); break;
             case Op.SetCombatState when interest.CombatState:
                 OnCombatState(TwCombatWire.CombatState(body, encoding), offset); break;
+            case Op.AppearingDoor or Op.SetDoorState or Op.SetCurrentDungeon or Op.SetDungeonState or Op.EnteringChannel when interest.Dungeon:
+                OnDungeon(opcode, body, offset, encoding); break;
             // UpdateBreakPointMax 170117 的负载在留存样本中为加密形态，读不出实体与数值；帧照常推进时钟，内容不使用。
         }
     }

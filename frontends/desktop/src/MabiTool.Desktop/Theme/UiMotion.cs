@@ -95,7 +95,7 @@ public static class UiMotion
     public static void FollowSystem(Window window)
     {
         if (!OperatingSystem.IsWindows()) return;
-        Win32Properties.AddWndProcHookCallback(window, (IntPtr _, uint message, IntPtr _, IntPtr _, ref bool _) =>
+        Shell.Win32WndProc.Add(window, (IntPtr _, uint message, IntPtr _, IntPtr _, ref bool _) =>
         {
             if (message is WmSettingChange or WmDisplayChange or WmSessionChange) Dispatcher.UIThread.Post(ReadSystemPreference);
             return IntPtr.Zero;

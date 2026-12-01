@@ -37,4 +37,14 @@ public sealed class WindowsClientGeometryTests
     [Fact]
     public void MinimizedWindowKeepsOriginWithZeroSize() =>
         Assert.Equal(new(-32000, -32000, 0, 0), WindowsClientGeometry.Resolve(WindowDpiAwareness.Unaware, 0, 0, (-32000, -32000), (-32000, -32000), 96, 144)!.Value.Bounds);
+
+    [Fact]
+    public void BackgroundKeyResendsActivationHintWheneverTargetIsNotForeground()
+    {
+        // 初次在后台、切回前台后再切回后台：每次按下且游戏不在前台都重发激活提示；抬起不重复发送。
+        Assert.True(WindowsBackgroundTouchInput.ShouldSendActivationHint(100, 200, down: true));
+        Assert.False(WindowsBackgroundTouchInput.ShouldSendActivationHint(100, 100, down: true));
+        Assert.True(WindowsBackgroundTouchInput.ShouldSendActivationHint(100, 300, down: true));
+        Assert.False(WindowsBackgroundTouchInput.ShouldSendActivationHint(100, 300, down: false));
+    }
 }

@@ -1494,7 +1494,7 @@ public sealed class OverlayTests
         Assert.True(model.MeasureIdle);
         Assert.Equal("1:00 · 从首次伤害开始计时", model.MeasureSettings);
         Assert.True(model.HasMeasureResult);
-        Assert.Equal("18,904", model.MeasureResult!.Dps);
+        Assert.Equal("1.9万", model.MeasureResult!.Dps);
         model.IntentCommand.Execute("combat.measure.start");
         Assert.Equal(("combat.measure.start", (string?)null), backend.UiIntents[^1]);
         Assert.True(model.MeasureWaiting);
@@ -1502,7 +1502,7 @@ public sealed class OverlayTests
         backend.SampleMeasurementPhase = MeasurementPhase.Running;
         backend.RaiseChanged();
         Assert.True(model.MeasureRunning);
-        Assert.Equal(("1,032,700", "55,822"), (model.MeasureDamage, model.MeasureDps));
+        Assert.Equal(("103.3万", "5.6万"), (model.MeasureDamage, model.MeasureDps));
         Assert.InRange(model.MeasureProgress, 0.3, 0.32);
         // 元件显示且测量进行中时剩余时间按本机时钟重算。
         model.SetShown(true);
