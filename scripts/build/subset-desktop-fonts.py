@@ -23,7 +23,7 @@ SOURCES = {
     "NotoSansTC": ("NotoSansTC-VF.ttf", "864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f"),
 }
 WEIGHTS = {"Regular": 400, "Bold": 700, "Black": 900}
-OUTPUT = Path(__file__).resolve().parents[2] / "frontends/desktop/src/MabiTool.Desktop/Assets/Fonts"
+OUTPUT = Path(__file__).resolve().parents[2] / "frontends/desktop/src/MabiTool.Desktop.Fonts/Fonts"
 FONTTOOLS_VERSION = Path(__file__).with_name("font-generation-requirements.txt").read_text(
     encoding="utf-8").strip().removeprefix("fonttools==")
 

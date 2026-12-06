@@ -175,7 +175,7 @@ public sealed class SharedCombatCaptureTests
 
         Assert.Equal("probe callback failure", failure.Message);
         Assert.Equal(1, service.Runtime().SubscriberCount);
-        Assert.Equal("running", service.Runtime().State);
+        await Wait(() => service.Runtime().State == "running");
         await GameObservationApiTests.EndCapture(client, capture.Id);
         await app.StopAsync();
     }

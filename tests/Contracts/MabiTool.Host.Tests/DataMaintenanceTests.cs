@@ -38,6 +38,19 @@ public sealed class DataMaintenanceTests
     }
 
     [Fact]
+    public async Task AutomaticBackupIsNeededAgainWhenTheLatestBackupFilesAreMissing()
+    {
+        // 记录为完成、文件已不在的旧备份不能阻止之后的自动备份。
+        await using var work = new Workspace();
+        var snapshot = await work.Database.CreateOrdinaryDataSnapshotAsync(work.Assets, DataBackupPurpose.Automatic);
+        var operations = new MabiTool.Host.Storage.StorageBackupOperations(null!, work.Database, work.Assets, work.Backups, work.Data, null!, work.Clock);
+        work.Clock.Advance(TimeSpan.FromDays(2));
+        Assert.False(await operations.AutomaticBackupNeededAsync());
+        Directory.Delete(work.Paths.Resolve("backups", "data", snapshot.SnapshotId), true);
+        Assert.True(await operations.AutomaticBackupNeededAsync());
+    }
+
+    [Fact]
     public async Task CancellationBeforeJournalPublicationReleasesItsExclusiveRecoverySnapshot()
     {
         await using var work = new Workspace(); var snapshot = await work.Snapshot();

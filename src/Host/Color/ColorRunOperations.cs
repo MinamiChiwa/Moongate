@@ -34,6 +34,10 @@ public sealed class ColorRunOperations(OperationStore operations, ModuleRuntime 
         public object? Active { get; set; }
         public string? StopReason { get; set; }
         public bool Finished { get; set; }
+        /// <summary>运行因异常结束时的原因码（Worker 故障码、存储错误码或异常类型名），只进诊断记录。</summary>
+        public string? Failure { get; set; }
+        /// <summary>运行因异常结束且染色进程已自行退出时的退出码，只进诊断记录。</summary>
+        public int? WorkerExitCode { get; set; }
     }
 
     internal (bool Running, int Queued, bool Accepting, bool Configured) DiagnosticState()
@@ -187,6 +191,7 @@ public sealed class ColorRunOperations(OperationStore operations, ModuleRuntime 
             catch (Exception error)
             {
                 lock (gate) job.Abort?.Invoke();
+                job.Failure = FailureCause(error);
                 var code = error switch { OperationException e => e.Code, WorkerException e => PublicCode(e.Code),
                     ResourceLeaseException e => e.Code, ModuleRuntimeException e => e.Code, _ => "operation.executionFailed" };
                 try { await operations.UpdateColorAsync(job.Id, run => run with { StopReason = job.StopReason ?? code },
@@ -209,8 +214,10 @@ public sealed class ColorRunOperations(OperationStore operations, ModuleRuntime 
                         detail = ended.Result?.StopDetail; stage = ended.Result?.FailedStage;
                     }
                     catch (Exception error) when (error is OperationException or StorageException) { }
-                    trace.Emit(DiagnosticEvents.ColorRunEnded, new DiagnosticFields().Value("state", state).Value("reason", reason)
-                        .Value("detail", detail).Value("stage", stage).Value("problem", problem), operationId: job.Id);
+                    var fields = new DiagnosticFields().Value("state", state).Value("reason", reason)
+                        .Value("detail", detail).Value("stage", stage).Value("problem", problem).Value("failure", job.Failure);
+                    if (job.WorkerExitCode is { } exit) fields.Count("workerExitCode", unchecked((uint)exit));
+                    trace.Emit(DiagnosticEvents.ColorRunEnded, fields, operationId: job.Id);
                 }
                 lock (gate) { if (ReferenceEquals(current, job)) current = null; }
                 stop.Dispose();
@@ -262,6 +269,9 @@ public sealed class ColorRunOperations(OperationStore operations, ModuleRuntime 
         catch (Exception error) { failure = error; }
         finally
         {
+            // 染色进程自行退出（崩溃、心跳超时、写出失败）时记下退出码，区分宿主结束与进程自身故障。
+            if (failure is not null && active is not null && !active.Worker.IsAlive && !active.Worker.TerminatedByHost)
+                job.WorkerExitCode = active.Worker.ExitCode;
             if (active is not null) await active.DisposeAsync();
             lock (gate) { job.Active = null; job.Abort = null; job.Finished = true; }
         }
@@ -299,10 +309,20 @@ public sealed class ColorRunOperations(OperationStore operations, ModuleRuntime 
     [SupportedOSPlatform("windows")]
     private async Task ConsumeAsync(string id, ActiveColorWorker active, double maximumDeadline)
     {
-        await foreach (var frame in active.Call.Events.ReadAllAsync())
+        // 每次写入应用所有已到达的事件：写库变慢或数据库写队列被其他模块占用时，事件不在宿主排队堆积
+        // （堆满 Worker 事件队列会以 worker.outputBackpressure 结束本局）。
+        var events = active.Call.Events;
+        var pending = new List<WorkerFrame>();
+        while (await events.WaitToReadAsync())
         {
-            if (frame.Kind != "event") continue;
-            await operations.UpdateColorAsync(id, run => Project(run, frame, active, maximumDeadline), effect: active.InputEffect);
+            pending.Clear();
+            while (events.TryRead(out var frame)) if (frame.Kind == "event") pending.Add(frame);
+            if (pending.Count == 0) continue;
+            await operations.UpdateColorAsync(id, run =>
+            {
+                foreach (var frame in pending) run = Project(run, frame, active, maximumDeadline);
+                return run;
+            }, effect: active.InputEffect);
         }
     }
 
@@ -500,6 +520,14 @@ public sealed class ColorRunOperations(OperationStore operations, ModuleRuntime 
     private static ColorRun WithResult(ColorRun run, ColorRunResult result) => (result.RegionCount is 2 or 3 ? WithRegionCount(run, result.RegionCount) : run) with
     { Result = result, BestMeasured = result.BestMeasured, LastMeasured = result.LastMeasured,
         CurrentVerified = result.CurrentVerified, StopReason = result.StopReason };
+
+    /// <summary>诊断用的失败原因：错误码或异常类型名，不含异常原文。</summary>
+    private static string FailureCause(Exception error) => error switch
+    {
+        OperationException e => e.Code, WorkerException e => e.Code, ResourceLeaseException e => e.Code,
+        ModuleRuntimeException e => e.Code, StorageException e => e.Code, ActivityBarrierException e => e.Code,
+        _ => "exception." + error.GetType().Name
+    };
 
     private static string PublicCode(string code) => code == "worker.busy" ? "resource.busy" :
         ApiErrors.Definitions.Any(error => error.Code == code) ? code : "operation.executionFailed";

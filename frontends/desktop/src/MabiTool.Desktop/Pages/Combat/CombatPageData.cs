@@ -106,12 +106,25 @@ public sealed record EffectRow(string Glyph, string Name, string Meta, string Re
     public DateTimeOffset? AppliedAt { get; init; }
     /// <summary>各实例中最晚的观测时刻（lastObservedAt）。</summary>
     public DateTimeOffset? SeenAt { get; init; }
+    /// <summary>后端给出的归类（同一编号多个实例时修改项数值按实例相加）；名称表未读取、表里没有该效果或列结构不符时为空。</summary>
+    public EffectTraits? Traits { get; init; }
+    /// <summary>收藏区里没有触发的收藏（占位行）：名称淡色、剩余写“未触发”，没有进度与数值。</summary>
+    public bool Dormant { get; init; }
+
+    /// <summary>同一收藏的占位行（生效的收藏推算归零后换成它，位置不变）。</summary>
+    public EffectRow AsDormant() => this with
+    {
+        Dormant = true, Meta = string.Empty, Remaining = string.Empty, Coverage = string.Empty, Stacks = null, RemainingMs = null,
+        Infinite = false, TotalMs = null, Traits = null, Awakening = null
+    };
     private static readonly IBrush PositiveFill = new SolidColorBrush(Color.Parse("#2F6FD6"));
     private static readonly IBrush NegativeFill = new SolidColorBrush(Color.Parse("#D2393B"));
     private static readonly IBrush OtherFill = new SolidColorBrush(Color.Parse("#7D8597"));
 
     /// <summary>默认图标的底色（色块数据）：正面蓝、负面红、未分类灰。</summary>
-    public IBrush Fill => Polarity switch { EffectPolarity.Positive => PositiveFill, EffectPolarity.Negative => NegativeFill, _ => OtherFill };
+    public IBrush Fill => FillOf(Polarity);
+    internal static IBrush FillOf(EffectPolarity polarity) =>
+        polarity switch { EffectPolarity.Positive => PositiveFill, EffectPolarity.Negative => NegativeFill, _ => OtherFill };
     /// <summary>负面效果的五边形尖部朝下。</summary>
     public double Angle => Polarity == EffectPolarity.Negative ? 180 : 0;
     public string Hint => Tip.Length > 0 ? Tip : Name;
@@ -187,6 +200,14 @@ public sealed record EffectUptimeRow(string EffectId, string Name, string Share,
 {
     private static readonly EffectRow Icon = new(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, Polarity: EffectPolarity.Positive);
     public IBrush Fill => Icon.Fill;
+    /// <summary>单层不需条件的数值修改（“攻击力 +5%（每层）”）；没有归类来源为“未读取”，没有可写的数值为“—”。</summary>
+    public string Bonus { get; init; } = "—";
+    /// <summary>加成的悬停文字：全部修改项，需条件的注“（条件）”。</summary>
+    public string BonusTip { get; init; } = string.Empty;
+    /// <summary>覆盖期间伤害（完整数字，显示时跟随万位简写）；生效时长未知或旧记录为“未知”。</summary>
+    public string Damage { get; init; } = "—";
+    /// <summary>覆盖期间伤害占统计范围本机伤害合计的比例；为空时“未知”。</summary>
+    public string DamageShare { get; init; } = "—";
 }
 
 public sealed record EncounterRow(string Id, string When, string Target, string Length, string Dps, string Quality,
@@ -383,14 +404,19 @@ public sealed record CombatPageData(string Status, IReadOnlyList<KpiTile> Kpis, 
     /// 当前攻击目标的实体 ID、自身已确认移除（收到到期）的效果编号及最晚的移除观测时刻，以及是否在观测中。
     /// </summary>
     public IReadOnlyList<EffectRow> AllSelfEffects { get; init; } = [];
+    /// <summary>怪物效果区当前效果目标的全部效果（不受“只显示收藏”影响），供效果卡片与浮窗的分类视图。</summary>
+    public IReadOnlyList<EffectRow> AllTargetEffects { get; init; } = [];
     public IReadOnlyList<EffectRow> AimEffects { get; init; } = [];
     public string? AimId { get; init; }
     public IReadOnlyDictionary<string, DateTimeOffset> SelfRemoved { get; init; } = new Dictionary<string, DateTimeOffset>();
     public bool Observing { get; init; }
 
-    /// <summary>自身与怪物效果卡片“只显示收藏”时没有可显示的收藏效果；整体没有效果时为假。</summary>
-    public bool SelfFavoritesEmpty { get; init; }
-    public bool TargetFavoritesEmpty { get; init; }
+    /// <summary>
+    /// 自身与怪物效果卡片的“收藏”区：属于这张卡片的全部收藏，按正面、负面、其他再按名称的固定顺序；生效的为当前条目，没有触发的为占位行
+    /// （<see cref="EffectRow.Dormant"/>）。由 <see cref="CombatEffectFavorites.Apply"/> 给出，不受“只显示收藏”影响。
+    /// </summary>
+    public IReadOnlyList<EffectRow> SelfFavoriteRows { get; init; } = [];
+    public IReadOnlyList<EffectRow> TargetFavoriteRows { get; init; } = [];
 
     /// <summary>当前攻击目标的血量（或能力停用说明）；没有当前目标、未在观测或记录明细时为空。</summary>
     public TargetHealthView? Health { get; init; }
@@ -723,8 +749,6 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     /// </summary>
     public StableList<object> TargetChipItems { get; } = [];
     public StableList<TargetChip> TargetChipList { get; } = [];
-    public string TargetEffectsNote => Data.TargetEffectsNote;
-    public bool HasTargetEffectsNote => Data.TargetEffectsNote.Length > 0;
 
     /// <summary>目标标签是否展开为多行；默认折叠成一行，属于界面显示选择。</summary>
     public bool TargetsExpanded
@@ -792,16 +816,17 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     }
 
     private bool effectTicking, viewAttached;
-    // 倒计时节拍：推算归零的效果从各区移除（行本身的进度与文字由 EffectLine 自行重绘）。
+    // 倒计时节拍：推算归零的效果从各区移除、收藏换成占位行（行本身的进度与文字由 EffectLine 自行重绘）；
+    // 加成归类只在有效果归零时重算，悬停文字在打开时生成，不随节拍重算。
     private void OnEffectTick(object? sender, EventArgs e) => PruneEffects(System.Diagnostics.Stopwatch.GetTimestamp());
 
-    /// <summary>按 <paramref name="now"/> 移除推算已归零的效果；返回是否有行被移除。</summary>
+    /// <summary>按 <paramref name="now"/> 移除推算已归零的效果；返回是否有行或加成归类的显示变化。</summary>
     internal bool PruneEffects(long now)
     {
         var changed = false;
-        foreach (var strip in new[] { SelfPositive, SelfNegative, SelfOther, TargetPositive, TargetNegative, TargetOther })
+        foreach (var strip in new[] { SelfFavorites, SelfPositive, SelfNegative, SelfOther, TargetFavorites, TargetPositive, TargetNegative, TargetOther })
             changed |= strip.Prune(now);
-        return changed;
+        return SyncBonus(now, false) | changed;
     }
 
     public bool ClockRunning => clock.IsEnabled;
@@ -840,7 +865,12 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     public StableList<KpiTile> Kpis { get; } = [];
     public StableList<CoverageTile> Coverage { get; } = [];
     public StableList<AttributionPart> AttributionParts { get; } = [];
-    /// <summary>自身与怪物效果按极性分三行：正面、负面、未分类（表里标为无或没有极性来源）；每行固定一行高，放不下的收进“+N”浮层。</summary>
+    /// <summary>
+    /// 自身与怪物效果的明细：最上方是“收藏”区（属于这张卡片的全部收藏，没有触发的占位），其下按极性分正面、负面、未分类
+    /// （表里标为无或没有极性来源）三区，收藏不再重复列出。
+    /// </summary>
+    public EffectStrip SelfFavorites { get; } = EffectStrip.ForFavorites();
+    public EffectStrip TargetFavorites { get; } = EffectStrip.ForFavorites();
     public EffectStrip SelfPositive { get; } = new(EffectPolarity.Positive);
     public EffectStrip SelfNegative { get; } = new(EffectPolarity.Negative);
     public EffectStrip SelfOther { get; } = new(EffectPolarity.Unknown);
@@ -876,12 +906,15 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
         AttributionParts.Sync(Data.Attribution);
         ElementParts.Sync(Data.Elements?.Parts ?? []);
         HealingTiles.Sync(DisplayHealingTiles());
-        SelfPositive.Sync(Data.SelfEffects.Where(row => row.Polarity == EffectPolarity.Positive).ToList());
-        SelfNegative.Sync(Data.SelfEffects.Where(row => row.Polarity == EffectPolarity.Negative).ToList());
-        SelfOther.Sync(Data.SelfEffects.Where(row => row.Polarity is EffectPolarity.Neutral or EffectPolarity.Unknown).ToList());
-        TargetPositive.Sync(Data.TargetEffects.Where(row => row.Polarity == EffectPolarity.Positive).ToList());
-        TargetNegative.Sync(Data.TargetEffects.Where(row => row.Polarity == EffectPolarity.Negative).ToList());
-        TargetOther.Sync(Data.TargetEffects.Where(row => row.Polarity is EffectPolarity.Neutral or EffectPolarity.Unknown).ToList());
+        SelfFavorites.Sync(Data.SelfFavoriteRows);
+        TargetFavorites.Sync(Data.TargetFavoriteRows);
+        SelfPositive.Sync(Data.SelfEffects.Where(row => !row.Favorite && row.Polarity == EffectPolarity.Positive).ToList());
+        SelfNegative.Sync(Data.SelfEffects.Where(row => !row.Favorite && row.Polarity == EffectPolarity.Negative).ToList());
+        SelfOther.Sync(Data.SelfEffects.Where(row => !row.Favorite && row.Polarity is EffectPolarity.Neutral or EffectPolarity.Unknown).ToList());
+        TargetPositive.Sync(Data.TargetEffects.Where(row => !row.Favorite && row.Polarity == EffectPolarity.Positive).ToList());
+        TargetNegative.Sync(Data.TargetEffects.Where(row => !row.Favorite && row.Polarity == EffectPolarity.Negative).ToList());
+        TargetOther.Sync(Data.TargetEffects.Where(row => !row.Favorite && row.Polarity is EffectPolarity.Neutral or EffectPolarity.Unknown).ToList());
+        SyncBonus(System.Diagnostics.Stopwatch.GetTimestamp(), true);
         TargetChipList.Sync(Data.TargetChips);
         MeasurementOptions.Sync(Scope.Measurements);
         RangeTargetItems.Sync(DisplayRangeTargetItems());
@@ -1012,7 +1045,6 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     }
     public string NameColumn => byTarget ? UiText.Pick("目标", "目標") : "技能";
     public bool NoRows => Rows.Count == 0;
-    public bool NoSelfEffects => Data.SelfEffects.Count == 0;
     public bool NoTargets => Data.TargetChips.Count == 0;
     public bool HasTargets => Data.TargetChips.Count > 0;
     public bool NoHistory => History.Count == 0;
@@ -1063,7 +1095,8 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     /// <summary>“时间占比”：当前范围内正面效果的生效时长占比（主页面与明细窗口同一张表）；范围没有数据时不显示。</summary>
     public bool HasUptime => Data.Uptime is not null;
     public IReadOnlyList<EffectUptimeRow> UptimeRows => Data.Uptime?.Rows ?? [];
-    public string UptimeNote => Data.Uptime?.Note ?? string.Empty;
+    /// <summary>口径说明；其中的伤害合计跟随万位简写开关。</summary>
+    public string UptimeNote => CombatNumberFormat.Format(Data.Uptime?.Note ?? string.Empty);
     public bool HasUptimeNote => UptimeNote.Length > 0;
     /// <summary>表格没有行时的文字：后端没有生效时长为“未读取”，有数据但没有正面效果时写明。</summary>
     public string UptimeEmpty => Data.Uptime is { Missing: false }
@@ -1141,7 +1174,8 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
         return shown with
         {
             Status = next.Status, Actions = next.Actions, Measurement = next.Measurement, Location = next.Location, History = next.History,
-            Starting = next.Starting, Auto = next.Auto, SelfEffects = next.SelfEffects, SelfFavoritesEmpty = next.SelfFavoritesEmpty,
+            Starting = next.Starting, Auto = next.Auto, SelfEffects = next.SelfEffects, AllSelfEffects = next.AllSelfEffects,
+            SelfFavoriteRows = next.SelfFavoriteRows,
             Dungeon = next.Dungeon, DungeonNote = next.DungeonNote,
             Scope = scope,
             RangeTargets = shown.RangeTargets?.Select(chip => chip with { Current = chip.IsAll ? target is null : chip.Id == target }).ToList(),

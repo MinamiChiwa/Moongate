@@ -150,7 +150,7 @@ internal sealed class ObservationCaptureRun(IObservationPeer peer, IObservationC
                 {
                     if (music.Reader.TryRead(out var report)) previousMusic = report;
                     previousCombat = combat.DrainBatches();
-                    previousInventory = inventory.TakeEncoded(64);
+                    previousInventory = inventory.TakeEncoded(InventoryCaptureQueue.TakePerTick);
                 });
                 if (previousMusic is { } pending && !QueueStale(pending)) await peer.SendAsync("event", new { report = pending.Report }, scope, ct).ConfigureAwait(false);
                 foreach (var previous in previousCombat) await SendCombatAsync(previous, ct).ConfigureAwait(false);

@@ -12,9 +12,28 @@ public sealed partial class CombatPageModel
 
     public bool SelfFavoritesOnly => CombatEffectFavorites.SelfOnly;
     public bool TargetFavoritesOnly => CombatEffectFavorites.TargetOnly;
-    /// <summary>“只显示收藏”开着、但这一刻没有收藏的效果：卡片写明，不显示为空白。</summary>
-    public bool SelfFavoritesEmpty => Data.SelfFavoritesEmpty;
-    public bool TargetFavoritesEmpty => Data.TargetFavoritesEmpty;
+    /// <summary>明细视图里正面、负面、未分类三区是否显示：“只显示收藏”打开时只显示收藏区。</summary>
+    public bool SelfStripsShown => !CombatEffectFavorites.SelfOnly;
+    public bool TargetStripsShown => !CombatEffectFavorites.TargetOnly;
+
+    /// <summary>
+    /// 自身效果卡片说明行（同一时刻只有一条）：明细视图下“只显示收藏”打开而这张卡片没有收藏时提示收藏方法，
+    /// 没有任何效果也没有收藏时写“暂无数据”；有收藏时占位行已说明状态，不再另写。
+    /// </summary>
+    public string SelfMessage => !SelfDetailView ? string.Empty
+        : SelfFavoritesOnly ? Data.SelfFavoriteRows.Count == 0 ? NoFavoritesText : string.Empty
+        : Data.SelfEffects.Count == 0 && Data.SelfFavoriteRows.Count == 0 ? UiText.Pick("暂无数据", "暫無資料") : string.Empty;
+    public bool HasSelfMessage => SelfMessage.Length > 0;
+    public bool SelfMessageWarns => SelfFavoritesOnly;
+
+    /// <summary>怪物效果卡片说明行：目标说明（还没有命中怪物、目标已不在观测中等）优先，其次同自身卡片的收藏提示。</summary>
+    public string TargetMessage => Data.TargetEffectsNote.Length > 0 ? Data.TargetEffectsNote
+        : TargetDetailView && TargetFavoritesOnly && Data.TargetFavoriteRows.Count == 0 ? NoFavoritesText : string.Empty;
+    public bool HasTargetMessage => TargetMessage.Length > 0;
+    public bool TargetMessageWarns => Data.TargetEffectsNote.Length == 0;
+
+    private static string NoFavoritesText => UiText.Pick("还没有收藏的效果：点效果行的星标或“收藏…”添加",
+        "還沒有收藏的效果：點效果列的星標或「收藏…」新增");
 
     public ICommand ToggleSelfFavoritesOnlyCommand => toggleSelfOnly ??= new RelayCommand(_ => CombatEffectFavorites.SetSelfOnly(!CombatEffectFavorites.SelfOnly));
     public ICommand ToggleTargetFavoritesOnlyCommand => toggleTargetOnly ??= new RelayCommand(_ => CombatEffectFavorites.SetTargetOnly(!CombatEffectFavorites.TargetOnly));
@@ -25,6 +44,34 @@ public sealed partial class CombatPageModel
         else if (item is EffectRow { EffectId: { } id }) CombatEffectFavorites.Toggle(id);
     });
     private ICommand? toggleSelfOnly, toggleTargetOnly, toggleFavorite;
+
+    /// <summary>效果卡片的视图（按卡片记忆，缺省为明细）：明细为收藏区加三区条目列表，加成归类为一竖列常驻的类别行；“只显示收藏”只作用于明细。</summary>
+    public bool SelfBonusView => !CombatEffectFavorites.SelfDetail;
+    public bool SelfDetailView => CombatEffectFavorites.SelfDetail;
+    public bool TargetBonusView => !CombatEffectFavorites.TargetDetail;
+    public bool TargetDetailView => CombatEffectFavorites.TargetDetail;
+    public ICommand ShowSelfBonusCommand => showSelfBonus ??= new RelayCommand(_ => CombatEffectFavorites.SetSelfDetail(false));
+    public ICommand ShowSelfDetailCommand => showSelfDetail ??= new RelayCommand(_ => CombatEffectFavorites.SetSelfDetail(true));
+    public ICommand ShowTargetBonusCommand => showTargetBonus ??= new RelayCommand(_ => CombatEffectFavorites.SetTargetDetail(false));
+    public ICommand ShowTargetDetailCommand => showTargetDetail ??= new RelayCommand(_ => CombatEffectFavorites.SetTargetDetail(true));
+    private ICommand? showSelfBonus, showSelfDetail, showTargetBonus, showTargetDetail;
+
+    /// <summary>加成归类视图的类别行（自身、怪物效果目标）：行实例固定，数据变化时就地更新。</summary>
+    public EffectBonusBoard SelfBonus { get; } = new();
+    public EffectBonusBoard TargetBonus { get; } = new();
+
+    // 加成归类取不受“只显示收藏”影响的全部效果。数据到达时重算（文字没变的行不通知）；倒计时节拍上只在有效果归零时重算。
+    // 明细视图时不计算，切到加成归类时整份数据重新应用。
+    private bool SyncBonus(long now, bool data)
+    {
+        var changed = false;
+        if (SelfBonusView) changed |= data ? SelfBonus.Sync(Source(Data.AllSelfEffects, Data.SelfEffects), now) : SelfBonus.Prune(now);
+        if (TargetBonusView) changed |= data ? TargetBonus.Sync(Source(Data.AllTargetEffects, Data.TargetEffects), now) : TargetBonus.Prune(now);
+        return changed;
+    }
+
+    // 全部效果由收藏筛选（CombatEffectFavorites.Apply）填入；没有经过筛选的数据取列出的效果（全部为空时列出的也为空）。
+    internal static IReadOnlyList<EffectRow> Source(IReadOnlyList<EffectRow> all, IReadOnlyList<EffectRow> shown) => all.Count > 0 ? all : shown;
 
     /// <summary>收藏层的搜索词（名称或编号）；属于界面的临时输入，不保存。</summary>
     public string FavoriteQuery
@@ -92,22 +139,30 @@ public sealed partial class CombatPageModel
 }
 
 /// <summary>
-/// 效果卡片里的一区（正面、负面或未分类）：<see cref="All"/> 是这一区单列排列的条目，顺序由 <see cref="CombatEffectOrder"/> 给出。
-/// 同一效果沿用同一个 <see cref="EffectItem"/>，刷新只更新它的 <see cref="EffectItem.Row"/>，列表不重建、行不移动；
-/// <see cref="Prune"/> 在倒计时节拍上移除推算已归零的行。
+/// 效果卡片里的一区（收藏、正面、负面或未分类）：<see cref="All"/> 是这一区单列排列的条目，顺序由数据给出
+/// （收藏区为固定顺序，其余由 <see cref="CombatEffectOrder"/> 给出）。同一效果沿用同一个 <see cref="EffectItem"/>，
+/// 刷新只更新它的 <see cref="EffectItem.Row"/>，列表不重建、行不移动；<see cref="Prune"/> 在倒计时节拍上移除推算已归零的行，
+/// 收藏区则把它换成占位行（位置不变）。
 /// </summary>
 public sealed class EffectStrip : ObservableObject
 {
     public EffectStrip(EffectPolarity polarity) => Polarity = polarity;
 
+    /// <summary>收藏区：标题“收藏”，归零的收藏换成占位行。</summary>
+    public static EffectStrip ForFavorites() => new(EffectPolarity.Unknown) { IsFavorites = true };
+
     public EffectPolarity Polarity { get; }
-    public string Title => Polarity switch
+    public bool IsFavorites { get; private init; }
+    public bool HasPentagon => !IsFavorites;
+    public string Title => IsFavorites ? UiText.Pick("收藏", "收藏") : Polarity switch
     {
         EffectPolarity.Positive => UiText.Pick("正面", "正面"),
         EffectPolarity.Negative => UiText.Pick("负面", "負面"),
         _ => UiText.Pick("未分类", "未分類")
     };
-    public string TitleTip => Polarity switch
+    public string TitleTip => IsFavorites
+        ? UiText.Pick("属于这张卡片的收藏，固定排在最前；没有触发的写“未触发”", "屬於這張卡片的收藏，固定排在最前；沒有觸發的寫「未觸發」")
+        : Polarity switch
     {
         EffectPolarity.Positive => UiText.Pick("客户端效果表标为增益（Buff）的效果", "用戶端效果表標為增益（Buff）的效果"),
         EffectPolarity.Negative => UiText.Pick("客户端效果表标为减益（Debuff）的效果", "用戶端效果表標為減益（Debuff）的效果"),
@@ -132,10 +187,12 @@ public sealed class EffectStrip : ObservableObject
         Prune(System.Diagnostics.Stopwatch.GetTimestamp());
     }
 
-    /// <summary>按 <paramref name="now"/> 去掉推算已归零的行并同步列表；返回列表是否变化。</summary>
+    /// <summary>按 <paramref name="now"/> 去掉推算已归零的行（收藏区换成占位行）并同步列表；返回列表成员是否变化。</summary>
     public bool Prune(long now)
     {
-        var visible = rows.Where(row => !CombatEffectOrder.Expired(row, now)).ToList();
+        var visible = IsFavorites
+            ? rows.Select(row => CombatEffectOrder.Expired(row, now) ? row.AsDormant() : row).ToList()
+            : rows.Where(row => !CombatEffectOrder.Expired(row, now)).ToList();
         var keep = new List<EffectItem>(visible.Count);
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in visible)

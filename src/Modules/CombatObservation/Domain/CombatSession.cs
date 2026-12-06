@@ -343,7 +343,7 @@ public sealed class CombatSession
             foreach (var value in frame.Entities)
                 PutEntity(value, frame.ObservedAt);
             ApplyDungeon(frame);
-            if (frame.MainTarget is { } main && (main.Target is null || Scope(main.Target))) targets.MainTarget(main.Target);
+            if (frame.MainTarget is { } main && (main.Target is null || Scope(main.Target))) targets.MainTarget(main.Target, mono);
             if (frame.CombatStates is { Count: > 0 } states) ApplyInStreamOrder(frame, states);
             else
             {

@@ -69,13 +69,25 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition InventorySynced = new("inventory.sync.completed", "inventory", "inventory.sync", DiagnosticLevel.Info,
         ["items", "generation"]);
     /// <summary>Worker 送达的非增量库存帧（登录数据到达即等待身份、完整同步、撤销及原因），附带端点预挂缓冲的累计计数；不含身份与条目内容。</summary>
+    /// <remarks>完整同步另带 equipmentSlots（登录数据给出的装备槽数，没有装备栏时为 none）、unreadDomains（登录数据停读后未读到的库存类别数）
+    /// 与 characterChanged（与上一次完整同步的角色不同）；不含角色身份。</remarks>
     public static readonly DiagnosticEventDefinition InventoryFrameState = new("inventory.frame.state", "inventory", "inventory.sync", DiagnosticLevel.Info,
-        ["kind", "reason", "items", "identity", "prearmBuffered", "prearmDelivered", "prearmExpired"]);
+        ["kind", "reason", "items", "identity", "prearmBuffered", "prearmDelivered", "prearmExpired", "equipmentSlots", "unreadDomains", "characterChanged"]);
     /// <summary>库存读模型拒绝写入的帧：code 为问题码，branch 为固定校验分支（如 itemIdentity）。</summary>
     public static readonly DiagnosticEventDefinition InventoryFrameRejected = new("inventory.frame.rejected", "inventory", "inventory.sync", DiagnosticLevel.Warning,
         ["kind", "code", "branch", "items", "changes"]);
     public static readonly DiagnosticEventDefinition SegmentStarted = new("combat.segment.started", Combat, "combat.segment", DiagnosticLevel.Info, ["ordinal", "reason"]);
     public static readonly DiagnosticEventDefinition SegmentEnded = new("combat.segment.ended", Combat, "combat.segment", DiagnosticLevel.Info, ["ordinal", "reason"]);
+    /// <summary>
+    /// 副本信号（每次观察至多 <c>CombatOperations.MaximumTracedDungeonSignals</c> 条）：kind 为 entered、dungeon-state、door-appeared、door-state、
+    /// channel-entered，按种类带 sheetId（频道或副本表 ID）、dungeonState、doorId（门实体 ID）与 doorState，atMs 为抓包单调时点（毫秒，取整）。
+    /// 不含角色身份；没见过的副本凭诊断包即可离线复核房间划分。
+    /// </summary>
+    public static readonly DiagnosticEventDefinition CombatDungeonSignal = new("combat.dungeon.signal", Combat, "combat.dungeon", DiagnosticLevel.Info,
+        ["kind", "sheetId", "dungeonState", "doorId", "doorState", "atMs"]);
+    /// <summary>一局副本结束：state 为 cleared、left、unknown，reason 为结束原因码，rooms 为房间数，sheetId 为副本表 ID。</summary>
+    public static readonly DiagnosticEventDefinition CombatDungeonRunEnded = new("combat.dungeon.run.ended", Combat, "combat.dungeon", DiagnosticLevel.Info,
+        ["state", "reason", "rooms", "sheetId"]);
     /// <summary>战斗领域按固定分支拒绝的帧（受限频率）：count 为本条覆盖的新增次数，total 为本次观察累计。</summary>
     public static readonly DiagnosticEventDefinition CombatFrameRejected = new("combat.frame.rejected", Combat, "combat.session", DiagnosticLevel.Warning,
         ["branch", "count", "total"]);
@@ -84,11 +96,11 @@ public static class DiagnosticEvents
     /// medianMs、p95Ms、maximumMs 为最近窗口的统计（毫秒，保留一位小数）。不含实体、名称与数值内容。
     /// </summary>
     public static readonly DiagnosticEventDefinition CombatDisplayLatency = new("combat.display.latency", Combat, "combat.display", DiagnosticLevel.Info,
-        ["samples", "totalSamples", "medianMs", "p95Ms", "maximumMs"]);
+        ["samples", "totalSamples", "medianMs", "p95Ms", "maximumMs", "readMedianMs", "readP95Ms", "queueMedianMs", "queueP95Ms", "applyMedianMs", "applyP95Ms"]);
     /// <summary>宿主日志的 warning/error：category 为日志类别，eventId 为日志事件号；未登记错误码的日志据此定位来源。</summary>
     public static readonly DiagnosticEventDefinition HostLog = new("host.log.entry", null, "host.log", DiagnosticLevel.Warning, ["category", "eventId"]);
     public static readonly DiagnosticEventDefinition ColorRunStarted = new("color.run.started", "color", "color.run", DiagnosticLevel.Info, []);
-    public static readonly DiagnosticEventDefinition ColorRunEnded = new("color.run.ended", "color", "color.run", DiagnosticLevel.Info, ["state", "reason", "detail", "stage", "problem"]);
+    public static readonly DiagnosticEventDefinition ColorRunEnded = new("color.run.ended", "color", "color.run", DiagnosticLevel.Info, ["state", "reason", "detail", "stage", "problem", "failure", "workerExitCode"]);
     public static readonly DiagnosticEventDefinition RoomConnection = new("room.connection.changed", "rooms", "rooms.session", DiagnosticLevel.Info, ["state", "roomOwner"]);
     public static readonly DiagnosticEventDefinition DebugCaptureStarted = new("diagnostics.capture.started", "core", "diagnostics.capture", DiagnosticLevel.Info,
         ["level", "modules", "durationSeconds", "includeDetail"]);
@@ -124,8 +136,9 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition GameCliCall = new("gamecli.call", Observation, "game.cli", DiagnosticLevel.Debug,
         ["command", "exitCode", "kind", "error", "reason", "elapsedMs", "stdoutChars", "stderrChars"]);
     /// <summary>游戏连接器调用失败（未连接、未知指令、用法错误、进程失败、无法解析、被中断、没有命令行工具），字段同 <see cref="GameCliCall"/>。</summary>
+    /// <remarks>exitCode 按无符号 32 位记录；进程没能启动时没有 exitCode，startError 为系统错误号（Win32 错误码，其他异常为 HResult）。</remarks>
     public static readonly DiagnosticEventDefinition GameCliCallFailed = new("gamecli.call.failed", Observation, "game.cli", DiagnosticLevel.Info,
-        ["command", "exitCode", "kind", "error", "reason", "elapsedMs", "stdoutChars", "stderrChars"]);
+        ["command", "exitCode", "startError", "kind", "error", "reason", "elapsedMs", "stdoutChars", "stderrChars"]);
     /// <summary>游戏连接器状态变化：status 为 Checking/Unavailable/Disabled/GameNotRunning/Connected/Expired，reason 为原因码，
     /// preference 为偏好是否启用（true/false/unknown），running 为游戏是否运行，commands 为当前目录的指令数（未取得为 -1）。</summary>
     public static readonly DiagnosticEventDefinition GameCliState = new("gamecli.state.changed", Observation, "game.cli", DiagnosticLevel.Info,
@@ -165,7 +178,7 @@ public static class DiagnosticEvents
         ["section", "reason", "failures"]);
 
     public static IReadOnlyList<DiagnosticEventDefinition> All { get; } = [BindingChanged, GameBuildChecked, AutomationChanged, ChannelSelected, CaptureSummary, CaptureParse, CaptureReassembly, CaptureConnections, CapturePrimary, CaptureDevice, WorkerStarted, WorkerStopped, WorkerFaulted, CaptureStarted,
-        CaptureEnded, InventorySynced, InventoryFrameState, InventoryFrameRejected, SegmentStarted, SegmentEnded, CombatFrameRejected, CombatDisplayLatency, HostLog, ColorRunStarted, ColorRunEnded, RoomConnection, DebugCaptureStarted, DebugCaptureEnded, LegacyDataImported, HostPortFallback,
+        CaptureEnded, InventorySynced, InventoryFrameState, InventoryFrameRejected, SegmentStarted, SegmentEnded, CombatDungeonSignal, CombatDungeonRunEnded, CombatFrameRejected, CombatDisplayLatency, HostLog, ColorRunStarted, ColorRunEnded, RoomConnection, DebugCaptureStarted, DebugCaptureEnded, LegacyDataImported, HostPortFallback,
         FrameRejected, CaptureGap, InterestsChanged, SubscriptionChanged, ConnectionChanged, InventoryFrame,
         ChannelConnected, ChannelRequest, ChannelFault, ChannelClosed,
         GameCliCall, GameCliCallFailed, GameCliState, GameCliAction, GameCliPerformance, GameCliRoom, GameCliData, LifeFishingCapability, LifeFishingEnded, LifeFishingVision, LifeReadFailed];

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    桌面前端的随包界面字体（Noto Sans SC/TC 子集，SIL OFL 1.1，由 scripts/build/subset-desktop-fonts.py 生成）单独成程序集，
+    只有字体资源、没有代码：字体几乎不变，界面代码改动时增量更新不必重新下载字体。前端以 avares://MabiTool.Desktop.Fonts/Fonts 加载。
+  -->
+  <PropertyGroup>
+    <Description>Moongate 桌面前端的随包界面字体。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Fonts/**" />
+  </ItemGroup>
+</Project>

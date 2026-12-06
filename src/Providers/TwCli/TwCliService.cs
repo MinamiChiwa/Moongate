@@ -119,7 +119,11 @@ public sealed class TwCliService(Func<TwCliTarget?> target, ITwCliRunner runner,
             }
         if (result.Kind == TwCliResultKind.UnknownCommand) lock (state) catalogStale = true;
         if (trace is null) return;
-        var fields = new DiagnosticFields().Value("command", result.Command).Count("exitCode", result.ExitCode).Value("kind", result.Kind.ToString())
+        // 退出码按无符号 32 位记录（崩溃时的 NTSTATUS 为负值，负数无法进入默认记录）；进程没能启动时不记退出码，改记系统错误号。
+        var fields = new DiagnosticFields().Value("command", result.Command).Value("kind", result.Kind.ToString());
+        if (result.StartError is { } startError) fields.Count("startError", unchecked((uint)startError));
+        else if (result.Kind is not (TwCliResultKind.Unavailable or TwCliResultKind.Interrupted)) fields.Count("exitCode", unchecked((uint)result.ExitCode));
+        fields
             .Value("error", result.Error).Value("reason", result.Reason).Count("elapsedMs", (long)result.Elapsed.TotalMilliseconds)
             .Count("stdoutChars", result.Stdout.Length).Count("stderrChars", result.Stderr.Length);
         var failed = result.Kind is not (TwCliResultKind.Ok or TwCliResultKind.Rejected);

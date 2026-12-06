@@ -37,7 +37,7 @@ class PackageInventoryTests(unittest.TestCase):
         for component in ("core", "room-server", "dotnet-runtime", "desktop"):
             (self.package / "components" / component).mkdir(parents=True)
         (self.package / "Moongate.exe").write_bytes(b"portable launcher")
-        fonts = "frontends/desktop/src/MabiTool.Desktop/Assets/Fonts/OFL.txt"
+        fonts = "frontends/desktop/src/MabiTool.Desktop.Fonts/Fonts/OFL.txt"
         (self.root / fonts).parent.mkdir(parents=True)
         shutil.copyfile(ROOT / fonts, self.root / fonts)
         icons = "frontends/desktop/src/MabiTool.Desktop/Assets/GameIcons/game-icons.lock.json"

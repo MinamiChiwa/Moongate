@@ -535,6 +535,13 @@ public sealed class PortableUpdateTests : IDisposable
         Assert.Equal((release.FullSha, (long)release.Full.Length), (plan.Sha256, plan.AssetLength));
         Assert.NotNull(plan.Ranges);
 
+        // 未升级时再次检查：清单按签名索引记录的哈希从本机复用，不再下载；计划照常沿用。
+        int ManifestRequests() => checks.Requests.Count(request => request.RequestUri!.AbsolutePath.EndsWith(".manifest.json", StringComparison.Ordinal));
+        Assert.Equal(1, ManifestRequests());
+        var again = await service.CheckAsync(CancellationToken.None);
+        Assert.Equal((offer.ReleaseId, offer.PlanId), (again.ReleaseId, again.PlanId));
+        Assert.Equal(1, ManifestRequests());
+
         // 增量下载的区间全部取自国内源，暂存通过清单与发行身份核对。
         var status = await service.DownloadAsync(plan, (_, _, _) => Task.CompletedTask);
         Assert.Equal("incremental", status.DownloadKind);

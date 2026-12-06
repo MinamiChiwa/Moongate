@@ -156,6 +156,7 @@ public sealed partial class CombatDetailWindow : Window
     {
         DetailTable.RefreshDisplay();
         HealingDetailTable.RefreshDisplay();
+        UptimeDetailTable.RefreshDisplay();
     }
 
     // 排行条目按下后：表格选中同名的行（没有时清除选择）；记录名称读到后更新标题栏文字。

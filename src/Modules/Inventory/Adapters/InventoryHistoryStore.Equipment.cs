@@ -10,9 +10,11 @@ namespace MabiTool.Modules.Inventory.Adapters;
 /// 一个角色记下的装备栏：装备槽与槽位强化的原始字段、开启唯一符文词条的装备、观察时刻，以及槽上装备与镶嵌宝石按道具名称目录查到的显示名
 /// （键为 <c>类别:表编号</c>，类别为 Equipment 或 Socketable）。<see cref="Current"/> 为真表示是本次抓包当前角色、当前同步代次的数据。
 /// </summary>
+/// <param name="Missing">为空时有装备数据；不为空时该角色没有记下装备栏，为原因码（<c>inventory.equipmentNotObserved</c> 还没在抓包开着时登录过，
+/// <c>inventory.equipmentNotInLogin</c> 本次完整同步的登录数据里没有读到装备栏），槽位为空。</param>
 public sealed record InventoryEquipmentState(string AccountId, InventoryIdentity Identity, bool Current, DateTimeOffset ObservedAt,
     UInt64String Revision, IReadOnlyList<InventoryEquipmentSlot> Slots, IReadOnlyList<InventorySlotEnhance> Enhancements,
-    IReadOnlyList<UInt64String> UniqueRuneEnabled, IReadOnlyDictionary<string, string> Names);
+    IReadOnlyList<UInt64String> UniqueRuneEnabled, IReadOnlyDictionary<string, string> Names, string? Missing = null);
 
 public sealed partial class InventoryHistoryStore
 {
@@ -20,15 +22,26 @@ public sealed partial class InventoryHistoryStore
     public const int MaximumEquipmentSlots = 64, MaximumUniqueRuneEquipments = 4096;
 
     /// <summary>
-    /// 当前库存身份角色的装备栏；该角色没有记下装备时取最近一次观察到装备的角色（不是当前数据）。没有任何角色记下装备时为空。
+    /// 当前库存身份角色的装备栏。已知库存身份时只给这个角色：没有记下装备时返回该角色、槽位为空并写明原因（<see cref="InventoryEquipmentState.Missing"/>），
+    /// 不拿其他角色的装备顶替。还没有任何库存身份时取最近一次观察到装备的角色（不是当前数据）；
+    /// 没有任何角色记下装备时为空。
     /// </summary>
     public InventoryEquipmentState? EquipmentState()
     {
         var snapshot = state; var workspace = snapshot.Workspace; var identity = workspace?.Identity;
         InventorySavedAccount? account = null; InventorySavedCharacter? character = null;
-        if (identity is not null && snapshot.Accounts.GetValueOrDefault(identity.AccountId) is { } own &&
-            own.Characters.GetValueOrDefault(identity.CharacterId) is { Equipment: not null } mine)
-            (account, character) = (own, mine);
+        if (identity is not null)
+        {
+            account = snapshot.Accounts.GetValueOrDefault(identity.AccountId);
+            character = account?.Characters.GetValueOrDefault(identity.CharacterId);
+            if (character?.Equipment is null)
+            {
+                // 本次完整同步已给出这个角色（工作区为当前）而装备栏为空：登录数据里没有读到装备栏；否则是还没在抓包开着时登录过。
+                var missing = workspace is { Current: true } && character is not null ? "inventory.equipmentNotInLogin" : "inventory.equipmentNotObserved";
+                return new(account?.AccountId ?? identity.AccountId, character?.Identity ?? identity, workspace?.Current == true, character?.LastObservedAt ?? default,
+                    snapshot.Revision, [], [], [], new Dictionary<string, string>(StringComparer.Ordinal), missing);
+            }
+        }
         else
             foreach (var candidate in snapshot.Accounts.Values)
                 foreach (var saved in candidate.Characters.Values)

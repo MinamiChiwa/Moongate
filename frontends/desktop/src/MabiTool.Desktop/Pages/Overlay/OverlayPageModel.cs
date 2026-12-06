@@ -175,7 +175,7 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
             else controller.Edit();
         });
         MoveAllToPrimaryCommand = new RelayCommand(_ => Store.MoveAllToPrimary());
-        MoveToMonitorCommand = new RelayCommand(key => { if (key is string screen) Edit(placement => placement.Screen = screen); });
+        MoveToMonitorCommand = new RelayCommand(key => { if (key is string screen && Selected is { } placement) Store.MoveTo(placement, screen); });
         MoveAllToMonitorCommand = new RelayCommand(key => { if (key is string screen) Store.MoveAllTo(screen); });
         ResetPositionCommand = new RelayCommand(_ =>
         {

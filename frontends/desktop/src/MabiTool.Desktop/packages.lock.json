@@ -198,6 +198,12 @@
       "mabitool.contracts": {
         "type": "Project"
       },
+      "mabitool.desktop.fonts": {
+        "type": "Project",
+        "dependencies": {
+          "Avalonia": "[12.1.6, )"
+        }
+      },
       "mabitool.modulesdk": {
         "type": "Project",
         "dependencies": {

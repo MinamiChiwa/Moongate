@@ -6,6 +6,7 @@ namespace MabiTool.Desktop.Backend;
 
 // 战斗数据的显示延迟：最新捕获事件给出每次变化所含数据最新一条的抓包时点（观察单调时点，实时抓包时与本机单调时钟同一时间轴），
 // 界面每次显示新的战斗数据时记下“显示时刻 − 抓包时点”，最近 256 次滚动统计中位数与 p95，战斗中至多每 30 秒报告给后端写入诊断。
+// 同一样本另记三段：一轮读取（开始读快照到交给界面）、交给界面线程到开始刷新（界面线程忙时变长）、界面整页刷新的耗时，用来判断慢在哪一段。
 public sealed partial class LiveBackend
 {
     /// <summary>滚动统计的样本数。</summary>
@@ -20,6 +21,11 @@ public sealed partial class LiveBackend
     /// <summary>已采用、等待界面显示的抓包时点。调用方持有 gate。</summary>
     private double? displayCaptured;
     private readonly double[] latencySamples = new double[LatencyWindow];
+    private readonly double[] readSamples = new double[LatencyWindow], queueSamples = new double[LatencyWindow], applySamples = new double[LatencyWindow];
+    /// <summary>本轮战斗读取开始的时刻（Stopwatch 刻度），只由战斗读取循环写入。</summary>
+    private long roundStartedAt;
+    /// <summary>已采用、等待界面显示的样本所在一轮的读取耗时（毫秒）。调用方持有 gate。</summary>
+    private double displayRead = double.NaN;
     private int latencyCount, latencyNext;
     private long latencyTotal, latencyReported;
     private long latencyReportedAt;
@@ -50,14 +56,18 @@ public sealed partial class LiveBackend
             liveMarks.Dequeue();
             if (mark.ObservationId == workspace.Observation.Id && mark.Captured is { } value && (captured is null || value > captured)) captured = value;
         }
-        if (!simulation && captured is not null) displayCaptured = captured;
+        if (!simulation && captured is not null)
+        {
+            displayCaptured = captured;
+            displayRead = roundStartedAt == 0 ? double.NaN : Stopwatch.GetElapsedTime(roundStartedAt).TotalMilliseconds;
+        }
     }
 
     /// <summary>测试用：每个显示延迟样本（毫秒）在记下后回调一次。</summary>
     internal Action<double>? LatencyObserved { get; init; }
 
-    /// <summary>界面线程：按通知重读并显示之后记下显示延迟样本。</summary>
-    private void RecordDisplayed()
+    /// <summary>界面线程：按通知重读并显示之后记下显示延迟样本，连同排队与整页刷新的耗时（毫秒）。</summary>
+    private void RecordDisplayed(double queueMs, double applyMs)
     {
         double latency;
         lock (gate)
@@ -66,6 +76,7 @@ public sealed partial class LiveBackend
             displayCaptured = null;
             latency = MonotonicMs - captured;
             if (latency is < 0 or > MaximumLatencyMs) return;
+            readSamples[latencyNext] = displayRead; queueSamples[latencyNext] = queueMs; applySamples[latencyNext] = applyMs;
             latencySamples[latencyNext] = latency;
             latencyNext = (latencyNext + 1) % LatencyWindow;
             latencyCount = Math.Min(LatencyWindow, latencyCount + 1);
@@ -77,15 +88,24 @@ public sealed partial class LiveBackend
     /// <summary>最近窗口的显示延迟统计（样本数、累计样本数、中位数、p95、最大值）；没有样本时为空。</summary>
     internal CombatDisplayLatencyReport? DisplayLatency()
     {
-        double[] values; long total;
+        double[] values, read, queue, apply; long total;
         lock (gate)
         {
             if (latencyCount == 0) return null;
             values = latencySamples.AsSpan(0, latencyCount).ToArray(); total = latencyTotal;
+            read = readSamples.AsSpan(0, latencyCount).ToArray(); queue = queueSamples.AsSpan(0, latencyCount).ToArray(); apply = applySamples.AsSpan(0, latencyCount).ToArray();
+        }
+        static double? At(double[] source, double q)
+        {
+            var known = source.Where(double.IsFinite).Order().ToArray();
+            return known.Length == 0 ? null : Math.Round(known[Math.Min(known.Length - 1, (int)Math.Ceiling(q * known.Length) - 1)], 1);
         }
         Array.Sort(values);
-        double At(double q) => values[Math.Min(values.Length - 1, (int)Math.Ceiling(q * values.Length) - 1)];
-        return new(values.Length, (int)Math.Min(int.MaxValue, total), Math.Round(At(0.5), 1), Math.Round(At(0.95), 1), Math.Round(values[^1], 1));
+        return new(values.Length, (int)Math.Min(int.MaxValue, total), At(values, 0.5)!.Value, At(values, 0.95)!.Value, Math.Round(values[^1], 1))
+        {
+            ReadMedianMs = At(read, 0.5), ReadP95Ms = At(read, 0.95), QueueMedianMs = At(queue, 0.5), QueueP95Ms = At(queue, 0.95),
+            ApplyMedianMs = At(apply, 0.5), ApplyP95Ms = At(apply, 0.95)
+        };
     }
 
     /// <summary>

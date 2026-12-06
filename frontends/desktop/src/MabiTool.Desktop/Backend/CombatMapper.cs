@@ -672,6 +672,7 @@ public static partial class CombatMapper
     /// <summary>
     /// 明细里的“时间占比”：后端按统计范围给出的本机效果生效时长中极性为正面（buff）的项，占比 = 生效时长 ÷ 统计时长（扣除缺口时段），
     /// 按占比从高到低、未知的排在最后。开始或结束时间不可靠的效果写“未知”并在提示里写原因；极性未读取的效果不列，在说明里写出种数。
+    /// 每行另有加成（单层不需条件的修改项，随层数放大的注“（每层）”）、覆盖期间伤害与伤害占比（后端给出，为空时“未知”）。
     /// 后端没有生效时长（旧记录、未统计自身效果）时只写“未读取”，不显示 0。
     /// </summary>
     public static EffectUptimeView Uptime(CombatEffectUptimeSummary? uptime)
@@ -684,11 +685,16 @@ public static partial class CombatMapper
         {
             var name = CombatNames.Of(effect.ResolvedName, CombatNameKind.Effect, null, effect.EffectId.ToString());
             var head = name.Tip.Length > 0 ? name.Tip : name.Text;
+            var (bonus, bonusTip) = UptimeBonus(Traits(effect.Traits), head);
+            var damage = effect.DamageWhileActive is { } amount ? Number(amount.Value) : unknown;
+            var damageShare = effect.DamageShare is { } part ? UptimePercent(part) : unknown;
             if (effect.ActiveMs is not { } active)
-                return new EffectUptimeRow(effect.EffectId.ToString(), name.Text, unknown, unknown, $"{head}\n{UptimeReason(effect.Reason)}", -1);
+                return new EffectUptimeRow(effect.EffectId.ToString(), name.Text, unknown, unknown, $"{head}\n{UptimeReason(effect.Reason)}", -1)
+                    { Bonus = bonus, BonusTip = bonusTip, Damage = damage, DamageShare = damageShare };
             var share = effect.Ratio is { } ratio ? UptimePercent(ratio) : NotApplicable();
             return new EffectUptimeRow(effect.EffectId.ToString(), name.Text, share, Clock(active),
-                $"{head}\n{Pick("生效", "生效")} {Clock(active)} ÷ {Pick("统计时长", "統計時長")} {Clock(uptime.ObservedMs)}", effect.Ratio ?? 0);
+                $"{head}\n{Pick("生效", "生效")} {Clock(active)} ÷ {Pick("统计时长", "統計時長")} {Clock(uptime.ObservedMs)}", effect.Ratio ?? 0)
+                { Bonus = bonus, BonusTip = bonusTip, Damage = damage, DamageShare = damageShare };
         }).OrderByDescending(row => row.Ratio).ThenBy(row => row.Name, StringComparer.Ordinal).ToList();
         var note = Pick($"时间占比 = 生效时长 ÷ 统计时长 {Clock(uptime.ObservedMs)}；同一效果的多层、多个施放者与刷新不重复计时",
             $"時間佔比 = 生效時長 ÷ 統計時長 {Clock(uptime.ObservedMs)}；同一效果的多層、多個施放者與刷新不重複計時");
@@ -697,7 +703,23 @@ public static partial class CombatMapper
         var unclassified = uptime.Effects.Count(effect => Polarity(effect.Polarity) == EffectPolarity.Unknown);
         if (unclassified > 0)
             note += Pick($"；另有 {unclassified} 种效果的极性未读取，未列出", $"；另有 {unclassified} 種效果的極性未讀取，未列出");
+        note += Pick("。覆盖期间伤害是效果生效期间打出的伤害，不是该效果带来的增量", "。覆蓋期間傷害是效果生效期間打出的傷害，不是該效果帶來的增量")
+            + (uptime.Damage is { } total
+                ? Pick($"；伤害占比 = 覆盖期间伤害 ÷ 本机伤害合计 {Number(total.Value)}", $"；傷害佔比 = 覆蓋期間傷害 ÷ 本機傷害合計 {Number(total.Value)}")
+                : string.Empty);
         return new(rows, note, false);
+    }
+
+    // 时间占比表的“加成”：单层不需条件的修改项（显示规则同效果条目），随层数放大的以“每层”开头（列窄时省略号截掉的是末尾的数值，不是这一标注）；
+    // 没有归类来源为“未读取”，没有可写的修改项为“—”。悬停为效果名与全部修改项（需条件的注“（条件）”）。
+    private static (string Text, string Tip) UptimeBonus(EffectTraits? traits, string head)
+    {
+        if (traits is null) return (Pick("未读取", "未讀取"), $"{head}\n{Pick("归类来源未读取（旧记录、名称表读取中或表里没有该效果）", "歸類來源未讀取（舊紀錄、名稱表讀取中或表裡沒有該效果）")}");
+        var inline = CombatEffectCategories.Inline(traits);
+        var perStack = traits.ScalesWithStacks ? Pick("每层 ", "每層 ") : string.Empty;
+        var tip = string.Join("\n", new[] { head + (traits.ScalesWithStacks ? Pick("（数值为每层）", "（數值為每層）") : string.Empty) }
+            .Concat(traits.Modifiers.Select(CombatEffectCategories.Describe)));
+        return (inline.Length > 0 ? perStack + inline : "—", tip);
     }
 
     // 一位小数；不足 100% 的不进位成 100.0%。
@@ -1181,10 +1203,40 @@ public static partial class CombatMapper
                 name.Tip, Polarity(first.Polarity), stacks, remainingMs, observedAt, infinite, scope)
             {
                 Awakening = views.Select(view => view.Awakening).FirstOrDefault(value => value is not null),
-                AppliedAt = views.Max(view => view.Instance.AppliedAt), SeenAt = views.Max(view => view.LastObservedAt)
+                AppliedAt = views.Max(view => view.Instance.AppliedAt), SeenAt = views.Max(view => view.LastObservedAt),
+                Traits = Traits(views)
             };
         }).ToList();
     }
+
+    /// <summary>
+    /// 合成一行的归类：取有归类的实例，类别与元素取并集（类别按 <see cref="CombatEffectCategory.Order"/>），
+    /// 同一类别、属性、比例与条件的修改项数值按实例相加（任一实例数值为空时为空）；全部实例都没有归类时为空。
+    /// </summary>
+    private static EffectTraits? Traits(IReadOnlyList<CombatEffectView> views)
+    {
+        var known = views.Select(view => view.Traits).OfType<CombatEffectTraits>().ToList();
+        if (known.Count == 0) return null;
+        var order = CombatEffectCategory.Order;
+        int Rank(string category)
+        {
+            for (var i = 0; i < order.Count; i++) if (order[i] == category) return i;
+            return order.Count;
+        }
+        var categories = known.SelectMany(traits => traits.Categories).Distinct(StringComparer.Ordinal).OrderBy(Rank).ToList();
+        var modifiers = known.SelectMany(traits => traits.Modifiers)
+            .GroupBy(item => (item.Category, item.Key, item.Ratio, item.Conditional))
+            .Select(group => new EffectModifier(group.Key.Category, group.Key.Key,
+                group.Any(item => item.Value is null) ? null : group.Sum(item => item.Value!.Value), group.Key.Ratio, group.Key.Conditional))
+            .ToList();
+        var elements = known.SelectMany(traits => traits.Elements).Distinct(StringComparer.Ordinal).ToList();
+        return new(known.All(traits => traits.Hidden), categories, modifiers, elements) { ScalesWithStacks = known.Any(traits => traits.ScalesWithStacks) };
+    }
+
+    /// <summary>生效时长表里一种效果的归类（单层数值）；没有归类时为空。</summary>
+    private static EffectTraits? Traits(CombatEffectTraits? traits) => traits is null ? null
+        : new(traits.Hidden, traits.Categories, traits.Modifiers.Select(item => new EffectModifier(item.Category, item.Key, item.Value, item.Ratio, item.Conditional)).ToList(),
+            traits.Elements) { ScalesWithStacks = traits.ScalesWithStacks };
 
     /// <summary>
     /// 已确认移除（收到到期）而没有仍在生效的实例的效果编号与最晚的移除观测时刻；收藏浮窗据此结束换图后的推算。

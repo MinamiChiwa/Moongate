@@ -31,6 +31,36 @@ public sealed class InventoryHistoryTests
         var restart=new InventoryHistoryStore(db,"next");var stale=restart.EquipmentState()!;
         Assert.Equal([101],stale.Slots.Select(x=>x.SlotType));Assert.False(stale.Current);
     }
+    /// <summary>
+    /// 切换角色：装备栏跟随当前库存身份；新角色的登录数据里没有装备栏时给出这个角色与原因，
+    /// 不拿第一个角色的装备顶替；读到后显示新角色的，切回后显示原角色的。
+    /// </summary>
+    [Fact] public async Task EquipmentFollowsTheCurrentCharacterAndNeverShowsAnotherCharactersEquipment()
+    {
+        using var area=new Area();using var lease=area.Lease();await using var db=SqliteStore.Open(lease,[InventoryHistoryStore.Migration]);var store=new InventoryHistoryStore(db,"epoch");
+        InventoryEquipmentSlot Slot(int type,ulong sheet)=>new(type,new((ulong)type*10+sheet),new(sheet),JsonSerializer.SerializeToElement(new{SheetId=new{Id=sheet}}));
+        await store.ApplyFrameAsync(Frame(1,character:"one") with {Equipment=new(true,[Slot(101,5)],[],[],[])});
+        Assert.Equal(("one",(string?)null),(store.EquipmentState()!.Identity.CharacterId,store.EquipmentState()!.Missing));
+
+        await store.ApplyFrameAsync(Frame(2,character:"two"));
+        var unread=store.EquipmentState()!;
+        Assert.Equal(("two","inventory.equipmentNotInLogin",true),(unread.Identity.CharacterId,unread.Missing,unread.Current));
+        Assert.Empty(unread.Slots);
+
+        await store.ApplyFrameAsync(Frame(3,character:"two") with {Equipment=new(true,[Slot(102,8)],[],[],[])});
+        var read=store.EquipmentState()!;
+        Assert.Equal(("two",(string?)null),(read.Identity.CharacterId,read.Missing));Assert.Equal([102],read.Slots.Select(x=>x.SlotType));
+
+        await store.ApplyFrameAsync(Frame(4,character:"one") with {Equipment=new(true,[Slot(101,6)],[],[],[])});
+        var back=store.EquipmentState()!;
+        Assert.Equal(("one",6UL),(back.Identity.CharacterId,back.Slots.Single().TypeId!.Value.Value));
+
+        // 还没在抓包开着时登录过的角色（库存工作区不是当前）：写明需要登录，同样不顶替。
+        await store.InvalidateAsync("inventory.streamGap");
+        await store.ApplyFrameAsync(Frame(5,character:"three"));
+        await store.InvalidateAsync("inventory.streamGap");
+        Assert.Equal(("three","inventory.equipmentNotObserved",false),(store.EquipmentState()!.Identity.CharacterId,store.EquipmentState()!.Missing,store.EquipmentState()!.Current));
+    }
     /// <summary>补充上限随完整同步给出：持有量达到或超过上限时不再给出下次补充时刻（超过上限的数值照实返回），低于上限时恢复；增量帧保留上限，下一次完整同步未能判定时清空。</summary>
     [Fact] public async Task RefillStopsAtOrAboveTheCapFromTheLatestFullSync()
     {

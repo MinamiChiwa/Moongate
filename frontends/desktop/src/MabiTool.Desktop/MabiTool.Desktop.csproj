@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="../../../sdk/csharp/MabiTool.Client.csproj" />
     <ProjectReference Include="../../../../src/ModuleSdk/MabiTool.ModuleSdk.csproj" />
+    <ProjectReference Include="../MabiTool.Desktop.Fonts/MabiTool.Desktop.Fonts.csproj" />
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets/**" />

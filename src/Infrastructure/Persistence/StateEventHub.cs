@@ -25,7 +25,11 @@ public sealed record EventFilter(IReadOnlyList<string> Topics, IReadOnlyList<str
 
 public sealed record EventDelivery(ulong Sequence, string Type, string ResourceId, JsonElement Data, string Json, int Bytes, long PublishedAt);
 
-/// <summary>投影提交、快照水位和订阅登记按同一顺序执行；不等待连接写入。</summary>
+/// <summary>
+/// 投影提交、快照水位和订阅登记按同一顺序执行；不等待连接写入。持久事件的投影写库排在数据库写队列上（可能等在检查点保存之后），
+/// 只持有 <see cref="projectionGate"/>：读取投影的快照与无游标订阅同样先取它，资源快照与水位仍在同一发布顺序中；
+/// 序号、回放、订阅与临时状态只在 <see cref="gate"/> 内做内存操作，即时通知与模块快照不等写库。
+/// </summary>
 public sealed class StateEventHub(SqliteStore? store, string epoch, TimeProvider? timeProvider = null) : IBatchStateEventSink
 {
     public const int MaximumReplayEvents = 10000;
@@ -41,6 +45,8 @@ public sealed class StateEventHub(SqliteStore? store, string epoch, TimeProvider
     public static readonly TimeSpan ReplayLifetime = TimeSpan.FromMinutes(5);
     private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly SemaphoreSlim gate = new(1, 1);
+    // 先取 projectionGate 再取 gate，顺序固定。
+    private readonly SemaphoreSlim projectionGate = new(1, 1);
     private readonly EventReplayWindow replay = new(timeProvider ?? TimeProvider.System);
     private readonly HashSet<EventSubscription> subscriptions = [];
     private readonly Dictionary<(string Type, string Id), (ProjectedResource Resource, int Bytes)> volatileResources = [];
@@ -106,39 +112,16 @@ public sealed class StateEventHub(SqliteStore? store, string epoch, TimeProvider
     public async Task PublishAsync(PersistedEvent state, CancellationToken cancellationToken)
     {
         if (store is null) throw new InvalidOperationException("持久事件需要配置数据库");
-        await gate.WaitAsync(cancellationToken);
+        await projectionGate.WaitAsync(cancellationToken);
         try
         {
             var definition = ContractEvents.Definitions.SingleOrDefault(d => d.Type == state.Event.EventType);
             if (definition is null) { await store.ProjectForStreamAsync(state, cancellationToken); return; }
-            var next = checked(sequence + 1);
-            var envelope = new EventEnvelope<JsonElement>(epoch + ":" + next.ToString(CultureInfo.InvariantCulture), definition.Type, 1, definition.Module,
-                state.Event.ResourceId, state.Event.Revision, state.CreatedAt,
-                state.Event.ResourceType == "operation" ? state.Event.ResourceId : null, state.Event.Payload);
-            var json = JsonSerializer.Serialize(envelope, ContractJson.Options);
-            var delivery = new EventDelivery(next, definition.Type, state.Event.ResourceId, state.Event.Payload, json,
-                Encoding.UTF8.GetByteCount(json), clock.GetTimestamp());
             if (!await store.ProjectForStreamAsync(state, cancellationToken)) return;
-            sequence = next;
-            replay.Add(delivery);
-            foreach (var subscription in subscriptions)
-                if (subscription.Filter.Matches(delivery.Type, delivery.ResourceId) && Visible(subscription.Session, delivery.Type, delivery.Data))
-                    subscription.Enqueue(delivery);
-        }
-        finally { gate.Release(); }
-    }
-
-    public async Task PublishBatchAsync(IReadOnlyList<PersistedEvent> batch, CancellationToken cancellationToken)
-    {
-        if (store is null) throw new InvalidOperationException("持久事件需要配置数据库");
-        await gate.WaitAsync(cancellationToken);
-        try
-        {
-            var changed = await store.ProjectBatchForStreamAsync(batch, cancellationToken);
-            for (var i = 0; i < batch.Count; i++)
+            // 投影已提交：登记不再响应取消（gate 只做内存操作），否则这条事件不会再推送给在线订阅（重发时投影回执判为已处理）。
+            await gate.WaitAsync(CancellationToken.None);
+            try
             {
-                var state = batch[i];
-                if (!changed[i] || ContractEvents.Definitions.SingleOrDefault(d => d.Type == state.Event.EventType) is not { } definition) continue;
                 var next = checked(sequence + 1);
                 var envelope = new EventEnvelope<JsonElement>(epoch + ":" + next.ToString(CultureInfo.InvariantCulture), definition.Type, 1, definition.Module,
                     state.Event.ResourceId, state.Event.Revision, state.CreatedAt,
@@ -152,8 +135,42 @@ public sealed class StateEventHub(SqliteStore? store, string epoch, TimeProvider
                     if (subscription.Filter.Matches(delivery.Type, delivery.ResourceId) && Visible(subscription.Session, delivery.Type, delivery.Data))
                         subscription.Enqueue(delivery);
             }
+            finally { gate.Release(); }
         }
-        finally { gate.Release(); }
+        finally { projectionGate.Release(); }
+    }
+
+    public async Task PublishBatchAsync(IReadOnlyList<PersistedEvent> batch, CancellationToken cancellationToken)
+    {
+        if (store is null) throw new InvalidOperationException("持久事件需要配置数据库");
+        await projectionGate.WaitAsync(cancellationToken);
+        try
+        {
+            var changed = await store.ProjectBatchForStreamAsync(batch, cancellationToken);
+            await gate.WaitAsync(CancellationToken.None);
+            try
+            {
+                for (var i = 0; i < batch.Count; i++)
+                {
+                    var state = batch[i];
+                    if (!changed[i] || ContractEvents.Definitions.SingleOrDefault(d => d.Type == state.Event.EventType) is not { } definition) continue;
+                    var next = checked(sequence + 1);
+                    var envelope = new EventEnvelope<JsonElement>(epoch + ":" + next.ToString(CultureInfo.InvariantCulture), definition.Type, 1, definition.Module,
+                        state.Event.ResourceId, state.Event.Revision, state.CreatedAt,
+                        state.Event.ResourceType == "operation" ? state.Event.ResourceId : null, state.Event.Payload);
+                    var json = JsonSerializer.Serialize(envelope, ContractJson.Options);
+                    var delivery = new EventDelivery(next, definition.Type, state.Event.ResourceId, state.Event.Payload, json,
+                        Encoding.UTF8.GetByteCount(json), clock.GetTimestamp());
+                    sequence = next;
+                    replay.Add(delivery);
+                    foreach (var subscription in subscriptions)
+                        if (subscription.Filter.Matches(delivery.Type, delivery.ResourceId) && Visible(subscription.Session, delivery.Type, delivery.Data))
+                            subscription.Enqueue(delivery);
+                }
+            }
+            finally { gate.Release(); }
+        }
+        finally { projectionGate.Release(); }
     }
 
     public async Task PublishVolatileAsync(StateEvent state, DateTimeOffset occurredAt, CancellationToken ct = default)
@@ -211,40 +228,61 @@ public sealed class StateEventHub(SqliteStore? store, string epoch, TimeProvider
     public async Task<ProjectionSnapshot> SnapshotAsync(AuthSession session, EventFilter filter, CancellationToken ct = default)
     {
         filter = EventFilter.Create(filter.Topics, filter.ResourceIds);
-        await gate.WaitAsync(ct);
-        try { replay.Prune(); return Capture(session, filter); }
-        finally { gate.Release(); }
+        await projectionGate.WaitAsync(ct);
+        try
+        {
+            await gate.WaitAsync(ct);
+            try { replay.Prune(); return Capture(session, filter); }
+            finally { gate.Release(); }
+        }
+        finally { projectionGate.Release(); }
     }
 
+    /// <summary>
+    /// 模块快照：水位在 gate 内取得，模块数据在其后读取。模块数据先于其可靠事件提交（outbox 随后发布）、最新捕获先于即时通知发布，
+    /// 读到的数据不早于水位；水位之后的事件可能已含在数据里，客户端按资源修订去重。读取不占用 gate，不挡即时通知与事件发布。
+    /// </summary>
     public async Task<T> CaptureAsync<T>(AuthSession session, EventFilter filter, Func<string, string, T> capture, CancellationToken ct = default)
     {
         filter = EventFilter.Create(filter.Topics, filter.ResourceIds);
+        string cursor;
         await gate.WaitAsync(ct);
-        try { replay.Prune(); return capture(epoch, Cursor(session, filter, sequence)); }
+        try { replay.Prune(); cursor = Cursor(session, filter, sequence); }
         finally { gate.Release(); }
+        return capture(epoch, cursor);
     }
 
     public async Task<EventSubscription> SubscribeAsync(AuthSession session, EventFilter filter, string? cursor = null, CancellationToken ct = default)
     {
         filter = EventFilter.Create(filter.Topics, filter.ResourceIds);
-        await gate.WaitAsync(ct);
+        // 无游标订阅随登记捕获投影快照：与投影写库同一顺序。
+        var projection = cursor is null;
+        if (projection) await projectionGate.WaitAsync(ct);
         try
         {
-            replay.Prune();
-            if (subscriptions.Count >= MaximumConnections || subscriptions.Count(s => s.Session.ClientId == session.ClientId) >= MaximumConnectionsPerClient)
-                throw new OperationException("resource.capacityExceeded", "事件订阅数量达到上限");
-            var after = cursor is null ? sequence : ParseCursor(cursor, session, filter);
-            var subscription = new EventSubscription(this, session, filter,
-                replay.After(after, e => filter.Matches(e.Type, e.ResourceId) && Visible(session, e.Type, e.Data)));
-            subscriptions.Add(subscription);
-            try
-            {
-                if (cursor is null) subscription.InitialSnapshot = Capture(session, filter);
-                return subscription;
-            }
-            catch { subscriptions.Remove(subscription); throw; }
+            await gate.WaitAsync(ct);
+            try { return Register(session, filter, cursor); }
+            finally { Volatile.Write(ref subscriptionCount, subscriptions.Count); gate.Release(); }
         }
-        finally { Volatile.Write(ref subscriptionCount, subscriptions.Count); gate.Release(); }
+        finally { if (projection) projectionGate.Release(); }
+    }
+
+    // 调用方持有 gate（无游标时另持有 projectionGate）。
+    private EventSubscription Register(AuthSession session, EventFilter filter, string? cursor)
+    {
+        replay.Prune();
+        if (subscriptions.Count >= MaximumConnections || subscriptions.Count(s => s.Session.ClientId == session.ClientId) >= MaximumConnectionsPerClient)
+            throw new OperationException("resource.capacityExceeded", "事件订阅数量达到上限");
+        var after = cursor is null ? sequence : ParseCursor(cursor, session, filter);
+        var subscription = new EventSubscription(this, session, filter,
+            replay.After(after, e => filter.Matches(e.Type, e.ResourceId) && Visible(session, e.Type, e.Data)));
+        subscriptions.Add(subscription);
+        try
+        {
+            if (cursor is null) subscription.InitialSnapshot = Capture(session, filter);
+            return subscription;
+        }
+        catch { subscriptions.Remove(subscription); throw; }
     }
 
     internal async ValueTask RemoveAsync(EventSubscription subscription)

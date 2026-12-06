@@ -16,6 +16,7 @@ public sealed partial class CombatPage : UserControl
     {
         DamageTable.RefreshDisplay();
         HealingTable.RefreshDisplay();
+        UptimeTable.RefreshDisplay();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

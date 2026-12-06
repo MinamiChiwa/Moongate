@@ -56,6 +56,8 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         this.backend = backend;
         this.topic = topic;
         this.title = title;
+        if (widgetId == "combat.self-effects") SelfBonus = new();
+        if (widgetId == "combat.target-effects") TargetBonus = new();
         Read();
         IntentCommand = new RelayCommand(parameter =>
         {
@@ -332,20 +334,43 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         .ToList();
     // 列表全部交给元件，按元件尺寸显示能放下的部分，其余在元件内滚动。
     public IReadOnlyList<DamageRow> TopSkills => Combat.Skills;
-    // 浮窗的效果元件跟随 DPS 页对应卡片的“只显示收藏”开关（筛选已在同一份数据里套用）：顺序与页面相同，收藏在前、其余按首次出现；
-    // 推算已归零的不列。元件放不下时末行标“+N”，排在前面的收藏总是可见。
-    public IReadOnlyList<EffectRow> SelfEffects => ShownEffects(Combat.SelfEffects);
-    public IReadOnlyList<EffectRow> TargetEffects => ShownEffects(Combat.TargetEffects);
-    internal static IReadOnlyList<EffectRow> ShownEffects(IReadOnlyList<EffectRow> rows)
+    // 浮窗的效果元件在明细时与 DPS 页对应卡片相同：属于这张卡片的收藏固定排在最前（没有触发的占位，推算归零的换成占位），
+    // 其余按首次出现，“只显示收藏”打开时只列收藏；推算已归零的不列。元件放不下时末行标“+N”，排在前面的收藏总是可见。
+    public IReadOnlyList<EffectRow> SelfEffects => DetailRows(Combat.SelfFavoriteRows, Combat.SelfEffects);
+    public IReadOnlyList<EffectRow> TargetEffects => DetailRows(Combat.TargetFavoriteRows, Combat.TargetEffects);
+    internal static IReadOnlyList<EffectRow> DetailRows(IReadOnlyList<EffectRow> favorites, IReadOnlyList<EffectRow> rows)
     {
         var now = System.Diagnostics.Stopwatch.GetTimestamp();
-        return rows.Where(row => !CombatEffectOrder.Expired(row, now)).ToList();
+        var list = new List<EffectRow>(favorites.Count + rows.Count);
+        foreach (var row in favorites) list.Add(CombatEffectOrder.Expired(row, now) ? row.AsDormant() : row);
+        foreach (var row in rows) if (!row.Favorite && !CombatEffectOrder.Expired(row, now)) list.Add(row);
+        return list;
     }
-    /// <summary>“只显示收藏”打开但还没有收藏任何效果：提示去 DPS 页收藏。</summary>
-    public bool SelfFavoriteHint => CombatEffectFavorites.SelfOnly && CombatEffectFavorites.Favorites.Count == 0;
-    public bool TargetFavoriteHint => CombatEffectFavorites.TargetOnly && CombatEffectFavorites.Favorites.Count == 0;
-    public bool NoSelfEffectsShown => !SelfFavoriteHint && SelfEffects.Count == 0;
-    public bool NoTargetEffectsShown => !TargetFavoriteHint && TargetEffects.Count == 0;
+    /// <summary>
+    /// 两个效果元件与 DPS 页对应卡片共用“明细”“加成归类”视图（元件内的开关与卡片标题栏的按钮改的是同一个状态）：
+    /// 加成归类时为一竖列类别行（取不受“只显示收藏”影响的全部效果），明细时为效果行。
+    /// </summary>
+    public bool SelfDetailShown => CombatEffectFavorites.SelfDetail;
+    public bool SelfBonusShown => !CombatEffectFavorites.SelfDetail;
+    public bool TargetDetailShown => CombatEffectFavorites.TargetDetail;
+    public bool TargetBonusShown => !CombatEffectFavorites.TargetDetail;
+    /// <summary>加成归类的类别行：只为效果元件建立，数据变化时就地更新（读取属性不重算）。</summary>
+    public EffectBonusBoard? SelfBonus { get; }
+    public EffectBonusBoard? TargetBonus { get; }
+
+    // 数据或视图变化后按需重算加成归类；明细视图时不算。
+    private void SyncBonus()
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (SelfBonus is not null && SelfBonusShown) SelfBonus.Sync(CombatPageModel.Source(Combat.AllSelfEffects, Combat.SelfEffects), now);
+        if (TargetBonus is not null && TargetBonusShown) TargetBonus.Sync(CombatPageModel.Source(Combat.AllTargetEffects, Combat.TargetEffects), now);
+    }
+
+    /// <summary>明细视图下“只显示收藏”打开但这张卡片没有收藏：提示去 DPS 页收藏。</summary>
+    public bool SelfFavoriteHint => SelfDetailShown && CombatEffectFavorites.SelfOnly && Combat.SelfFavoriteRows.Count == 0;
+    public bool TargetFavoriteHint => TargetDetailShown && CombatEffectFavorites.TargetOnly && Combat.TargetFavoriteRows.Count == 0;
+    public bool NoSelfEffectsShown => SelfDetailShown && !SelfFavoriteHint && SelfEffects.Count == 0;
+    public bool NoTargetEffectsShown => TargetDetailShown && !TargetFavoriteHint && TargetEffects.Count == 0;
     public string TargetName => Combat.TargetChips.FirstOrDefault(chip => chip.Current)?.Label ?? UiText.Pick("没有目标", "沒有目標");
     // 合奏信息浮窗（原工具 InformationWindow）：房间与连接、阶段与倒计时、按组列出的成员、开始与就绪按钮；
     // 按钮转发与合奏页相同的意图，可见与可用取同一份 RoomFlow.Describe。
@@ -519,6 +544,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         {
             roomTiming = Rooms.Timing;
             roomStatus = null;
+            SyncBonus();
         }
         return changed;
     }

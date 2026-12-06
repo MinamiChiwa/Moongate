@@ -57,7 +57,7 @@ Moongate 以 [MIT 许可](LICENSE)发布。本文件列出 Moongate 移植或并
 
 | 资源 | 许可 |
 |---|---|
-| Noto Sans SC、Noto Sans TC（子集化） | SIL Open Font License 1.1，原文见 `frontends/desktop/src/MabiTool.Desktop/Assets/Fonts/OFL.txt` |
+| Noto Sans SC、Noto Sans TC（子集化） | SIL Open Font License 1.1，原文见 `frontends/desktop/src/MabiTool.Desktop.Fonts/Fonts/OFL.txt` |
 
 ## 游戏命令行工具
 

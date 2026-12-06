@@ -131,7 +131,9 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         var sha256 = await source.FetchChecksumAsync(candidate, token).ConfigureAwait(false);
         var version = candidate.Version;
         // 清单可选：缺失、无效，或与 .sha256、API 报告的长度不一致时按完整包处理。
-        var manifestBytes = await source.FetchManifestAsync(candidate, token).ConfigureAwait(false);
+        // 国内源索引记录了清单哈希且本机已保存同一哈希的清单时直接复用：未升级时每次检查不再重复下载清单。
+        var manifestBytes = await IndexedManifestAsync(current, candidate, token).ConfigureAwait(false)
+            ?? await source.FetchManifestAsync(candidate, token).ConfigureAwait(false);
         UpdateManifest? manifest = null;
         if (manifestBytes is not null)
         {
@@ -160,6 +162,18 @@ internal sealed class PortableUpdateService(PortableInstallation? installation, 
         // 不能分段时下载方式已知（完整包）；能分段时大小待后台比对后给出，此前不写大小。
         return new(true, plan.DisplayVersion, plan.Sha256, plan.PlanId, plan.ExpiresAt, candidate.Source, plan.AssetLength,
             plan.Ranges is null ? "full" : null, plan.Ranges is null ? plan.AssetLength : null);
+    }
+
+    /// <summary>本机已保存、且长度与 SHA-256 等于国内源签名索引记录的清单；索引没有记录或本机没有时为空。</summary>
+    private static async Task<byte[]?> IndexedManifestAsync(PortableInstallation current, ReleaseCandidate candidate, CancellationToken token)
+    {
+        if (candidate.Mirror is not { } mirror || !mirror.Files.TryGetValue(candidate.ManifestName, out var indexed)) return null;
+        try
+        {
+            var bytes = await UpdatePlanStore.ReadManifestAsync(current.ToolRoot, indexed.Sha256.ToLowerInvariant(), token).ConfigureAwait(false);
+            return bytes is not null && mirror.Matches(candidate.ManifestName, bytes) ? bytes : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>

@@ -1,6 +1,7 @@
 """Bounded user-goal controller; IO owns reads and actual input, never apply."""
 import copy,json,math,time,traceback
 import inspect
+from mabitool_color._vendor.platform_win import Interrupted
 import numpy as np
 from mabitool_color._vendor.native_input_response import InputGeometry,replay_native_route
 from mabitool_color._vendor.native_palette_search import PoseGrid
@@ -425,9 +426,10 @@ def run_goal_loop(io,session,settings,rules,*,engineering_deadline,clock=time.mo
             result.update(stop_reason=exc.stop_reason,session_stop_reason=exc.stop_reason,
                 session_stop_classification=exc.classification,session_diagnostic=copy.deepcopy(exc.diagnostic),
                 error=type(exc).__name__+': '+str(exc))
-        except InterruptedError as exc:
-            recovery['blocked']='InterruptedError: '+str(exc);invalidate_current()
+        except (InterruptedError,Interrupted) as exc:
+            recovery['blocked']=type(exc).__name__+': '+str(exc);invalidate_current()
             result.update(stop_reason='interrupted',error=str(exc))
+            if isinstance(exc,Interrupted):result['interrupted_by']=exc.reason
         except (TimeoutError,GoalStop) as exc:
             recovery['blocked']=type(exc).__name__+': '+str(exc);invalidate_current()
         except Exception as exc:
@@ -1670,8 +1672,10 @@ def run_goal_loop(io,session,settings,rules,*,engineering_deadline,clock=time.mo
             if best_observed is not None and (current is None or not retained_not_worse(
                     current['checkpoint']['client_hex'],best_observed['checkpoint']['client_hex'])):
                 recover_best_failure(reason)
-    except InterruptedError as exc:
+    except (InterruptedError,Interrupted) as exc:
+        # 宿主端口的中断（失焦、窗口变化、停止）与停止键同样按中断结束，原因随结果交给服务层。
         invalidate_current();result.update(stop_reason='interrupted',error=str(exc))
+        if isinstance(exc,Interrupted):result['interrupted_by']=exc.reason
         if getattr(exc,'recoverable',False):recover_best_failure('capture_interrupted')
     except TimeoutError as exc:
         invalidate_current();result.update(stop_reason='insufficient_time',error=str(exc))
@@ -1685,8 +1689,9 @@ def run_goal_loop(io,session,settings,rules,*,engineering_deadline,clock=time.mo
         if isinstance(exc,(VisualNotReady,OSError,RuntimeError)):recover_best_failure('recoverable_observation')
     except Exception as exc:
         invalidate_current()
+        from mabitool_color._vendor.run_stop import exception_detail
         result.update(stop_reason='internal_error',error=type(exc).__name__+': '+str(exc),
-                      error_traceback=traceback.format_exc())
+                      stop_detail=exception_detail(exc),error_traceback=traceback.format_exc())
     finally:
         if retry_requested is not None:io.retry_check=previous_retry_check
         try:io.release()

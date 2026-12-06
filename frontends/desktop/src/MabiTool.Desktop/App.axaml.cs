@@ -97,7 +97,7 @@ public sealed class App : Application
     /// </summary>
     private static IDesktopBackend CreateBackend(IReadOnlyList<string> args)
     {
-        if (args.Contains("--sample")) return new SampleBackend();
+        if (args.Contains("--sample")) return new SampleBackend { ShowUptime = true };
         var index = args.ToList().IndexOf("--instance");
         var path = index >= 0 && index + 1 < args.Count ? args[index + 1] : LiveBackend.DefaultDiscoveryPath;
         return new LiveBackend(path, action => Dispatcher.UIThread.Post(action));

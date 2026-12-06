@@ -36,6 +36,20 @@
                             HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" />
       </Panel>
     </DataTemplate>
+    <!-- 加成归类的一行：类别名定宽、合计数值在行内截断、个数靠右；底色为浮窗配色的效果极性色，没有效果的行为轨道底色与淡色“—”。
+         悬停列出各效果与修改项（元件解锁或编辑时可见，打开时生成）。 -->
+    <DataTemplate x:Key="EffectBonusCell" DataType="combat:EffectBonusRow">
+      <Border Classes="bonuscell" Classes.positive="{Binding IsPositive}" Classes.negative="{Binding IsNegative}" Classes.mixed="{Binding IsMixed}"
+              Margin="0,0,0,1" ClipToBounds="True" combat:LazyTip.Source="{Binding}">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Right" FontSize="11" Margin="4,0,0,0" Opacity="0.85" VerticalAlignment="Center" Text="{Binding CountText}" />
+          <TextBlock DockPanel.Dock="Left" Width="52" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                     Text="{Binding Label}" />
+          <TextBlock FontSize="11" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Value}"
+                     Classes.empty="{Binding Empty}" />
+        </DockPanel>
+      </Border>
+    </DataTemplate>
   </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="TextBlock.dim">
@@ -64,6 +78,30 @@
     <Style Selector="combat|EffectOverflowPanel">
       <Setter Property="IndicatorForeground" Value="{DynamicResource OverlayEffectTextBrush}" />
       <Setter Property="IndicatorBackground" Value="{DynamicResource OverlayEffectOverflowBrush}" />
+    </Style>
+    <!-- 加成归类里没有效果的类别行放不下时不计入“+N”；放不下的行由面板以零尺寸排布，行框裁切使它不画出文字。 -->
+    <Style Selector="ItemsControl.bonus > ContentPresenter">
+      <Setter Property="combat:EffectOverflowPanel.Uncounted" Value="{ReflectionBinding Empty}" />
+    </Style>
+    <Style Selector="Border.bonuscell">
+      <Setter Property="Background" Value="{DynamicResource OverlayEffectTrackBrush}" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="6,0" />
+      <Setter Property="Height" Value="19" />
+      <Setter Property="TextElement.Foreground" Value="{DynamicResource OverlayEffectTextBrush}" />
+    </Style>
+    <Style Selector="Border.bonuscell.mixed">
+      <Setter Property="Background" Value="{DynamicResource OverlayEffectOtherBrush}" />
+    </Style>
+    <Style Selector="Border.bonuscell.positive">
+      <Setter Property="Background" Value="{DynamicResource OverlayEffectPositiveBrush}" />
+    </Style>
+    <Style Selector="Border.bonuscell.negative">
+      <Setter Property="Background" Value="{DynamicResource OverlayEffectNegativeBrush}" />
+    </Style>
+    <Style Selector="Border.bonuscell TextBlock.empty">
+      <Setter Property="Foreground" Value="{DynamicResource OverlayEffectMutedBrush}" />
+      <Setter Property="FontWeight" Value="Normal" />
     </Style>
     <Style Selector="overlay|FavoriteBoardView">
       <Setter Property="Positive" Value="{DynamicResource OverlayEffectPositiveBrush}" />
@@ -144,7 +182,7 @@
           <TextBlock x:Name="RoomScoreProgressText" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding RoomScoreProgressText}" />
         </StackPanel>
       </StackPanel>
-      <ScrollViewer x:Name="RoomMemberScroller" Grid.Row="4" Margin="0,4,0,0" VerticalScrollBarVisibility="Auto"
+      <ScrollViewer x:Name="RoomMemberScroller" Grid.Row="4" Margin="0,4,0,0" controls:WholeLines.IsEnabled="True" VerticalScrollBarVisibility="Auto"
                     HorizontalScrollBarVisibility="Disabled">
         <ItemsControl x:Name="RoomGroupList" controls:StableItems.Source="{Binding RoomGroups}">
           <ItemsControl.ItemTemplate>
@@ -233,7 +271,7 @@
           </Button>
         </Grid>
       </Panel>
-      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer controls:WholeLines.IsEnabled="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Spacing="2">
           <TextBlock Classes="dim" FontSize="10" Text="{Binding Color.OverlayCaption}" />
           <ItemsControl controls:StableItems.Source="{Binding Color.OverlayRows}">
@@ -301,7 +339,8 @@
       <controls:ExpandPanel x:Name="DpsHealthExpander" DockPanel.Dock="Bottom" IsExpanded="{Binding HealthExpanded, Mode=OneWay}">
         <combat:TargetHealthPanel x:Name="DpsHealth" Classes="overlay" Margin="0,6,0,0" DataContext="{Binding HealthShown}" />
       </controls:ExpandPanel>
-      <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+      <!-- 其余指标：元件越高显示越多，放不下的行整行不显示，不露出半截文字。 -->
+      <ScrollViewer controls:WholeLines.IsEnabled="True" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
           <ItemsControl controls:StableItems.Source="{Binding OtherKpis}">
             <ItemsControl.ItemTemplate>
@@ -335,7 +374,7 @@
         <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{DynamicResource O.Healing}" />
       </DockPanel>
       <TextBlock DockPanel.Dock="Top" Classes="dim" TextWrapping="Wrap" Text="{DynamicResource O.NoHealing}" IsVisible="{Binding !HealingAvailable}" />
-      <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HealingAvailable}">
+      <ScrollViewer controls:WholeLines.IsEnabled="True" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HealingAvailable}">
       <StackPanel>
         <TextBlock FontSize="30" FontWeight="Black" TextTrimming="CharacterEllipsis">
           <Run Text="HPS " FontSize="13" /><Run Text="{Binding HealingHps}" />
@@ -377,7 +416,7 @@
         <TextBlock x:Name="DungeonIdleText" FontSize="15" FontWeight="Bold" TextTrimming="CharacterEllipsis" Text="{Binding DungeonIdle}" />
         <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding DungeonLastRun}" IsVisible="{Binding HasDungeonLastRun}" />
       </StackPanel>
-      <ScrollViewer Margin="0,4,0,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer Margin="0,4,0,0" controls:WholeLines.IsEnabled="True" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
         <ItemsControl x:Name="DungeonFinishedList" controls:StableItems.Source="{Binding DungeonFinished}">
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="combat:DungeonLine">
@@ -400,7 +439,7 @@
         <Button x:Name="MeasureCancelButton" Classes="stop" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="{DynamicResource C.Cancel}"
                 Command="{Binding IntentCommand}" CommandParameter="combat.measure.cancel" IsVisible="{Binding !MeasureIdle}" />
       </Grid>
-      <ScrollViewer VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer controls:WholeLines.IsEnabled="True" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
           <StackPanel IsVisible="{Binding MeasureIdle}">
             <TextBlock FontWeight="Bold" TextTrimming="CharacterEllipsis" Text="{Binding MeasureSettings}" />
@@ -444,7 +483,7 @@
     <DockPanel IsVisible="{Binding IsSkills}">
       <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="0,0,0,4" TextTrimming="CharacterEllipsis" Text="{DynamicResource O.Skills}" />
       <TextBlock DockPanel.Dock="Top" Classes="dim" Text="{DynamicResource C.Empty}" IsVisible="{Binding NoSkills}" />
-      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer controls:WholeLines.IsEnabled="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <ItemsControl controls:StableItems.Source="{Binding TopSkills}">
           <ItemsControl.ItemTemplate>
             <DataTemplate DataType="combat:DamageRow">
@@ -458,26 +497,48 @@
       </ScrollViewer>
     </DockPanel>
 
-    <!-- 效果列：跟随 DPS 页对应卡片的“只显示收藏”，单列紧凑行，收藏在前；放不下时末行标“+N”（上锁时不能滚动，收藏总是可见）。 -->
+    <!--
+      效果列：与 DPS 页对应卡片共用“明细／加成归类”视图，切换按钮在元件右上角的悬停按钮行里（OverlayCanvas），光标移开时与其他按钮一起隐藏。
+      加成归类时为一竖列类别行（固定 13 类在前，“其他”“未读取”有内容时追加），放不下时末行标“+N”；
+      明细时跟随“只显示收藏”，单列紧凑行，收藏固定在前、没触发的占位，放不下时末行标“+N”（上锁时不能滚动，排在前面的总是可见）。
+    -->
     <DockPanel IsVisible="{Binding IsSelfEffects}">
       <TextBlock DockPanel.Dock="Top" Classes="dim" TextWrapping="Wrap" Text="{DynamicResource O.FavoriteEffectsHint}" IsVisible="{Binding SelfFavoriteHint}" />
       <TextBlock DockPanel.Dock="Top" Classes="dim" Text="{DynamicResource O.NoEffects}" IsVisible="{Binding NoSelfEffectsShown}" />
-      <ItemsControl Classes="self" controls:StableItems.Source="{Binding SelfEffects}" ItemTemplate="{StaticResource EffectIcon}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate><combat:EffectOverflowPanel /></ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-      </ItemsControl>
+      <Panel>
+        <ItemsControl Classes="self" controls:StableItems.Source="{Binding SelfEffects}" ItemTemplate="{StaticResource EffectIcon}"
+                      IsVisible="{Binding SelfDetailShown}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><combat:EffectOverflowPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+        </ItemsControl>
+        <ItemsControl x:Name="SelfBonusRows" Classes="bonus" ItemsSource="{Binding SelfBonus.Rows, FallbackValue={x:Null}}" ItemTemplate="{StaticResource EffectBonusCell}"
+                      IsVisible="{Binding SelfBonusShown}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><combat:EffectOverflowPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+        </ItemsControl>
+      </Panel>
     </DockPanel>
 
     <DockPanel IsVisible="{Binding IsTargetEffects}">
       <TextBlock DockPanel.Dock="Top" FontWeight="Bold" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" Text="{Binding TargetName}" />
       <TextBlock DockPanel.Dock="Top" Classes="dim" TextWrapping="Wrap" Text="{DynamicResource O.FavoriteEffectsHint}" IsVisible="{Binding TargetFavoriteHint}" />
       <TextBlock DockPanel.Dock="Top" Classes="dim" Text="{DynamicResource O.NoEffects}" IsVisible="{Binding NoTargetEffectsShown}" />
-      <ItemsControl Classes="target" controls:StableItems.Source="{Binding TargetEffects}" ItemTemplate="{StaticResource EffectIcon}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate><combat:EffectOverflowPanel /></ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-      </ItemsControl>
+      <Panel>
+        <ItemsControl Classes="target" controls:StableItems.Source="{Binding TargetEffects}" ItemTemplate="{StaticResource EffectIcon}"
+                      IsVisible="{Binding TargetDetailShown}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><combat:EffectOverflowPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+        </ItemsControl>
+        <ItemsControl x:Name="TargetBonusRows" Classes="bonus" ItemsSource="{Binding TargetBonus.Rows, FallbackValue={x:Null}}" ItemTemplate="{StaticResource EffectBonusCell}"
+                      IsVisible="{Binding TargetBonusShown}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><combat:EffectOverflowPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+        </ItemsControl>
+      </Panel>
     </DockPanel>
 
     <!-- 收藏浮窗：只列为它勾选的收藏项（不受“只显示收藏”影响），没出现的项变暗常驻；解锁时按住一项拖动排序。 -->

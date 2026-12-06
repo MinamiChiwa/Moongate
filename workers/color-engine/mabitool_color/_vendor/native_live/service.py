@@ -1,7 +1,7 @@
 """Selected-window native acquisition and controller service; never confirms dye."""
 import copy,ctypes,json,time,traceback,sys
 from pathlib import Path
-from mabitool_color._vendor.platform_win import u
+from mabitool_color._vendor.platform_win import u,Interrupted
 from mabitool_color._vendor.window_target import resolve_target
 from mabitool_color._vendor.vision import configure_ocr
 from mabitool_color._vendor.native_palette_scoring import load_session
@@ -18,6 +18,7 @@ from .controller import run_goal_loop
 from .time_policy import SESSION_MAX_SECONDS
 from mabitool_color._vendor.dye_regions import session_region_count,bind_region_rules
 from mabitool_color._vendor.process_access import ProcessReadDenied
+from mabitool_color._vendor.run_stop import exception_detail
 from .build_adapters import require_input_capability,enable_known_validation_input,KR_ADAPTER,JP_ADAPTER
 
 
@@ -95,6 +96,9 @@ def unavailable_reason(error):
     if any(s in message for s in ('Input ','input backend','Input backend','mouse getter','Input assistant')):return 'input_backend'
     if any(s in message for s in ('Process ended','Process changed','process identity','Process identity')):return 'process_changed'
     return 'preparation'
+
+
+PORT_INTERRUPTIONS={'focus_lost':'focus_lost','binding_changed':'window_changed','user_stop':'user_stop','deadline_exceeded':'deadline_exceeded'}
 
 
 def baseline_failure(baseline):
@@ -242,13 +246,15 @@ def run_native_search(owner,rules,*,mode='search',target=None,activate=False,ser
                 options['timer_grace_baseline']=baseline
             result.update(run_goal_loop(adapter,session,settings,rules,
                 engineering_deadline=baseline['session_deadline_monotonic'],event=event,**options))
-    except InterruptedError as exc:result.update(stop_reason='interrupted',error=str(exc))
+    except (InterruptedError,Interrupted) as exc:
+        result.update(stop_reason='interrupted',error=str(exc))
+        if isinstance(exc,Interrupted):result['interrupted_by']=exc.reason
     except (ValueError,OSError,RuntimeError) as exc:
         result.update(stop_reason='no_available_regions' if result.get('stop_reason')=='no_available_regions' else 'unavailable',error=type(exc).__name__+': '+str(exc),
             unavailable_reason=unavailable_reason(exc))
         if isinstance(exc,ProcessReadDenied):result['process_access']=exc.diagnostic
     except Exception as exc:result.update(stop_reason='internal_error',error=type(exc).__name__+': '+str(exc),
-                                         stop_detail='exception.'+type(exc).__name__[:50],
+                                         stop_detail=exception_detail(exc),
                                          error_traceback=traceback.format_exc())
     finally:
         if adapter is not None:
@@ -259,7 +265,8 @@ def run_native_search(owner,rules,*,mode='search',target=None,activate=False,ser
     if result['stop_reason']=='interrupted':
         from mabitool_color._vendor.run_stop import interruption_reason,stop_diagnostic
         result['stop_diagnostic']=stop_diagnostic(owner.stop)
-        result['interruption_reason']=interruption_reason(result.get('error',''),result['stop_diagnostic'])
+        # 宿主端口报告的中断（失焦、窗口变化、停止、操作时限）带有原因，优先于按错误文字与停止来源推断。
+        result['interruption_reason']=PORT_INTERRUPTIONS.get(result.get('interrupted_by')) or interruption_reason(result.get('error',''),result['stop_diagnostic'])
     values=[v for v in result['actual_deltas'] if v is not None]
     result.update(maximum=max(values) if values else None,average=sum(values)/len(values) if values else None,
         outcome='matched' if result['accepted'] else 'compromise' if (result['stop_reason'] in ('compromise_observed','user_candidate_observed')

@@ -51,7 +51,9 @@ public sealed class ColorWorkerSession : IAsyncDisposable
             Arguments = ["-u", "-B", "-s", "-m", options.EntryModule, .. options.Arguments],
             EnvironmentVariables = environment, StartupTimeout = options.StartupTimeout,
             HeartbeatInterval = options.HeartbeatInterval, HeartbeatTimeout = options.HeartbeatTimeout,
-            CancellationGrace = options.CancellationGrace, InactiveRequestCode = "color.runInactive"
+            CancellationGrace = options.CancellationGrace, InactiveRequestCode = "color.runInactive",
+            // 宿主写库期间到达的事件在此排队（约 20 条/秒）；数据库写队列被其他模块短暂占用时不因队列满而结束本局。
+            EventQueueCapacity = 1024
         };
         return new(await WorkerSession.StartAsync(process, cleanup, token).ConfigureAwait(false));
     }

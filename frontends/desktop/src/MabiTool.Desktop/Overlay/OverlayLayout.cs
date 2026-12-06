@@ -6,7 +6,7 @@ namespace MabiTool.Desktop.Overlay;
 
 /// <summary>
 /// 一个元件在版面上的摆放。X、Y 是元件在所在显示器工作区剩余空间里的比例（0 贴左或上，1 贴右或下），
-/// 所以换分辨率后仍贴着原来的边；<see cref="Screen"/> 记住所在的显示器（范围与缩放比例）；Scale 是缩放倍率；
+/// 所以换分辨率后仍贴着原来的边，拖出边缘的距离另记在 <see cref="OverhangX"/>、<see cref="OverhangY"/>；<see cref="Screen"/> 记住所在的显示器（范围与缩放比例）；Scale 是缩放倍率；
 /// Width、Height 是元件外框在缩放前的尺寸（逻辑像素）。
 /// </summary>
 public sealed class WidgetPlacement
@@ -48,6 +48,19 @@ public sealed class WidgetPlacement
     public string WidgetId { get; set; } = string.Empty;
     public double X { get; set; }
     public double Y { get; set; }
+
+    /// <summary>
+    /// 元件拖出所在显示器工作区边距的距离（那块显示器的逻辑像素）：负值伸出左边或上边（比例为 0），正值伸出右边或下边（比例为 1），
+    /// 0 表示在工作区内。拖动越过边缘超过 <see cref="OverlayCanvas.EdgeRelease"/> 后才会出现（<see cref="OverlayCanvas.PlaceAlong"/>），
+    /// 换分辨率后元件仍贴着同一条边、伸出同样的距离。只在不为 0 时写出，旧版面文件没有这两个字段即在工作区内。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double OverhangX { get; set; }
+
+    /// <inheritdoc cref="OverhangX"/>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double OverhangY { get; set; }
+
     public double Scale { get; set; } = 1;
     private double? background, content;
 
@@ -124,6 +137,8 @@ public sealed class WidgetPlacement
     {
         X = double.IsFinite(X) ? Math.Clamp(X, 0, 1) : 0;
         Y = double.IsFinite(Y) ? Math.Clamp(Y, 0, 1) : 0;
+        OverhangX = double.IsFinite(OverhangX) ? Math.Clamp(OverhangX, -MaximumSide, MaximumSide) : 0;
+        OverhangY = double.IsFinite(OverhangY) ? Math.Clamp(OverhangY, -MaximumSide, MaximumSide) : 0;
         Scale = double.IsFinite(Scale) ? Math.Clamp(Scale, MinimumScale, MaximumScale) : 1;
         BackgroundOpacity = double.IsFinite(BackgroundOpacity) ? Math.Clamp(BackgroundOpacity, MinimumBackgroundOpacity, 1) : 1;
         ContentOpacity = double.IsFinite(ContentOpacity) ? Math.Clamp(ContentOpacity, MinimumContentOpacity, 1) : 1;
@@ -393,35 +408,36 @@ public sealed class OverlayLayoutStore
     /// <summary>拖动过程中的位置变化：通知各浮窗重排，不保存（松开时 <see cref="Commit"/>）。</summary>
     public void NotifyMoved() => Moved?.Invoke(this, EventArgs.Empty);
 
-    /// <summary>当前版面的元件全部改属主显示器，比例位置不变（找回在别的显示器上看不见的元件）。</summary>
+    /// <summary>当前版面的元件全部改属主显示器，比例位置不变，拖出屏幕的部分收回工作区内（找回在别的显示器上或拖出屏幕而看不见的元件）。</summary>
     public void MoveAllToPrimary()
     {
-        foreach (var widget in Active.Widgets) widget.Screen = null;
+        foreach (var widget in Active.Widgets) (widget.Screen, widget.OverhangX, widget.OverhangY) = (null, 0, 0);
         Commit();
     }
 
     /// <summary>
-    /// 元件改属另一块显示器（<see cref="ScreenInfo.Key"/>）并保存：比例位置不变，所以落在那块显示器工作区里的同一相对位置、总在可见范围内。
+    /// 元件改属另一块显示器（<see cref="ScreenInfo.Key"/>）并保存：比例位置不变、拖出屏幕的部分收回，所以落在那块显示器工作区里的同一相对位置、总在可见范围内。
     /// 不需要拖动跨过显示器边界，远程桌面一次只显示一块屏幕时也能换屏。
     /// </summary>
     public void MoveTo(WidgetPlacement placement, string screenKey)
     {
-        placement.Screen = screenKey;
+        (placement.Screen, placement.OverhangX, placement.OverhangY) = (screenKey, 0, 0);
         Commit();
     }
 
-    /// <summary>当前版面的元件全部改属同一块显示器，比例位置不变。</summary>
+    /// <summary>当前版面的元件全部改属同一块显示器，比例位置不变，拖出屏幕的部分收回工作区内。</summary>
     public void MoveAllTo(string screenKey)
     {
-        foreach (var widget in Active.Widgets) widget.Screen = screenKey;
+        foreach (var widget in Active.Widgets) (widget.Screen, widget.OverhangX, widget.OverhangY) = (screenKey, 0, 0);
         Commit();
     }
 
-    /// <summary>元件回到内建版面里同一元件的位置（没有时为主显示器正中），尺寸、缩放与外观不变。</summary>
+    /// <summary>元件回到内建版面里同一元件的位置（没有时为主显示器正中，都在工作区内），尺寸、缩放与外观不变。</summary>
     public void ResetPosition(WidgetPlacement placement)
     {
         var fallback = Defaults().SelectMany(layout => layout.Widgets).FirstOrDefault(widget => widget.WidgetId == placement.WidgetId);
         (placement.X, placement.Y, placement.Screen) = (fallback?.X ?? 0.5, fallback?.Y ?? 0.5, null);
+        (placement.OverhangX, placement.OverhangY) = (0, 0);
         Commit();
     }
 

@@ -55,7 +55,7 @@ public static class OverlayDragTrace
         text.Append("== ").Append(DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture))
             .Append(resize ? " resize " : " drag ").Append(placement.WidgetId)
             .Append(" from screen=").Append(placement.Screen ?? "(primary)")
-            .Append(" x=").Append(F(placement.X)).Append(" y=").Append(F(placement.Y))
+            .Append(" x=").Append(F(placement.X)).Append(" y=").Append(F(placement.Y)).Append(Overhang(placement))
             .Append(" pressed=").Append(F(origin.X)).Append(',').Append(F(origin.Y)).AppendLine();
         text.Append("canvas own=").Append(canvas.OwnMonitorKey ?? "(all)");
         if (canvas.Area is { } area)
@@ -115,7 +115,8 @@ public static class OverlayDragTrace
         text.Append('+').Append(clock.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)).Append("ms end ").Append(reason);
         if (placement is not null)
             text.Append(" screen=").Append(placement.Screen ?? "(primary)").Append(" x=").Append(F(placement.X)).Append(" y=").Append(F(placement.Y))
-                .Append(" width=").Append(placement.Width is { } w ? F(w) : "-").Append(" height=").Append(placement.Height is { } h ? F(h) : "-");
+                .Append(" width=").Append(placement.Width is { } w ? F(w) : "-").Append(" height=").Append(placement.Height is { } h ? F(h) : "-")
+                .Append(Overhang(placement));
         if (samples >= MaxSamples) text.Append(" (samples truncated)");
         text.AppendLine().AppendLine();
         Write(text.ToString());
@@ -145,6 +146,10 @@ public static class OverlayDragTrace
     }
 
     private static string F(double value) => Math.Round(value, 3).ToString(CultureInfo.InvariantCulture);
+
+    // 拖出屏幕边缘的距离，只在不为 0 时写出。
+    private static string Overhang(WidgetPlacement placement) => placement is { OverhangX: 0, OverhangY: 0 }
+        ? string.Empty : $" overhang={F(placement.OverhangX)},{F(placement.OverhangY)}";
 
     private static string Rect(PixelRect rect) => string.Create(CultureInfo.InvariantCulture, $"{rect.X},{rect.Y} {rect.Width}x{rect.Height}");
 

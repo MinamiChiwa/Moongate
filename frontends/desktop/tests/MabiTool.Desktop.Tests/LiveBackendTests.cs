@@ -104,7 +104,8 @@ public sealed class LiveBackendTests
                 && snapshot.Kpis.Any(tile => tile.Primary && tile.Value != "—"), "开始观测后出现技能统计与可读的 DPS");
             var combat = backend.GetCombat();
             Assert.DoesNotContain(combat.Kpis, tile => tile.Primary && tile.Value == "—");
-            Assert.Equal(4, combat.Coverage.Count);
+            // 覆盖率由后台读取，快照先交给界面，读到后随后更新。
+            await Until(() => backend.GetCombat().Coverage.Count == 4, "随后读到效果覆盖率");
 
             // 真实契约数据下页面照常排版，并随后端状态刷新。
             var window = LayoutProbe.Open(backend, 1280, 860, "combat-observation");

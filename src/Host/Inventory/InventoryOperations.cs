@@ -40,6 +40,27 @@ public sealed class InventoryOperations(OperationStore operations, InventoryHist
     }
     /// <summary>常驻库存同步失败后的重试间隔。</summary>
     internal static TimeSpan ResidentRetry { get; set; } = TimeSpan.FromSeconds(10);
+    /// <summary>任务收尾写库遇到维护（自动备份、更新）时等待维护结束的上限与轮询间隔。</summary>
+    internal static TimeSpan MaintenanceWait { get; set; } = TimeSpan.FromMinutes(20);
+    internal static TimeSpan MaintenancePoll { get; set; } = TimeSpan.FromSeconds(1);
+    private readonly CancellationTokenSource stopping = new();
+
+    /// <summary>
+    /// 收尾写入遇到维护（数据库拒绝写入，<c>update.maintenanceActive</c>）时等维护结束再重试，至多 <see cref="MaintenanceWait"/>；宿主停止时放弃。
+    /// 维护是预期中的暂时状态，不按持久化故障停止受理：自动备份的维护会取消常驻库存同步，若收尾写库被拒即停止受理，
+    /// 常驻同步就不再重建，背包与装备停在维护前的状态。等待期间任务仍在任务表里，常驻同步不会另开一个。
+    /// </summary>
+    private async Task<T> AfterMaintenanceAsync<T>(Func<Task<T>> write)
+    {
+        var started = clock.GetTimestamp();
+        while (true)
+        {
+            try { return await write(); }
+            catch (ActivityBarrierException error) when (error.Code == "update.maintenanceActive" && !stopping.IsCancellationRequested &&
+                                                         clock.GetElapsedTime(started) < MaintenanceWait)
+            { await Task.Delay(MaintenancePoll, clock, stopping.Token); }
+        }
+    }
     private long residentRetryAt;
     private sealed record PreviewReceipt(string Owner, string Key, string Hash, InventoryImportPreview Preview);
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -334,7 +355,7 @@ public sealed class InventoryOperations(OperationStore operations, InventoryHist
         {
             try
             {
-                if (job.Kind == "inventory.observe") await history.InvalidateAsync("inventory.observationStopped");
+                if (job.Kind == "inventory.observe") await AfterMaintenanceAsync(async () => { await history.InvalidateAsync("inventory.observationStopped"); return true; });
             }
             finally
             {
@@ -351,7 +372,7 @@ public sealed class InventoryOperations(OperationStore operations, InventoryHist
         }
         try
         {
-            if (!await operations.FinishInventoryAsync(job.Id, result, problem, interrupted, cancelled) && export is not null)
+            if (!await AfterMaintenanceAsync(() => operations.FinishInventoryAsync(job.Id, result, problem, interrupted, cancelled)) && export is not null)
                 await files.DiscardExportAsync(export);
         }
         catch (Exception error) { accepting = false; failure ??= error; }
@@ -491,7 +512,7 @@ public sealed class InventoryOperations(OperationStore operations, InventoryHist
     public override async Task StopAsync(CancellationToken ct)
     {
         await admission.WaitAsync(ct);
-        try { accepting = false; foreach (var job in jobs.Values) job.Cancel(); }
+        try { accepting = false; stopping.Cancel(); foreach (var job in jobs.Values) job.Cancel(); }
         finally { admission.Release(); }
         await Task.WhenAll(jobs.Values.Select(job => job.Done.Task)).WaitAsync(ct);
         await base.StopAsync(ct);

@@ -44,3 +44,14 @@ def interruption_reason(error,diagnostic):
             'native_f9_poll':'stop_key_detected','screenshot_f9_poll':'stop_key_detected',
             'unattributed_stop_flag':'stop_signal_unknown'
             }.get(source,'unknown_interruption')
+
+
+def exception_detail(exc):
+    """内部异常的原因码：异常类型与出错位置（最内层工具源码的模块名与行号），供诊断定位；不含路径与异常原文。"""
+    import os,traceback
+    from pathlib import Path
+    name=type(exc).__name__[:24]
+    frames=[row for row in traceback.extract_tb(exc.__traceback__) if 'mabitool_color' in Path(row.filename).parts]
+    if not frames:return 'exception.'+name
+    module=os.path.splitext(os.path.basename(frames[-1].filename))[0][:20]
+    return 'exception.%s.%s.%d'%(name,module,frames[-1].lineno or 0)

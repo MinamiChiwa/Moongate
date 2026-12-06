@@ -6,11 +6,13 @@ namespace MabiTool.Observation.Worker;
 /// <summary>
 /// Worker 到宿主的库存帧队列。超出容量时清空并以 inventory.transportCapacity 使当前代次失效，宿主需等下一份完整库存（下次登录数据）。
 /// 容量以字节（64 MiB）为主要上限；条数上限按战斗中连续的小型变更帧留足余量，写出侧每 100 ms 至多取 <see cref="TakePerTick"/> 条。
-/// 每帧入队时编码一次，编码随帧保存，写出时直接使用（入队时的编码即该帧的固定副本）。
+/// 宿主每秒至多受理 256 条 Worker 消息（超出即以 worker.outputRateExceeded 终止 Worker），库存每秒至多 100 条，与战斗每秒至多 80 批、
+/// 状态报告、诊断与心跳合计留有余量（2026-12-06 用户排查包：每轮 64 条时积压的库存帧连同战斗批次超过上限，Worker 在战斗中被终止）；
+/// 积压超过 1 s 的帧写出时按写出时点校正。每帧入队时编码一次，编码随帧保存，写出时直接使用（入队时的编码即该帧的固定副本）。
 /// </summary>
 public sealed class InventoryCaptureQueue
 {
-    public const int MaximumFrames = 1024, TakePerTick = 64;
+    public const int MaximumFrames = 1024, TakePerTick = 10;
     private readonly object gate = new();
     private readonly Queue<(InventoryCaptureReport Report, int Bytes, byte[]? Encoded)> queue = [];
     private (string Interest, ulong Generation)? blocked;

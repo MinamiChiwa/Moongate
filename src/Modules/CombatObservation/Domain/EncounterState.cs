@@ -63,6 +63,7 @@ internal sealed class EncounterState(string id, string owner, string observation
         }
         if (attribution == "owned" && !includeOwned) return;
         Attributed.Add(value); LastDamageMs = Math.Max(LastDamageMs ?? value.MonotonicMs, value.MonotonicMs);
+        Uptime?.AddDamage(value.MonotonicMs - StartedMs, value.Amount.Value);
         FirstDamageMs = Math.Min(FirstDamageMs ?? value.MonotonicMs, value.MonotonicMs);
         if (LastDamageAt is null || value.MonotonicMs >= LastDamageMs) LastDamageAt = value.ObservedAt;
         var skill = value.SkillId.ToString();

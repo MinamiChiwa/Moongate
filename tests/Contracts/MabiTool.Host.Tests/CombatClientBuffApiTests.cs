@@ -46,7 +46,12 @@ public sealed class CombatClientBuffApiTests
             var effects = new Dictionary<uint, string> { [835644119] = "集中攻擊", [1822550260] = "集中攻擊", [1806658202] = "不顯示", [475664460] = "假人_增益(顯示X)", [7] = "減速" };
             return new(new string('b', 64), new Dictionary<uint, string>(), new Dictionary<uint, string>(), effects, new Dictionary<string, string>(),
                 new Dictionary<uint, string> { [835644119] = "buff", [1822550260] = "debuff", [1806658202] = "buff" },
-                EffectDescriptions: new Dictionary<uint, string> { [835644119] = "破防成功時，攻擊力增加 150 持續 10 秒", [1822550260] = "集中攻擊目標" });
+                EffectDescriptions: new Dictionary<uint, string> { [835644119] = "破防成功時，攻擊力增加 150 持續 10 秒", [1822550260] = "集中攻擊目標" },
+                EffectTraits: new Dictionary<uint, ClientEffectTraits>
+                {
+                    [835644119] = new(false, true, [CombatEffectCategory.Attack], [new(CombatEffectCategory.Attack, "AttackPowerMultiplier", 0.02, true)], []),
+                    [1822550260] = new(false, false, [CombatEffectCategory.Attack], [new(CombatEffectCategory.Attack, "AttackPower", 150, false)], [])
+                });
         };
         app.Services.GetRequiredService<GameControlContext>().Bindings.Update(new GameWindowObservation("TW", 4343, DateTimeOffset.UtcNow.AddMinutes(-5),
             new(7), null, new PhysicalWindowRect(0, 0, 800, 600), 96, 96, false));
@@ -63,6 +68,11 @@ public sealed class CombatClientBuffApiTests
         // 开发占位（不顯示、带下划线的开发命名）不列出；同名的两个编号都列出，各带自己的极性与描述；表里没有描述与极性的为空。
         Assert.Equal(["7|減速||", "835644119|集中攻擊|buff|破防成功時，攻擊力增加 150 持續 10 秒", "1822550260|集中攻擊|debuff|集中攻擊目標"],
             catalog.Buffs.Select(buff => $"{buff.Id}|{buff.Name}|{buff.Polarity}|{buff.Description}"));
+        // 效果归类：随层数放大的效果按层数换算数值，其余按表值；表里没有的效果没有归类。
+        var names = app.Services.GetRequiredService<CombatNameCatalog>();
+        Assert.Equal(0.06, names.EffectTraits(835644119, 3)!.Modifiers.Single().Value!.Value, 9);
+        Assert.Equal(150, names.EffectTraits(1822550260, 3)!.Modifiers.Single().Value);
+        Assert.Null(names.EffectTraits(7, 1));
         await app.StopAsync();
     }
 

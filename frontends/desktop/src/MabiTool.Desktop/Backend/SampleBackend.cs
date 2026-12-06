@@ -193,6 +193,10 @@ public sealed partial class SampleBackend : IDesktopBackend
         string Element(string hans, string hant) => Pick(hans, hant);
         // 名称样例与真实后端走同一映射：客户端表里没有的效果（unknown）与战斗协议不带名字的其他玩家显示“未知…”，编号与原因在提示里。
         var unknownEffect = CombatNames.Of(new("effect", new(40217), null, "unknown", "combat.nameNotFound"), CombatNameKind.Effect);
+        // 归类样例：行内数值与加成归类的合计、比例优先、需条件的修改项、减少类为负值（冷却时间 −5%）、表里没有数值（“？”）、
+        // 只有类别没有修改项（列出效果名）、“其他”与“未读取”各有一例；“迅捷”剩余 4 秒，收藏它后本地归零即变为“未触发”占位。
+        static EffectTraits Classify(string[] categories, params EffectModifier[] modifiers) => new(false, categories, modifiers, []);
+        const string attack = "attack", damage = "damage", speed = "speed", cooldown = "cooldown", defense = "defense", vulnerability = "vulnerability", control = "control";
         var otherPlayer = CombatNames.Of(null, CombatNameKind.Player, "8817324", "ce-8817324");
         return new(
             Pick("观测中，第 3 段（切换地图后开始），本场 2:31，观测完整，只读取不操作游戏",
@@ -239,11 +243,20 @@ public sealed partial class SampleBackend : IDesktopBackend
             ],
             [
                 new("吟", "戰鬥吟唱", Pick("2 层，施放者：本人，服务器时长", "2 層，施放者：本人，伺服器時長"),
-                    Pick("剩 12 秒", "剩 12 秒"), Pick("覆盖 78%", "覆蓋 78%"), "1201", Polarity: EffectPolarity.Positive, Stacks: 2, RemainingMs: 12000, ObservedAt: at, Scope: "self"),
+                    Pick("剩 12 秒", "剩 12 秒"), Pick("覆盖 78%", "覆蓋 78%"), "1201", Polarity: EffectPolarity.Positive, Stacks: 2, RemainingMs: 12000, ObservedAt: at, Scope: "self")
+                {
+                    Traits = Classify([attack, damage, speed], new(attack, "AttackPowerMultiplier", 0.1, true), new(speed, "CastingSpeed", 0.15, true),
+                        new(damage, "DamageMultiplier", 0.2, true, Conditional: true))
+                },
                 new("迅", "迅捷", Pick($"施放者：{otherPlayer.Text}，客户端估计", $"施放者：{otherPlayer.Text}，用戶端估計"),
-                    Pick("剩 4 秒", "剩 4 秒"), Pick("覆盖 46%", "覆蓋 46%"), "1304", Polarity: EffectPolarity.Positive, RemainingMs: 4000, ObservedAt: at, Scope: "self"),
+                    Pick("剩 4 秒", "剩 4 秒"), Pick("覆盖 46%", "覆蓋 46%"), "1304", Polarity: EffectPolarity.Positive, RemainingMs: 4000, ObservedAt: at, Scope: "self")
+                {
+                    Traits = Classify([speed, cooldown], new(speed, "RunSpeedMultiplier", 0.2, true), new(speed, "DefaultAttackSpeed", 0.1, true),
+                        new(cooldown, "CooldownReduceRate", -0.05, true))
+                },
                 new("疲", "疲勞", Pick("施放者未知，服务器时长", "施放者未知，伺服器時長"),
-                    Pick("剩 20 秒", "剩 20 秒"), string.Empty, "1410", Polarity: EffectPolarity.Negative, RemainingMs: 20000, ObservedAt: at, Scope: "self"),
+                    Pick("剩 20 秒", "剩 20 秒"), string.Empty, "1410", Polarity: EffectPolarity.Negative, RemainingMs: 20000, ObservedAt: at, Scope: "self")
+                { Traits = Classify([]) },
                 new("效", unknownEffect.Text, Pick("施放者未知，客户端估计", "施放者未知，用戶端估計"),
                     Pick("时长未知", "時長未知"), Pick("覆盖 12%", "覆蓋 12%"), "40217", unknownEffect.Tip, ObservedAt: at, Scope: "self"),
                 .. extraSelf
@@ -255,11 +268,17 @@ public sealed partial class SampleBackend : IDesktopBackend
             ],
             [
                 new("破", "破甲", Pick("3 层，施放者：本人，服务器时长", "3 層，施放者：本人，伺服器時長"),
-                    Pick("剩 8 秒", "剩 8 秒"), Pick("覆盖 64%", "覆蓋 64%"), "2207", Polarity: EffectPolarity.Negative, Stacks: 3, RemainingMs: 8000, ObservedAt: at, Scope: effectTarget),
+                    Pick("剩 8 秒", "剩 8 秒"), Pick("覆盖 64%", "覆蓋 64%"), "2207", Polarity: EffectPolarity.Negative, Stacks: 3, RemainingMs: 8000, ObservedAt: at, Scope: effectTarget)
+                {
+                    Traits = Classify([defense, vulnerability], new(defense, "DefencePowerMultiplier", -0.18, true), new(defense, "DefencePower", -30, false),
+                        new(vulnerability, "TakenDamageAmplification", 0.09, true)) with { ScalesWithStacks = true }
+                },
                 new("緩", "緩速", Pick("施放者未知，可能是多人合计", "施放者未知，可能是多人合計"),
-                    Pick("3s", "3s"), Pick("未确认移除", "未確認移除"), "2310", Polarity: EffectPolarity.Negative, RemainingMs: 2500, ObservedAt: at, Scope: effectTarget),
+                    Pick("3s", "3s"), Pick("未确认移除", "未確認移除"), "2310", Polarity: EffectPolarity.Negative, RemainingMs: 2500, ObservedAt: at, Scope: effectTarget)
+                { Traits = Classify([speed, control], new EffectModifier(speed, "RunSpeedMultiplier", -0.3, true)) },
                 new("怒", "狂暴", Pick("施放者未知，服务器时长", "施放者未知，伺服器時長"),
                     Pick("持续", "持續"), string.Empty, "2401", Polarity: EffectPolarity.Positive, ObservedAt: at, Infinite: true, Scope: effectTarget)
+                { Traits = Classify([attack], new EffectModifier(attack, "AttackPower", null, false)) }
             ],
             [
                 new("e1", Pick("今天 21:14", "今天 21:14"), $"巨魔首領{Pick(" 等 3 个目标", " 等 3 個目標")}", "4:02",

@@ -3,8 +3,11 @@ using System.Text.Json;
 
 namespace MabiTool.Providers.TwCli;
 
-/// <summary>命令行进程的一次执行结果；<see cref="Interrupted"/> 为真表示调用方取消或紧急停止中断了进程。</summary>
-public sealed record TwCliRun(int ExitCode, string Stdout, string Stderr, bool Interrupted, TimeSpan Elapsed);
+/// <summary>
+/// 命令行进程的一次执行结果；<see cref="Interrupted"/> 为真表示调用方取消或紧急停止中断了进程。
+/// <see cref="StartError"/> 不为空时进程没能启动，为系统错误号（Win32 错误码，其他异常为 HResult），退出码无意义。
+/// </summary>
+public sealed record TwCliRun(int ExitCode, string Stdout, string Stderr, bool Interrupted, TimeSpan Elapsed, int? StartError = null);
 
 public enum TwCliResultKind
 {
@@ -31,7 +34,7 @@ public enum TwCliResultKind
 }
 
 public sealed record TwCliResult(string Command, int ExitCode, TwCliResultKind Kind, string? Error, string? Reason,
-    string? Message, JsonElement? Root, string Stdout, string Stderr, TimeSpan Elapsed)
+    string? Message, JsonElement? Root, string Stdout, string Stderr, TimeSpan Elapsed, int? StartError = null)
 {
     public bool IsOk => Kind == TwCliResultKind.Ok;
 
@@ -66,7 +69,7 @@ public static class TwCliResponse
     public static TwCliResult Classify(string command, TwCliRun run)
     {
         TwCliResult Make(TwCliResultKind kind, string? error = null, string? reason = null, string? message = null, JsonElement? root = null) =>
-            new(command, run.ExitCode, kind, error, reason, message, root, run.Stdout, run.Stderr, run.Elapsed);
+            new(command, run.ExitCode, kind, error, reason, message, root, run.Stdout, run.Stderr, run.Elapsed, run.StartError);
         if (run.Interrupted) return Make(TwCliResultKind.Interrupted, "gameCli.interrupted");
         var root = TryParse(run.Stdout) ?? TryParse(run.Stderr);
         switch (run.ExitCode)

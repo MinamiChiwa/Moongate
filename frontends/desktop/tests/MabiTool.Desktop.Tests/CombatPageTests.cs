@@ -105,23 +105,23 @@ public sealed class CombatPageTests
                 .GetVisualDescendants().OfType<TextBlock>().Select(text => text.Text ?? string.Empty).ToArray();
             var toggle = Named<Button>(window, "CompactNumbersButton");
             Assert.Contains("active", toggle.Classes);
-            Assert.Contains("1.8万", Texts("KpiTiles"));
+            Assert.Contains("1.84万", Texts("KpiTiles"));
             Assert.NotEmpty(Texts("RateGrid"));
             backend.SampleDps = "20,000";
             backend.RaiseChanged();
             LayoutProbe.Render(window);
             var model = (CombatPageModel)window.GetVisualDescendants().OfType<CombatPage>().Single().DataContext!;
             Assert.Equal("20,000", model.Kpis[0].Value);
-            Assert.Contains("2.0万", Texts("KpiTiles"));
+            Assert.Contains("2.00万", Texts("KpiTiles"));
 
             // 关闭“万位简写”切换开关：即时变回完整数字；再次开启恢复简写。
             Click(window, toggle);
             Assert.DoesNotContain("active", toggle.Classes);
             Assert.Contains("20,000", Texts("KpiTiles"));
-            Assert.DoesNotContain("2.0万", Texts("KpiTiles"));
+            Assert.DoesNotContain("2.00万", Texts("KpiTiles"));
             Click(window, toggle);
             Assert.Contains("active", toggle.Classes);
-            Assert.Contains("2.0万", Texts("KpiTiles"));
+            Assert.Contains("2.00万", Texts("KpiTiles"));
         }
         finally
         {
@@ -196,7 +196,7 @@ public sealed class CombatPageTests
             Assert.DoesNotContain("首击", traits);
             Assert.True(Named<StackPanel>(window, "FirstAttackGroup").IsEffectivelyVisible);
             Assert.Contains("首击", VisibleTexts(Named<StackPanel>(window, "FirstAttackGroup")));
-            Assert.Equal(["2.1万", "重擊", "巨魔首領"], VisibleTexts(Named<Border>(window, "FirstAttackRow")));            // 连击与连段是两项不同的标记，都显示。
+            Assert.Equal(["2.15万", "重擊", "巨魔首領"], VisibleTexts(Named<Border>(window, "FirstAttackRow")));            // 连击与连段是两项不同的标记，都显示。
             Assert.Contains("连击", VisibleTexts(window.GetVisualDescendants().OfType<CombatPage>().Single()));
 
             Assert.True(Named<StackPanel>(window, "ElementsGroup").IsEffectivelyVisible);
@@ -582,7 +582,7 @@ public sealed class CombatPageTests
             Assert.Contains("[副本房间耗时]", csv);
             Assert.Contains("[治疗明细]", csv);
             Assert.Contains("18,420", csv);
-            Assert.DoesNotContain("1.8万", csv);
+            Assert.DoesNotContain("1.84万", csv);
         }
         finally
         {
@@ -602,16 +602,24 @@ public sealed class CombatPageTests
             MabiTool.Desktop.Localization.UiText.Apply(Application.Current!, MabiTool.Desktop.Localization.UiLanguage.SimplifiedChinese);
             CombatNumberFormat.Restore(true);
             Assert.Equal("9,999", CombatNumberFormat.Format("9,999"));
-            Assert.Equal("1.0万", CombatNumberFormat.Format("10,000"));
-            Assert.Equal("1.3万", CombatNumberFormat.Format("12,500"));
-            Assert.Equal("7.2万", CombatNumberFormat.Format("72,367"));
-            Assert.Equal("83.3万", CombatNumberFormat.Format("832,628"));
-            Assert.Equal("15.1万 / 17.7万", CombatNumberFormat.Format("151,109 / 176,501"));
-            Assert.Equal("未知技能 #20101 · 1.5万", CombatNumberFormat.Format("未知技能 #20101 · 14,990"));
+            Assert.Equal("1.00万", CombatNumberFormat.Format("10,000"));
+            Assert.Equal("1.25万", CombatNumberFormat.Format("12,500"));
+            Assert.Equal("7.24万", CombatNumberFormat.Format("72,367"));
+            Assert.Equal("83.26万", CombatNumberFormat.Format("832,628"));
+            Assert.Equal("15.11万 / 17.65万", CombatNumberFormat.Format("151,109 / 176,501"));
+            Assert.Equal("未知技能 #20101 · 1.50万", CombatNumberFormat.Format("未知技能 #20101 · 14,990"));
             Assert.Equal("85.6%", CombatNumberFormat.Format("85.6%"));
+            // 保留两位小数；超过八位数用亿、超过十二位数用万亿；四舍五入满 10000 个单位时进到下一个单位。
+            Assert.Equal("1.23亿", CombatNumberFormat.Format("123,456,789"));
+            Assert.Equal("1.00亿", CombatNumberFormat.Format("99,999,999"));
+            Assert.Equal("1.00亿", CombatNumberFormat.Format("99,999,950"));
+            Assert.Equal("9999.94万", CombatNumberFormat.Format("99,999,449"));
+            Assert.Equal("1.52万亿", CombatNumberFormat.Format("1,523,456,789,012"));
 
             MabiTool.Desktop.Localization.UiText.Apply(Application.Current!, MabiTool.Desktop.Localization.UiLanguage.TraditionalChinese);
-            Assert.Equal("7.2萬", CombatNumberFormat.Format("72,367"));
+            Assert.Equal("7.24萬", CombatNumberFormat.Format("72,367"));
+            Assert.Equal("1.23億", CombatNumberFormat.Format("123,456,789"));
+            Assert.Equal("1.52兆", CombatNumberFormat.Format("1,523,456,789,012"));
 
             CombatNumberFormat.Restore(false);
             Assert.Equal("72,367", CombatNumberFormat.Format("72,367"));
@@ -639,11 +647,11 @@ public sealed class CombatPageTests
             LayoutProbe.Settle();
 
             Assert.True(CombatNumberFormat.Compact);
-            Assert.Equal("1.8万", dps.PrimaryDps);
-            Assert.Equal("123.5万 / 1234.6万", dps.HealthShown.Value);
-            Assert.Contains("278.1万", dps.OtherKpis.Select(k => k.Value));
+            Assert.Equal("1.84万", dps.PrimaryDps);
+            Assert.Equal("123.46万 / 1234.57万", dps.HealthShown.Value);
+            Assert.Contains("278.14万", dps.OtherKpis.Select(k => k.Value));
             Assert.Equal("1,140,382", table.VisibleColumns.First(c => c.Id == "damage").TextOf(model.Rows[0]));
-            Assert.Equal("114.0万", table.VisibleColumns.First(c => c.Id == "damage").DisplayTextOf(model.Rows[0]));
+            Assert.Equal("114.04万", table.VisibleColumns.First(c => c.Id == "damage").DisplayTextOf(model.Rows[0]));
 
             // 关闭开关：浮窗、页面与表格显示即刻切回完整数字，原值导出通道仍不变。
             Click(window, Named<Button>(page, "CompactNumbersButton"));

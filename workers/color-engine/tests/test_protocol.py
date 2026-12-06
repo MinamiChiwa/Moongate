@@ -69,4 +69,30 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(p.ProtocolError): p.reject_links(link)
 
 
+    def test_long_run_result_fits_one_frame(self):
+        # 精准寻色一局的完整结果随规划轮次与逐步记录变长；结果帧与结束事件只带宿主读取的字段，长局收尾不超过单帧上限。
+        from mabitool_color.worker import wire_event, wire_result
+        measured = dict(colors=['#112233', '#445566'], deltas=[0.4, 1.2], accepted=True, targetExact=False,
+                        observedAt='2026-12-06T00:00:00+00:00', regionStates=['matched', 'near'])
+        full = dict(stop_reason='target_observed', outcome='matched', region_count=2, best_current=True, verified=True,
+                    accepted=True, target_exact=False, stop_detail=None, preparation_stage=None,
+                    measurements=dict(bestMeasured=measured, lastMeasured=measured, currentVerified=measured),
+                    planning_rounds=[dict(poses=['x' * 1000] * 140)] * 6, steps=[dict(frames=['y' * 1000] * 11)] * 40,
+                    error_traceback='z' * 4000)
+        scope = dict(protocolVersion=1, messageId='9', requestId='a' * 32, runId='b' * 32,
+                     bindingRevision='1', fencingToken='1')
+        with self.assertRaises(p.ProtocolError): p.encode(dict(scope, kind='result', payload=full))
+        sent = wire_result(full)
+        self.assertEqual(set(sent) - {'stop_detail', 'preparation_stage'},
+                         {'stop_reason', 'outcome', 'region_count', 'best_current', 'verified', 'accepted', 'target_exact', 'measurements'})
+        self.assertEqual(sent['measurements'], full['measurements'])
+        p.encode(dict(scope, kind='result', payload=sent))
+        row = dict(run_id='b' * 32, sequence=7, at_monotonic=1.0, kind='finished', data=dict(state='completed', result=full))
+        event = wire_event(row)
+        self.assertEqual(event['data'], dict(state='completed', result=sent))
+        p.encode(dict(scope, kind='event', payload=event))
+        progress = dict(row, kind='native_progress', data=dict(stage='verify'))
+        self.assertIs(wire_event(progress), progress)
+
+
 if __name__ == '__main__': unittest.main()

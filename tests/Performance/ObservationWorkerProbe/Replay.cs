@@ -210,7 +210,8 @@ internal static class Replay
             }
         }
         pipeline.Dispose();
-        for (var i = 0; i < 64; i++) { await run.WriteOnceAsync(CancellationToken.None); await run.WriteInventoryOnceAsync(CancellationToken.None); }
+        for (var i = 0; i < InventoryCaptureQueue.MaximumFrames / InventoryCaptureQueue.TakePerTick + 8; i++)
+        { await run.WriteOnceAsync(CancellationToken.None); await run.WriteInventoryOnceAsync(CancellationToken.None); }
         wall.Stop(); process.Refresh();
         var result = new ThroughputResult(sample.Name, sample.Packets.Count, sample.PayloadBytes, sample.DurationMs / 1000, wall.Elapsed.TotalMilliseconds,
             (process.TotalProcessorTime - cpu).TotalMilliseconds, GC.GetTotalAllocatedBytes(true) - allocated,

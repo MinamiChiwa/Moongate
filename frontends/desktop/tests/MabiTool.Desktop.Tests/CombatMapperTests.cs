@@ -114,14 +114,24 @@ public sealed class CombatMapperTests
     }
 
     // 时间占比只列正面效果，按占比排序；时间不可靠的写“未知”，后端没有生效时长时为“未读取”，都不显示 0。
+    // 加成为单层不需条件的数值（随层数放大的注“每层”），覆盖期间伤害与伤害占比取后端，为空时写“未知”，没有归类来源时加成写“未读取”。
     [AvaloniaFact]
     public void UptimeListsPositiveEffectsByShareAndKeepsUnreliableOrMissingTimesUnknown()
     {
-        static CombatEffectUptime Effect(ulong id, double? active, double? ratio, string? polarity, string? reason = null) =>
-            new(new(id), active, ratio, reason, new("effect", new(id), "效果" + id, CombatNames.Resolved), polarity);
+        static CombatEffectUptime Effect(ulong id, double? active, double? ratio, string? polarity, string? reason = null,
+            ulong? damage = null, double? share = null, CombatEffectTraits? traits = null) =>
+            new(new(id), active, ratio, reason, new("effect", new(id), "效果" + id, CombatNames.Resolved), polarity,
+                damage is { } amount ? new DamageAmountString(amount) : null, share, traits);
+        var stacking = new CombatEffectTraits(false, ["attack", "cooldown"],
+        [
+            new("attack", "AttackPowerMultiplier", 0.05, true), new("cooldown", "CooldownReduceRate", -0.05, true),
+            new("attack", "DamageMultiplier", 0.1, true, Conditional: true)
+        ], []) { ScalesWithStacks = true };
+        var conditionalOnly = new CombatEffectTraits(false, ["attack"], [new("attack", "DamageMultiplier", 0.1, true, Conditional: true)], []);
         var view = CombatMapper.Uptime(new("self-effect-uptime-v1", 120000, 80000,
-            [Effect(1, 20000, 0.25, "buff"), Effect(2, 50000, 0.625, "buff"), Effect(3, null, null, "buff", "effect-end-unknown"),
-             Effect(4, 80000, 1, "debuff"), Effect(5, 80000, 1, null)], ["combat.captureDrops"]));
+            [Effect(1, 20000, 0.25, "buff", traits: conditionalOnly), Effect(2, 50000, 0.625, "buff", damage: 1_000_000, share: 0.5, traits: stacking),
+             Effect(3, null, null, "buff", "effect-end-unknown"), Effect(4, 80000, 1, "debuff"), Effect(5, 80000, 1, null)], ["combat.captureDrops"],
+            new DamageAmountString(2_000_000)));
         Assert.False(view.Missing);
         Assert.Equal(["效果2", "效果1", "效果3"], view.Rows.Select(row => row.Name));
         Assert.Equal(("62.5%", "0:50"), (view.Rows[0].Share, view.Rows[0].Active));
@@ -129,6 +139,12 @@ public sealed class CombatMapperTests
         Assert.Contains("时长未知", view.Rows[2].Tip);
         Assert.Contains("抓包缺口 0:40 不计入", view.Note);
         Assert.Contains("另有 1 种效果的极性未读取", view.Note);
+        Assert.Equal(("每层 攻击力 +5% · 冷却时间 −5%", "1,000,000", "50.0%"), (view.Rows[0].Bonus, view.Rows[0].Damage, view.Rows[0].DamageShare));
+        Assert.Contains("伤害 +10%（条件）", view.Rows[0].BonusTip);
+        Assert.Equal(("—", "未知", "未知"), (view.Rows[1].Bonus, view.Rows[1].Damage, view.Rows[1].DamageShare));
+        Assert.Equal(("未读取", "未知", "未知"), (view.Rows[2].Bonus, view.Rows[2].Damage, view.Rows[2].DamageShare));
+        Assert.Contains("覆盖期间伤害是效果生效期间打出的伤害，不是该效果带来的增量", view.Note);
+        Assert.Contains("本机伤害合计 2,000,000", view.Note);
         var missing = CombatMapper.Uptime(null);
         Assert.True(missing.Missing); Assert.Empty(missing.Rows);
     }
@@ -794,7 +810,9 @@ public sealed class CombatMapperTests
             CombatEffectFavorites.Toggle("1201");
             CombatEffectFavorites.SetSelfOnly(true);
             Assert.True(page.SelfFavoritesOnly);
-            Assert.Equal(["戰鬥吟唱"], page.SelfPositive.All.Select(item => item.Row.Name));
+            // 收藏固定在明细最上方的收藏区，不再在正面区重复列出。
+            Assert.Equal(["戰鬥吟唱"], page.SelfFavorites.All.Select(item => item.Row.Name));
+            Assert.True(page.SelfPositive.Empty);
             Assert.True(page.SelfNegative.Empty);
             Assert.Equal(["1201"], overlay.SelfEffects.Select(row => row.EffectId));
             // 只作用于自身效果卡片；怪物效果另有自己的开关。

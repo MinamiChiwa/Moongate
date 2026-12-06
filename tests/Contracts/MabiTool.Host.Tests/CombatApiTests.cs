@@ -148,6 +148,27 @@ public sealed class CombatApiTests
         await app.StopAsync();
     }
 
+    /// <summary>本机效果叠层或刷新（伤害与目标都没变）也推送即时通知：签名随实例修订变化，只有时间推进时不变。</summary>
+    [Fact]
+    public void SelfEffectStackChangesAlterTheLiveSignature()
+    {
+        var at = DateTimeOffset.Parse("2026-11-09T00:00:00Z");
+        var self = new EntityKey("game-test", new(1), new(9007199254740993), new(1));
+        var source = new ObservationSource("normalized-test", "1.0", "TW", "fixture-v1");
+        var session = new MabiTool.Modules.CombatObservation.Domain.CombatSession("owner", "obs-live", source,
+            new(self, "測試角色", "測試角色", CombatEntityRole.LocalPlayer, null, false, true, ObservationQuality.Confirmed), new(self.GameSessionId), at);
+        CombatFrame Frame(ulong sequence, double mono, CombatEffectChangeKind kind, int stacks) => new(1, source, self.GameSessionId, self.ObservationGeneration,
+            new(sequence), at.AddMilliseconds(mono), mono, [], [], [new(kind, self, new(100), new(200), null, EffectDurationKind.Finite, 30000, stacks, "buff", true,
+                at.AddMilliseconds(mono), mono, ObservationQuality.Confirmed)], [], []);
+        Combat.CombatOperations.LiveSignature Signature() => Combat.CombatOperations.LiveSignature.Of(session.Capture().Workspace);
+        session.Apply(Frame(1, 0, CombatEffectChangeKind.Apply, 1));
+        var applied = Signature();
+        session.Tick(at.AddMilliseconds(500), 500);
+        Assert.Equal(applied, Signature());
+        session.Apply(Frame(2, 1000, CombatEffectChangeKind.Refresh, 2));
+        Assert.NotEqual(applied, Signature());
+    }
+
     private static async Task<List<JsonElement>> ReadEffectNotices(MabiToolClient sdk, EventStreamOptions filter, string encounter)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)); var notices = new List<JsonElement>();

@@ -133,6 +133,90 @@ public sealed class CombatNameCatalogTests
         Assert.All(["集中", "集中攻擊", "透明", "풍미 가득 스테이크", "KillNear"], name => Assert.False(ClientCombatNameCatalog.IsPlaceholderName(name), name));
     }
 
+    /// <summary>MagicEffect 一行：Activation 第一组条件（可无）、Execution 触发、Action 动作名与参数，其余列为空值。</summary>
+    private static byte[] MagicRow(Sheets sheets, string action, string[] args, string trigger = "WhileActivated", string? condition = null)
+    {
+        var row = new List<byte> { 0, 0 };
+        for (var i = 0; i < 5; i++) { Var(row, i == 0 && condition is not null ? sheets.Text(condition) : 0); row.Add(0); }
+        Var(row, sheets.Text(trigger)); row.AddRange([0, 0, 0]);
+        for (var i = 0; i < 6; i++) row.Add(0);
+        row.Add(0); row.AddRange(BitConverter.GetBytes(0.0));
+        Var(row, sheets.Text(action)); Var(row, (uint)args.Length);
+        foreach (var arg in args) Var(row, sheets.Text(arg));
+        row.AddRange([0, 0, 0]);
+        return row.ToArray();
+    }
+    /// <summary>Buff 第 1–22 列：12 个文本偏移（名称、AffectType），IconHidden 等 3 字节，ConflictGroupId，StackingType，BuffTags，其后到效果引用。</summary>
+    private static byte[] BuffTraitRow(Sheets sheets, string name, string affect, bool hidden, string stacking, string[] tags, double interval, uint[] effects)
+    {
+        var row = new List<byte>();
+        Var(row, 0); Var(row, sheets.Text(name)); for (var i = 0; i < 4; i++) Var(row, 0);
+        Var(row, sheets.Text(affect)); for (var i = 0; i < 5; i++) Var(row, 0);
+        row.AddRange([(byte)(hidden ? 1 : 0), 1, 0]); row.AddRange(BitConverter.GetBytes(0u));
+        Var(row, sheets.Text(stacking)); Var(row, (uint)tags.Length);
+        foreach (var tag in tags) Var(row, sheets.Text(tag));
+        row.Add(0); row.Add(0); row.AddRange(BitConverter.GetBytes(10.0)); row.Add(0); row.AddRange(BitConverter.GetBytes(interval));
+        Var(row, (uint)effects.Length);
+        foreach (var effect in effects) row.AddRange(BitConverter.GetBytes(effect));
+        row.Add(0);
+        return row.ToArray();
+    }
+
+    [Fact]
+    public void EffectTraitsComeFromBuffEffectReferencesAndMagicEffectActions()
+    {
+        var sheets = new Sheets();
+        sheets.Table("MagicEffect", [11, 12, 13, 14, 15, 16, 17], [
+            MagicRow(sheets, "ModifyParameter", ["AttackPowerMultiplier", "0.035"]),
+            MagicRow(sheets, "ModifyParameter", ["SynergyAttackDamageReduction", "0.1"]),
+            MagicRow(sheets, "Binding", []),
+            MagicRow(sheets, "ModifyParameter", ["SkillSpeed", "PartyBonus_SkillSpeed"]),
+            MagicRow(sheets, "ResetCooldown", ["Skill"], trigger: "OnHitted"),
+            MagicRow(sheets, "ModifyParameter", ["CriticalRate", "0.2"], condition: "HasSkill"),
+            MagicRow(sheets, "DoNothing", ["DoNothing"])]);
+        sheets.Table("Buff", [1, 2, 3, 4, 5, 6, 7], [
+            BuffTraitRow(sheets, "魔力激流", "Buff", false, "EffectStacking", [], -1, [11]),
+            BuffTraitRow(sheets, "宣判", "Debuff", false, "None", [], -1, [12]),
+            BuffTraitRow(sheets, "灼傷", "Debuff", false, "None", ["Elemental_Fire"], 1, []),
+            BuffTraitRow(sheets, "束縛", "Debuff", false, "None", [], -1, [13]),
+            BuffTraitRow(sheets, "隊伍加成", "Buff", false, "None", [], -1, [14, 15, 16]),
+            BuffTraitRow(sheets, "隱藏", "Buff", true, "None", [], -1, [11]),
+            BuffTraitRow(sheets, "分食", "Buff", false, "None", [], -1, [17])]);
+        sheets.Table("Monster", [1], [Row(sheets.Text("x"))]);
+        sheets.Table("Skill", [1], [SkillRow(sheets.Text("x"))]);
+        var fields = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["Monster"] = ["Id", "DisplayName"], ["Buff"] = [.. ClientCombatNameCatalog.BuffTraitColumns, "MaintainFXs"], ["Skill"] = ClientCombatNameCatalog.SkillColumns,
+            ["MagicEffect"] = ClientCombatNameCatalog.MagicEffectColumns
+        };
+        ActorTables(sheets, fields);
+        var (meta, text, data) = sheets.Build();
+
+        var names = ClientCombatNameCatalog.Decode(meta, text, data, fields, "fixture");
+        Assert.Empty(names.Unsupported);
+        string Describe(uint id) => names.EffectTraits![id] is var t
+            ? $"{(t.Hidden ? "hidden " : "")}{(t.ScalesWithStacks ? "stacks " : "")}[{string.Join(",", t.Categories)}] [{string.Join(",", t.Elements)}] " +
+              string.Join("; ", t.Modifiers.Select(m => $"{m.Category}:{m.Key}={m.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "?"}{(m.Ratio ? "%" : "")}{(m.Conditional ? " cond" : "")}"))
+            : "";
+        // 数值随层数放大的效果标出；减少类属性按类别方向取负；作用于打出伤害的增减归入伤害，与攻击力分开；减益带元素标签或周期生效归入持续伤害；没有数值的动作只计入类别。
+        Assert.Equal("stacks [attack] [] attack:AttackPowerMultiplier=0.035%", Describe(1));
+        Assert.Equal("[damage] [] damage:SynergyAttackDamageReduction=-0.1%", Describe(2));
+        Assert.Equal("[dot] [fire] ", Describe(3));
+        Assert.Equal("[control] [] ", Describe(4));
+        // 参数不是数值时数值为空；受击触发与带条件的效果标为需条件。
+        Assert.Equal("[critical,speed,cooldown] [] speed:SkillSpeed=?; critical:CriticalRate=0.2% cond", Describe(5));
+        Assert.Equal("hidden [attack] [] attack:AttackPowerMultiplier=0.035%", Describe(6));
+        Assert.Equal("[] [] ", Describe(7));
+        Assert.Equal("魔力激流", names.Effects[1]);
+
+        // MagicEffect 表的列结构与已核对的不符时只有归类为空，名称与极性照常。
+        var moved = new Dictionary<string, IReadOnlyList<string>>(fields) { ["MagicEffect"] = ["Id", "GroupName", "Activation"] };
+        var withoutTraits = ClientCombatNameCatalog.Decode(meta, text, data, moved, "fixture");
+        Assert.Empty(withoutTraits.EffectTraits!);
+        Assert.Empty(withoutTraits.Unsupported);
+        Assert.Equal(("宣判", "debuff"), (withoutTraits.Effects[2], withoutTraits.EffectPolarities![2]));
+    }
+
     /// <summary>怪物以外的自动体名称表（第 1 列 DisplayName）、GimmickActor → GimmickActorState 的出生状态名称。</summary>
     private static void ActorTables(Sheets sheets, Dictionary<string, IReadOnlyList<string>> fields)
     {

@@ -381,8 +381,8 @@ def inventory(repository, package, arguments):
         notices.append(templates_text)
 
     if "desktop" in component_ids:
-        # 桌面前端内嵌 Noto Sans SC/TC 子集字体（SIL OFL 1.1），许可文字随包保存并写入声明。
-        fonts_license = repository / "frontends/desktop/src/MabiTool.Desktop/Assets/Fonts/OFL.txt"
+        # 桌面前端的字体资源程序集 MabiTool.Desktop.Fonts 内嵌 Noto Sans SC/TC 子集字体（SIL OFL 1.1），许可文字随包保存并写入声明。
+        fonts_license = repository / "frontends/desktop/src/MabiTool.Desktop.Fonts/Fonts/OFL.txt"
         shutil.copy2(fonts_license, licenses / "NotoSans-OFL.txt")
         fonts_text = fonts_license.read_text(encoding="utf-8-sig")
         fonts_ref = add_package("Noto Sans SC and TC (subset)", "NOASSERTION", "OFL-1.1", location="https://github.com/notofonts/noto-cjk",

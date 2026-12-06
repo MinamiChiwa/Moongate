@@ -59,6 +59,7 @@
     <Project Path="frontends/examples/dotnet/MabiTool.FrontendExamples.csproj" />
     <Project Path="frontends/examples/extensions/kill-timer/Moongate.Examples.KillTimer.csproj" />
     <Project Path="frontends/desktop/src/MabiTool.Desktop/MabiTool.Desktop.csproj" />
+    <Project Path="frontends/desktop/src/MabiTool.Desktop.Fonts/MabiTool.Desktop.Fonts.csproj" />
     <Project Path="frontends/desktop/tests/MabiTool.Desktop.Tests/MabiTool.Desktop.Tests.csproj" />
   </Folder>
 </Solution>

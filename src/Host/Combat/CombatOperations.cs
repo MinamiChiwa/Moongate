@@ -63,6 +63,9 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
         /// <summary>上次即时通知时界面可见数据的签名。</summary>
         public LiveSignature? Notified;
         public string? TracedSegment;
+        /// <summary>本次观察已记入诊断的副本信号数与最近记过结束的一局。</summary>
+        public int TracedDungeonSignals;
+        public string? TracedDungeonRun;
         public readonly HashSet<string> TracedEnds = new(StringComparer.Ordinal);
         public readonly Queue<string> TracedOrder = new();
         public readonly Dictionary<string, (ulong Reported, long At)> TracedRejections = new(StringComparer.Ordinal);
@@ -98,6 +101,32 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
             job.TracedSegment = current.Id;
             trace.Emit(DiagnosticEvents.SegmentStarted, new DiagnosticFields().Count("ordinal", current.Segment?.Ordinal ?? 0)
                 .Value("reason", current.Segment?.StartReason));
+        }
+        if (checkpoint.Workspace.Dungeon is { } run && run.State.KnownValue != CombatDungeonRunState.InProgress && run.RunId != job.TracedDungeonRun)
+        {
+            job.TracedDungeonRun = run.RunId;
+            trace.Emit(DiagnosticEvents.CombatDungeonRunEnded, new DiagnosticFields().Value("state", run.State.RawValue).Value("reason", run.EndReason)
+                .Count("rooms", run.Rooms.Count).Count("sheetId", run.DungeonSheetId.Value));
+        }
+    }
+
+    /// <summary>每次观察至多记入诊断的副本信号数（一局约几十条）。</summary>
+    internal const int MaximumTracedDungeonSignals = 2048;
+
+    /// <summary>已应用帧里的副本信号逐条记为 info 事件：没见过的副本凭诊断包即可离线复核房间划分。</summary>
+    private void TraceDungeon(Job job, CombatFrame frame)
+    {
+        if (trace is null || frame.Dungeon is not { Count: > 0 } signals) return;
+        foreach (var signal in signals)
+        {
+            if (job.TracedDungeonSignals >= MaximumTracedDungeonSignals) return;
+            job.TracedDungeonSignals++;
+            var fields = new DiagnosticFields().Value("kind", signal.Kind.RawValue).Count("atMs", (long)Math.Round(signal.MonotonicMs));
+            if (signal.SheetId is { } sheet) fields.Count("sheetId", sheet.Value);
+            if (signal.DungeonState is { } state) fields.Count("dungeonState", state);
+            if (signal.DoorId is { } door) fields.Count("doorId", door.Value);
+            if (signal.DoorState is { } doorState) fields.Count("doorState", doorState);
+            trace.Emit(DiagnosticEvents.CombatDungeonSignal, fields, operationId: job.Id);
         }
     }
     /// <summary>
@@ -294,7 +323,7 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
                             {
                                 var frame = batch.Frames[i];
                                 job.LastMono = frame.MonotonicMs; job.LastReceived = batch.ReceivedAt[i]; job.Received = true; applied = true;
-                                job.LastObservedAt = frame.ObservedAt; NoteCaptured(job, frame);
+                                job.LastObservedAt = frame.ObservedAt; NoteCaptured(job, frame); TraceDungeon(job, frame);
                             }
                         if (job.Buffer.Count == 0) break;
                     }
@@ -438,18 +467,30 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
     }
 
     /// <summary>
-    /// 界面可见的战斗数据签名：观察与本机战斗状态、当前分段及其伤害与治疗合计、当前攻击目标及其血量与死亡。
+    /// 界面可见的战斗数据签名：观察与本机战斗状态、当前分段及其伤害与治疗合计、当前攻击目标及其血量与死亡、本机效果。
     /// 只有观测时刻、单调时点或时长推进时签名不变。
     /// </summary>
     internal readonly record struct LiveSignature(string State, string? LocalCombat, string? Encounter, string? Damage, bool Final,
-        string? HealingCast, string? HealingReceived, string? Target, CombatEntityHealth? Health, bool? Dead, string? Redirected, string? Dungeon = null)
+        string? HealingCast, string? HealingReceived, string? Target, CombatEntityHealth? Health, bool? Dead, string? Redirected, string? Dungeon = null,
+        string? SelfEffects = null)
     {
         public static LiveSignature Of(CombatWorkspace workspace)
         {
             var summary = workspace.Encounter?.Summary; var target = workspace.CurrentTarget;
             return new(workspace.Observation.State, workspace.Observation.LocalCombatState?.RawValue, workspace.Encounter?.Id,
                 summary?.AttributedDamage.ToString(), summary?.Final == true, summary?.Healing?.CastAmount.ToString(), summary?.Healing?.ReceivedAmount.ToString(),
-                target?.EntityId, target?.Health, target?.Dead, target?.RedirectedFrom, DungeonSignature(workspace.Dungeon));
+                target?.EntityId, target?.Health, target?.Dead, target?.RedirectedFrom, DungeonSignature(workspace.Dungeon), EffectsSignature(workspace.SelfEffects));
+        }
+        /// <summary>
+        /// 本机效果的变化：实例数、实例修订之和（添加、刷新、层数变化、移除与预计到期都推进实例修订）、完整性与质量。
+        /// 效果视图的修订随每次捕获递增，不能用来判断内容变化。
+        /// </summary>
+        private static string? EffectsSignature(CombatEntityEffects? effects)
+        {
+            if (effects is null) return null;
+            ulong revisions = 0;
+            foreach (var instance in effects.Snapshot.Effects) revisions = unchecked(revisions + instance.Revision.Value);
+            return string.Join('|', effects.Snapshot.Effects.Count, revisions, effects.Snapshot.Complete, effects.Snapshot.Quality.RawValue);
         }
         /// <summary>副本房间的可见变化：一局的身份与状态、房间数及最后一个房间的状态与清场、结束时刻。</summary>
         private static string? DungeonSignature(CombatDungeonRun? run) => run is null ? null
@@ -457,9 +498,10 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
                 run.Rooms.LastOrDefault()?.ClearedAt?.ToUnixTimeMilliseconds(), run.Rooms.LastOrDefault()?.EndedAt?.ToUnixTimeMilliseconds());
     }
 
-    /// <summary>记下应用的帧中伤害与治疗记录最新的抓包时点（即时通知的抓包时点取自这些记录）。</summary>
+    /// <summary>记下应用的帧中伤害、治疗与本机效果变化记录最新的抓包时点（即时通知的抓包时点取自这些记录）。</summary>
     private static void NoteCaptured(Job job, CombatFrame frame)
     {
+        var local = frame.Effects.Count > 0 ? job.Session?.LocalEntity : null;
         void Note(double mono, DateTimeOffset at)
         {
             if (!double.IsFinite(mono) || !double.IsNaN(job.NewestCaptureMs) && mono <= job.NewestCaptureMs) return;
@@ -468,6 +510,8 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
         foreach (var damage in frame.Damage) Note(damage.MonotonicMs, damage.ObservedAt);
         foreach (var heal in frame.Healing ?? []) Note(heal.MonotonicMs, heal.ObservedAt);
         foreach (var signal in frame.Dungeon ?? []) Note(signal.MonotonicMs, signal.ObservedAt);
+        foreach (var effect in frame.Effects)
+            if (effect.EntityKey == local) Note(effect.MonotonicMs, effect.ObservedAt);
     }
 
     /// <summary>即时通知的资源修订：宿主内全部观察共用一个递增序号，按序号顺序发布。</summary>
@@ -513,8 +557,11 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
     public CombatDisplayLatencyReceipt ReportDisplayLatency(string principal, CombatDisplayLatencyReport report)
     {
         static bool Valid(double value) => double.IsFinite(value) && value is >= 0 and <= 60_000;
+        static bool Optional(double? value) => value is not { } present || Valid(present);
         if (report.Samples is < 1 or > 4096 || report.TotalSamples < report.Samples || !Valid(report.MedianMs) || !Valid(report.P95Ms) ||
-            !Valid(report.MaximumMs) || report.MedianMs > report.P95Ms || report.P95Ms > report.MaximumMs)
+            !Valid(report.MaximumMs) || report.MedianMs > report.P95Ms || report.P95Ms > report.MaximumMs ||
+            !Optional(report.ReadMedianMs) || !Optional(report.ReadP95Ms) || !Optional(report.QueueMedianMs) || !Optional(report.QueueP95Ms) ||
+            !Optional(report.ApplyMedianMs) || !Optional(report.ApplyP95Ms))
             throw new OperationException("request.invalid", "显示延迟报告的样本数或统计值无效");
         if (trace is null) return new(false);
         var now = clock.GetTimestamp();
@@ -522,8 +569,12 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
         if (latencyReports.Count >= 64) latencyReports.Clear();
         latencyReports[principal] = now;
         static string Ms(double value) => Math.Round(value, 1).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+        static string? OptionalMs(double? value) => value is { } present ? Ms(present) : null;
         trace.Emit(DiagnosticEvents.CombatDisplayLatency, new DiagnosticFields().Count("samples", report.Samples).Count("totalSamples", report.TotalSamples)
-            .Value("medianMs", Ms(report.MedianMs)).Value("p95Ms", Ms(report.P95Ms)).Value("maximumMs", Ms(report.MaximumMs)));
+            .Value("medianMs", Ms(report.MedianMs)).Value("p95Ms", Ms(report.P95Ms)).Value("maximumMs", Ms(report.MaximumMs))
+            .Value("readMedianMs", OptionalMs(report.ReadMedianMs)).Value("readP95Ms", OptionalMs(report.ReadP95Ms))
+            .Value("queueMedianMs", OptionalMs(report.QueueMedianMs)).Value("queueP95Ms", OptionalMs(report.QueueP95Ms))
+            .Value("applyMedianMs", OptionalMs(report.ApplyMedianMs)).Value("applyP95Ms", OptionalMs(report.ApplyP95Ms)));
         return new(true);
     }
 

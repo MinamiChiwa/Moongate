@@ -235,6 +235,8 @@ public sealed class CombatRangeMeasurementTests
         Assert.Equal((6000d, 6000d), (uptime.RangeMs, uptime.ObservedMs));
         var effect = Assert.Single(uptime.Effects);
         Assert.Equal((300UL, (double?)3000d, (double?)0.5), (effect.EffectId.Value, effect.ActiveMs, effect.Ratio));
+        // 覆盖期间伤害与伤害合计同样逐段相加：四次各 100，效果在场时打出的是第一段 2000 与第二段 5000 两次（0 时与效果同帧，伤害先计入）。
+        Assert.Equal((400, (System.Numerics.BigInteger?)200, (double?)0.5), (uptime.Damage!.Value.Value, effect.DamageWhileActive?.Value, effect.DamageShare));
         var saved = await area.History.SaveRangeAsync("client-a", false, new(new("observation", ObservationId: observation), "效果"), "save-uptime");
         Assert.Equal(Json(uptime), Json(saved.EffectUptime));
         Assert.Equal(Json(uptime), Json(area.History.QueryRange("client-a", false, new("encounter", saved.Id)).Result.EffectUptime));

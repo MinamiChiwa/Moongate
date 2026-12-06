@@ -112,6 +112,7 @@ public static class EquipmentMapper
     {
         null or "" => string.Empty,
         "inventory.equipmentNotObserved" => Pick("需要在抓包开着时登录游戏才会读到装备", "需要在抓包開著時登入遊戲才會讀到裝備"),
+        "inventory.equipmentNotInLogin" => Pick("这次登录的数据里没有读到装备栏", "這次登入的資料裡沒有讀到裝備欄"),
         Unsupported => Pick("后端没有提供装备数据", "後端沒有提供裝備資料"),
         ReadFailed => Pick("读取失败", "讀取失敗"),
         _ => CodeText.Reason(code)
@@ -125,7 +126,8 @@ public static class EquipmentMapper
     {
         if (view is null)
             return failure is null ? EquipmentCardData.NotReadYet : new(BlockNote.Unread(Reason(failure)), true, string.Empty, string.Empty, []);
-        if (view.Reason is { Length: > 0 } reason) return new(BlockNote.Unread(Reason(reason)), true, string.Empty, string.Empty, []);
+        // 当前角色没有装备数据时写明是哪个角色，不显示其他角色的装备。
+        if (view.Reason is { Length: > 0 } reason) return new(BlockNote.Unread(Reason(reason)), true, Text(view.CharacterName) ?? string.Empty, string.Empty, []);
 
         var source = sample ? Pick("样本数据", "樣本資料") : Pick("抓包", "抓包");
         var text = view.ObservedAt is { } at ? $"{source} · {at.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)}" : source;

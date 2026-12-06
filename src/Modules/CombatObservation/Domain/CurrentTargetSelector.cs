@@ -7,8 +7,8 @@ internal sealed record CurrentTargetSelection(EntityKey Target, string Basis, do
 
 /// <summary>
 /// 当前攻击目标的选取（时间均为观察单调毫秒）：
-/// 最近 3 秒内本机有正数伤害时，主目标在这 3 秒内被本机命中过就取主目标，否则取最近 2 秒内本机伤害量最大的目标；
-/// 新候选持续领先 1.5 秒才切换，主目标改变、当前目标死亡满 3 秒或离场时立即切换；
+/// 最近 3 秒内本机有正数伤害时，主目标在这 3 秒内被本机命中过、或 3 秒内刚改为存活怪物（游戏里改选目标后还没打到它）就取主目标，
+/// 否则取最近 2 秒内本机伤害量最大的目标；新候选持续领先 1.5 秒才切换，主目标改变、当前目标死亡满 3 秒或离场时立即切换；
 /// 没有本机伤害时依次回退到怪物主目标、上一个目标（至多 10 秒）、HP 正在更新且最近掉血的首领；
 /// 本机不在战斗中且 10 秒内没有本机伤害与主目标时清空。选中目标的血量由同场首领体现时改指该首领。
 /// </summary>
@@ -23,6 +23,7 @@ internal sealed class CurrentTargetSelector
     private double lastDamageMs = double.NegativeInfinity;
     private EntityKey? mainTarget;
     private bool mainKnown, mainChanged;
+    private double mainSinceMs = double.NegativeInfinity;
     private EntityKey? current;
     private string basis = RecentDamage;
     private double selectedMs, activeMs;
@@ -40,16 +41,17 @@ internal sealed class CurrentTargetSelector
         lastDamageMs = Math.Max(lastDamageMs, at);
     }
 
-    public void MainTarget(EntityKey? target)
+    /// <param name="at">收到主目标变化的观察单调时点。</param>
+    public void MainTarget(EntityKey? target, double at)
     {
         if (mainKnown && target == mainTarget) return;
-        mainChanged = mainKnown || target is not null; mainTarget = target; mainKnown = true;
+        mainChanged = mainKnown || target is not null; mainTarget = target; mainKnown = true; mainSinceMs = at;
     }
 
     public void Clear()
     {
         hits.Clear(); current = null; pending = null; deadSince = null; mainTarget = null; mainKnown = false; mainChanged = false;
-        lastDamageMs = double.NegativeInfinity;
+        lastDamageMs = double.NegativeInfinity; mainSinceMs = double.NegativeInfinity;
     }
 
     /// <param name="health">实体当前的有效血量（已按“由同场首领体现”调整）。</param>
@@ -73,7 +75,10 @@ internal sealed class CurrentTargetSelector
         EntityKey? candidate = null; var candidateBasis = RecentDamage;
         if (hits.Count > 0 && hits.Any(hit => hit.At >= now - ActiveWindowMs))
         {
-            if (mainTarget is { } main && Alive(main) && hits.Any(hit => hit.Target == main)) { candidate = main; candidateBasis = MainTargetBasis; }
+            // 游戏里改选的目标在还没打到它之前就以它为准：改选后 3 秒内视同已命中，打到它之后照常按命中保持。
+            var freshMain = mainTarget is { } picked && now - mainSinceMs < ActiveWindowMs && entities.TryGetValue(picked, out var pickedEntity)
+                && pickedEntity.Role.KnownValue == CombatEntityRole.Monster;
+            if (mainTarget is { } main && Alive(main) && (freshMain || hits.Any(hit => hit.Target == main))) { candidate = main; candidateBasis = MainTargetBasis; }
             else
             {
                 var lead = hits.Where(hit => hit.At >= now - LeadWindowMs && Alive(hit.Target))

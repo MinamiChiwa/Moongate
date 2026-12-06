@@ -354,7 +354,14 @@
           "Avalonia.Desktop": "[12.1.6, )",
           "Avalonia.Themes.Fluent": "[12.1.6, )",
           "MabiTool.Client": "[0.1.0, )",
+          "MabiTool.Desktop.Fonts": "[0.1.0, )",
           "MabiTool.ModuleSdk": "[0.1.0, )"
+        }
+      },
+      "mabitool.desktop.fonts": {
+        "type": "Project",
+        "dependencies": {
+          "Avalonia": "[12.1.6, )"
         }
       },
       "mabitool.modulesdk": {

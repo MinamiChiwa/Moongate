@@ -310,8 +310,12 @@
                         </DataTemplate>
                       </tables:TableColumn.CellTemplate>
                     </tables:TableColumn>
-                    <tables:TableColumn Id="share" HeaderKey="C.ColUptimeShare" Path="Share" Kind="Number" Width="110" ToolTipPath="Tip" />
-                    <tables:TableColumn Id="active" HeaderKey="C.ColUptimeActive" Path="Active" Kind="Number" Width="110" ToolTipPath="Tip" />
+                    <tables:TableColumn Id="share" HeaderKey="C.ColUptimeShare" Path="Share" Kind="Number" Width="96" ToolTipPath="Tip" />
+                    <tables:TableColumn Id="active" HeaderKey="C.ColUptimeActive" Path="Active" Kind="Number" Width="96" ToolTipPath="Tip" />
+                    <tables:TableColumn Id="bonus" HeaderKey="C.ColUptimeBonus" Path="Bonus" Width="260" MinWidth="80" ToolTipPath="BonusTip" />
+                    <tables:TableColumn Id="damage" HeaderKey="C.ColUptimeDamage" Path="Damage" Kind="Number" Width="124" ToolTipPath="Tip"
+                                        Display="{x:Static combat:CombatNumberFormat.Display}" />
+                    <tables:TableColumn Id="damageShare" HeaderKey="C.ColUptimeDamageShare" Path="DamageShare" Kind="Number" Width="96" ToolTipPath="Tip" />
                   </tables:DataTable>
                 </StackPanel>
               </Border>

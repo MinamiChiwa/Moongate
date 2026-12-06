@@ -147,7 +147,7 @@ internal sealed class EffectTracker(CombatLimits limits, Func<long> otherCacheBy
         var snapshot = new EffectsSnapshot(key, entity.Complete && entity.InScope, views.Select(x => x.Instance).ToArray(),
             entity.LastObserved, views.Any(x => x.Stale) || !entity.InScope ? ObservationQuality.Stale : entity.Complete ? ObservationQuality.Confirmed : ObservationQuality.Unknown,
             owner, observation, CombatSession.EntityId(key), revision);
-        return new(snapshot.EntityId!, owner, observation, revision, snapshot, views);
+        return new(snapshot.EntityId!, owner, observation, revision, snapshot, views) { MonotonicMs = mono };
     }
     /// <summary>
     /// 生效时长的基线：实体当前仍在生效（未确认移除、未预计到期）的实例，时长按 <paramref name="mono"/> 改写为剩余时长；

@@ -95,6 +95,10 @@ public sealed class EffectLifecycleTests
         Assert.Equal([(300UL, (double?)8000d, (double?)0.8), (400UL, 6000d, 0.6), (500UL, 4000d, 0.4), (600UL, 9000d, 0.9), (700UL, null, null)],
             uptime.Effects.Select(x => (x.EffectId.Value, x.ActiveMs, x.Ratio)));
         Assert.Equal("effect-end-unknown", uptime.Effects.Single(x => x.EffectId.Value == 700).Reason);
+        // 覆盖期间伤害：1000 与 8000 两次各 100，计入当时有实例在场的效果；500（2000–7000）没有覆盖到伤害，未知的 700 为空。
+        Assert.Equal(200, uptime.Damage!.Value.Value);
+        Assert.Equal([(300UL, (System.Numerics.BigInteger?)200, (double?)1d), (400UL, 200, 1d), (500UL, 0, 0d), (600UL, 100, 0.5), (700UL, null, null)],
+            uptime.Effects.Select(x => (x.EffectId.Value, x.DamageWhileActive?.Value, x.DamageShare)));
         var projected = CombatNameProjection.Project(encounter, new Polarities()).EffectUptime!.Effects;
         Assert.Equal(("效果300", "buff"), (projected[0].ResolvedName!.Text, projected[0].Polarity));
         Assert.Equal("debuff", projected.Single(x => x.EffectId.Value == 700).Polarity);

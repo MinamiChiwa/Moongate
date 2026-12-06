@@ -622,6 +622,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
     /// 战斗数据：只在有战斗视图可见（DPS检测页、明细窗口或战斗浮窗元件）时读取，按事件标记的对象读：摘要与缺口事件读快照，
     /// 效果事件只读列出的实体（本机效果在快照里，怪物效果单独读），分段结算与用户操作读战斗记录，测量事件直接采用事件里的状态。
     /// 范围汇总、怪物效果与覆盖率按各自的修订键读取，键没变就沿用上次结果；修订与结果都没变时不通知界面。
+    /// 覆盖率、首击与明细交给后台读取，这一轮读完快照、范围与效果就交给界面。
     /// </summary>
     private async Task RefreshCombatAsync(MabiToolClient api, bool simulation, CancellationToken token)
     {
@@ -650,6 +651,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             current = state;
         }
         Interlocked.Increment(ref combatRounds);
+        roundStartedAt = System.Diagnostics.Stopwatch.GetTimestamp();
 
         // 相互独立的读取并行发出。
         var snapshotRead = (flags & Due.Snapshot) != 0 ? api.GetCombatSnapshotAsync(token) : null;
@@ -665,7 +667,8 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         {
             var snapshot = await snapshotRead;
             workspace = snapshot.Data;
-            lock (gate) { combatResourceRevision = snapshot.ResourceRevision.ToString(); selfEffectsAt = Now; }
+            var effectsAt = EffectClock(workspace?.SelfEffects?.MonotonicMs ?? workspace?.Observation.MonotonicMs, simulation);
+            lock (gate) { combatResourceRevision = snapshot.ResourceRevision.ToString(); selfEffectsAt = effectsAt; }
         }
         if (historyRead is not null) historyPage = await historyRead;
         // 能否开始测量取决于观察是否在进行并已收到观测帧，宿主不为它推送事件：测量尚不可用、或观察换了或状态变了时随快照补读一次。
@@ -692,7 +695,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             CombatEntityEffects? effects = null; string? problem = null;
             try { effects = await api.GetCombatEntityEffectsAsync(selected.Id, token); }
             catch (MabiToolApiException error) { problem = error.Problem?.Code ?? $"http.{error.Status}"; }
-            target = (selected.Id, effects, problem, Now);
+            target = (selected.Id, effects, problem, EffectClock(effects?.MonotonicMs, simulation));
         }
         lock (gate) targetRead = target;
         // 收藏浮窗的目标项取当前攻击目标（快照 currentTarget）的效果：与效果目标是同一实体时沿用，否则按同一规则另读。
@@ -705,29 +708,16 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             CombatEntityEffects? effects = null; string? problem = null;
             try { effects = await api.GetCombatEntityEffectsAsync(aimId, token); }
             catch (MabiToolApiException error) { problem = error.Problem?.Code ?? $"http.{error.Status}"; }
-            aimEffects = (aimId, effects, problem, Now);
+            aimEffects = (aimId, effects, problem, EffectClock(effects?.MonotonicMs, simulation));
         }
         lock (gate) aimRead = aimEffects;
-        // 换了范围或目标后的这一轮：范围结果与目标效果一到就先交给界面，覆盖率、首击与明细随后读到再更新。它们按时间线分页查询，
-        // 数据多时一轮要数百毫秒，切换不等它们；首击属于旧选择，先清空（显示未读取）。
-        if (current.RangeKey != chosen.Key)
-        {
-            lock (gate)
-            {
-                state = state with { Workspace = workspace, History = history, TargetEffects = target.Effects, Simulation = simulation,
-                    FirstAttacks = null, Range = range, RangeProblem = rangeProblem, Measurement = measurement, MeasurementAt = measurementTime,
-                    EffectProblem = target.Problem, RangeKey = chosen.Key, EffectsAt = selfEffectsAt, TargetEffectsAt = target.At,
-                    AimEffects = aimEffects.Effects, AimEffectsAt = aimEffects.At };
-                AdoptLive(workspace, simulation);
-            }
-            Notify();
-        }
-        var coverage = await CoverageAsync(api, workspace, token);
-        // 首击只在 DPS检测页显示：页面切走后不读取它的时间线。只为最新捕获事件而来的一轮沿用上次的首击与明细，间隔到时补读。
-        var firstAttacks = !visible ? null : secondary || current.RangeKey != chosen.Key ? await FirstAttacksAsync(api, workspace, range, history, chosen, token)
-            : current.FirstAttacks;
-        if (secondary) await RefreshDetailAsync(api, workspace, history, range, rangeProblem, chosen.Key, token);
-        else if (visible || combatDetailOpen || chosen.Scope != "segment" || chosen.Target is not null)
+        // 覆盖率、首击与明细按时间线在宿主上统计，数据多时一次数百毫秒：交给后台读取（RunSecondaryAsync），这一轮不等它们。
+        // 快照、范围与目标效果读到就交给界面，之后到达的事件也不排在这些查询后面；界面先沿用它们已读到的结果，读完再更新。
+        // 首击只在 DPS检测页显示：页面切走后不读取它的时间线；换了范围或目标时首击属于旧选择，先清空（显示未读取）。
+        // 只为最新捕获事件而来的一轮不重读首击与明细，间隔到时补读。
+        var rangeChanged = current.RangeKey != chosen.Key;
+        var wantFirst = visible && (secondary || rangeChanged);
+        if (!secondary && (visible || combatDetailOpen || chosen.Scope != "segment" || chosen.Target is not null))
             lock (gate) { var at = lastSecondaryRead + Span(SecondaryInterval); followUpAt = followUpAt == 0 ? at : Math.Min(followUpAt, at); }
 
         string? resource;
@@ -739,18 +729,20 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         var next = string.Join('|', resource, workspace?.Revision, summary?.DurationMs, summary?.EncounterDps, summary?.RollingDps,
             aim?.EntityId, aim?.Health?.Current, aim?.Health?.Maximum, aim?.Health?.State, aim?.Health?.Reason, aim?.Health?.Stale, aim?.Dead,
             aim?.IsBoss, aim?.RedirectedFrom, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
-            page.Revision, target.Effects?.Revision, target.Id, target.Problem, aimEffects.Effects?.Revision, aimEffects.Id, coverage.Count,
-            string.Join(',', coverage.Select(item => item.Ratio)), firstAttacks?.Count, firstAttacks?.FirstOrDefault()?.MonotonicMs, range?.Result.Revision,
+            page.Revision, target.Effects?.Revision, target.Id, target.Problem, aimEffects.Effects?.Revision, aimEffects.Id, range?.Result.Revision,
             range?.Result.Summary.AttributedDamage, range?.TargetId, rangeProblem, chosen.Key, measurement?.Revision, measurement?.Phase,
             measurement?.Damage, measurement?.CurrentDps, measurement?.Available, measurement?.UnavailableReason,
-            AutoSignature(), TimelineSignature());
-        bool changed;
+            AutoSignature());
+        bool changed, coverageDue;
         lock (gate)
         {
             changed = shown || next != combatSignature;
             combatSignature = next;
+            // 覆盖率与首击取后台读取已写入的最新结果（同一把锁内取用与写入，不会用旧结果盖掉刚读到的）。
+            (var coverage, coverageDue) = CoverageNow(workspace);
             if (changed)
             {
+                var firstAttacks = !visible || state.RangeKey != chosen.Key ? null : state.FirstAttacks;
                 state = state with { Workspace = workspace, History = history, TargetEffects = target.Effects, Coverage = coverage, Simulation = simulation,
                     FirstAttacks = firstAttacks, Range = range, RangeProblem = rangeProblem, Measurement = measurement, MeasurementAt = measurementTime,
                     EffectProblem = target.Problem, RangeKey = chosen.Key, EffectsAt = selfEffectsAt, TargetEffectsAt = target.At,
@@ -759,7 +751,99 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             }
         }
         if (changed) Notify();
+        if (coverageDue || wantFirst || secondary)
+            StartSecondary(new(api, token, workspace, history, range, rangeProblem, chosen, wantFirst, secondary));
     }
+
+    /// <summary>
+    /// 效果剩余时间的起算时刻（Stopwatch 刻度）：宿主按观察单调时点 <paramref name="mono"/> 计算剩余时间，实时抓包时它与本机单调时钟同一时间轴，
+    /// 从这一时点起递减，倒计时不再多出抓包到显示的延迟。没有时点、模拟来源，或时点不在本机时钟上（晚于此刻、早于 10 分钟前）时从此刻起算。
+    /// </summary>
+    internal static long EffectClock(double? mono, bool simulation)
+    {
+        var now = Now;
+        if (simulation || mono is not { } ms || !double.IsFinite(ms) || ms <= 0) return now;
+        var at = (long)(ms * (Stopwatch.Frequency / 1000d));
+        return at <= now && now - at <= Span(TimeSpan.FromMinutes(10)) ? at : now;
+    }
+
+    /// <summary>后台读取的一份请求：发出时的连接、选择与数据，以及要不要读首击、明细（覆盖率按到期判断）。</summary>
+    private sealed record SecondaryRead(MabiToolClient Api, CancellationToken Token, CombatWorkspace? Workspace, IReadOnlyList<CombatEncounter> History,
+        CombatRangeSummary? Range, string? RangeProblem, CombatSelectionSnapshot Chosen, bool FirstAttacks, bool Detail);
+
+    private Task? secondaryTask;
+    private SecondaryRead? secondaryNext;
+
+    /// <summary>
+    /// 发出后台读取：同一时间只有一个在进行；进行中又有新的请求时只记下最新的一份（首击、明细的需要合并），完成后接着读，不排长队。
+    /// </summary>
+    private void StartSecondary(SecondaryRead read)
+    {
+        lock (gate)
+        {
+            if (secondaryTask is not null)
+            {
+                secondaryNext = secondaryNext is { } queued
+                    ? read with { FirstAttacks = read.FirstAttacks || queued.FirstAttacks && queued.Chosen.Key == read.Chosen.Key, Detail = read.Detail || queued.Detail }
+                    : read;
+                return;
+            }
+            secondaryTask = Task.Run(() => RunSecondaryAsync(read));
+        }
+    }
+
+    private async Task RunSecondaryAsync(SecondaryRead read)
+    {
+        while (true)
+        {
+            try { await SecondaryAsync(read); }
+            catch (Exception error) when (error is MabiToolApiException or HttpRequestException or IOException or OperationCanceledException
+                or InvalidOperationException or ObjectDisposedException) { }
+            lock (gate)
+            {
+                if (secondaryNext is not { } next || next.Token.IsCancellationRequested) { secondaryNext = null; secondaryTask = null; return; }
+                read = next; secondaryNext = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 覆盖率、首击与明细的后台读取：读到后写回当前状态（分段与选择仍是发出时的那一个才采用），内容有变化时通知界面；
+    /// 读取期间安排的补读时刻可能早于战斗循环正在等的时刻，结束时唤醒它重新计算等待。
+    /// </summary>
+    private async Task SecondaryAsync(SecondaryRead read)
+    {
+        var (api, token) = (read.Api, read.Token);
+        if (token.IsCancellationRequested) return;
+        var timeline = TimelineSignature();
+        var coverage = await ReadCoverageAsync(api, read.Workspace, token);
+        IReadOnlyList<CombatDamageEvent>? firstAttacks = null;
+        if (read.FirstAttacks) firstAttacks = await FirstAttacksAsync(api, read.Workspace, read.Range, read.History, read.Chosen, token);
+        if (read.Detail) await RefreshDetailAsync(api, read.Workspace, read.History, read.Range, read.RangeProblem, read.Chosen.Key, token);
+        bool changed = false;
+        lock (gate)
+        {
+            if (coverage is not null && state.Workspace?.Encounter?.Id == read.Workspace?.Encounter?.Id && !SameCoverage(coverage, state.Coverage))
+            {
+                state = state with { Coverage = coverage };
+                changed = true;
+            }
+            if (read.FirstAttacks && state.RangeKey == read.Chosen.Key && !SameFirstAttacks(firstAttacks, state.FirstAttacks))
+            {
+                state = state with { FirstAttacks = firstAttacks };
+                changed = true;
+            }
+        }
+        if (changed || TimelineSignature() != timeline) Notify();
+        SignalCombat();
+    }
+
+    private static bool SameCoverage(IReadOnlyList<CombatEffectCoverage> a, IReadOnlyList<CombatEffectCoverage> b) =>
+        a.Count == b.Count && a.Zip(b).All(pair => pair.First.EntityId == pair.Second.EntityId && pair.First.EffectId == pair.Second.EffectId
+            && Equals(pair.First.Ratio, pair.Second.Ratio));
+
+    private static bool SameFirstAttacks(IReadOnlyList<CombatDamageEvent>? a, IReadOnlyList<CombatDamageEvent>? b) =>
+        ReferenceEquals(a, b) || a is not null && b is not null && a.Count == b.Count && a.FirstOrDefault()?.MonotonicMs == b.FirstOrDefault()?.MonotonicMs;
 
     private static async Task<T?> TryRead<T>(Func<Task<T>> read) where T : class
     {
@@ -768,28 +852,28 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
     }
 
     /// <summary>
-    /// 当前分段的效果覆盖率：分段换了立即读；同一分段修订变化时至多每 <see cref="CoverageInterval"/> 读一次，
-    /// 间隔内的变化安排一次补读。分段的时间线在后端写入前查不到：同一分段得到 404 后等它的修订变化再查。
+    /// 调用方持有 gate。当前分段已读到的效果覆盖率，以及要不要重读：分段换了立即读；同一分段修订变化时至多每 <see cref="CoverageInterval"/>
+    /// 读一次，间隔内的变化安排一次补读。分段的时间线在后端写入前查不到：同一分段得到 404 后等它的修订变化再查。
     /// </summary>
-    private async Task<IReadOnlyList<CombatEffectCoverage>> CoverageAsync(MabiToolClient api, CombatWorkspace? workspace, CancellationToken token)
+    private (IReadOnlyList<CombatEffectCoverage> Coverage, bool Due) CoverageNow(CombatWorkspace? workspace)
     {
-        if (workspace?.Encounter is not { } encounter) return [];
+        if (workspace?.Encounter is not { } encounter) return ([], false);
         var revision = encounter.Revision.ToString();
-        var marker = $"{encounter.Id}|{revision}";
-        lock (gate)
-        {
-            if (missingTimeline == marker) return [];
-            if (coverageRead is { } read && read.EncounterId == encounter.Id)
-            {
-                if (read.Revision == revision) return read.Coverage;
-                if (!Elapsed(read.At, CoverageInterval))
-                {
-                    var at = read.At + Span(CoverageInterval);
-                    followUpAt = followUpAt == 0 ? at : Math.Min(followUpAt, at);
-                    return read.Coverage;
-                }
-            }
-        }
+        if (missingTimeline == $"{encounter.Id}|{revision}") return ([], false);
+        if (coverageRead is not { } read || read.EncounterId != encounter.Id) return ([], true);
+        if (read.Revision == revision) return (read.Coverage, false);
+        if (Elapsed(read.At, CoverageInterval)) return (read.Coverage, true);
+        var at = read.At + Span(CoverageInterval);
+        followUpAt = followUpAt == 0 ? at : Math.Min(followUpAt, at);
+        return (read.Coverage, false);
+    }
+
+    /// <summary>后台读取覆盖率（到期时才读）；没有读取时为空，查不到时为空表。</summary>
+    private async Task<IReadOnlyList<CombatEffectCoverage>?> ReadCoverageAsync(MabiToolClient api, CombatWorkspace? workspace, CancellationToken token)
+    {
+        lock (gate) if (!CoverageNow(workspace).Due) return null;
+        var encounter = workspace!.Encounter!;
+        var revision = encounter.Revision.ToString();
         try
         {
             var coverage = (await api.QueryCombatTimelineAsync(encounter.Id, new(PageSize: 1), token)).EffectCoverage;
@@ -798,7 +882,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         }
         catch (MabiToolApiException error)
         {
-            if (error.Status == 404) lock (gate) missingTimeline = marker;
+            if (error.Status == 404) lock (gate) missingTimeline = $"{encounter.Id}|{revision}";
             return [];
         }
     }
@@ -832,12 +916,15 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
     private void Notify()
     {
         if (Interlocked.Exchange(ref notifyQueued, 1) == 1) return;
+        var posted = System.Diagnostics.Stopwatch.GetTimestamp();
         dispatch(() =>
         {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             Volatile.Write(ref notifyQueued, 0);
             Changed?.Invoke(this, EventArgs.Empty);
-            // 界面已按这次通知重读并显示：记下显示的战斗数据距抓包时刻的延迟。
-            RecordDisplayed();
+            // 界面已按这次通知重读并显示：记下显示的战斗数据距抓包时刻的延迟，以及排队与整页刷新的耗时。
+            RecordDisplayed(System.Diagnostics.Stopwatch.GetElapsedTime(posted, started).TotalMilliseconds,
+                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         });
     }
 

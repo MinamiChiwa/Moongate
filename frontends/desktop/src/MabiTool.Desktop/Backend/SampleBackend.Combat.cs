@@ -34,6 +34,12 @@ public sealed partial class SampleBackend
     /// <summary>测试用：当前范围的结果不完整。</summary>
     internal bool IncompleteRange { get; set; }
 
+    /// <summary>
+    /// 明细里显示时间占比样例（加成、覆盖期间伤害与伤害占比各种取值）：<c>--sample</c> 启动时打开；测试缺省关闭，
+    /// 页面布局与依赖效果倒计时的用例保持原来的内容。
+    /// </summary>
+    internal bool ShowUptime { get; init; }
+
     /// <summary>测试用：范围内另有这么多个目标（“小怪 1”…，伤害依次递减），用来检查目标标签折叠成一行。</summary>
     internal int ExtraRangeTargets { get; set; }
 
@@ -201,6 +207,7 @@ public sealed partial class SampleBackend
                 new(Pick("间接伤害", "間接傷害"), "10%", 0.10, $"42 / 412 {times}"),
                 new(Pick("持续伤害", "持續傷害"), "18%", 0.18, $"74 / 412 {times}")
             ],
+            Uptime = ShowUptime ? CombatMapper.Uptime(UptimeSample()) : null,
             CanSave = true,
             DefaultRecordName = Pick("整场 11/14 21:30", "整場 11/14 21:30"),
             Dungeon = CombatMapper.Dungeon(SampleDungeon, new(true, null)),
@@ -215,5 +222,25 @@ public sealed partial class SampleBackend
                 new(Pick("命中次数", "命中次數"), "412", false)
             ]
         };
+    }
+
+    // 时间占比样例：随层数放大的单层加成（“每层”）、减少类为负值（冷却时间 −5%）、需条件的修改项、覆盖期间伤害与伤害占比，
+    // 以及生效时长未知（覆盖期间伤害与伤害占比为“未知”）与没有归类来源（加成“未读取”）的行。
+    private static MabiTool.Contracts.CombatEffectUptimeSummary UptimeSample()
+    {
+        static MabiTool.Contracts.CombatResolvedName Name(ulong id, string text) => new("effect", new(id), text, CombatNames.Resolved);
+        static MabiTool.Contracts.CombatEffectTraits Traits(string[] categories, params MabiTool.Contracts.CombatEffectModifier[] modifiers) =>
+            new(false, categories, modifiers, []);
+        return new("self-effect-uptime-v1", 151000, 151000,
+        [
+            new(new(1201), 98000, 98000d / 151000, null, Name(1201, "戰鬥吟唱"), "buff", new(1_812_400), 0.6516,
+                Traits(["attack", "damage", "speed"], new("attack", "AttackPowerMultiplier", 0.05, true), new("speed", "CastingSpeed", 0.075, true),
+                    new("damage", "DamageMultiplier", 0.1, true, Conditional: true)) with { ScalesWithStacks = true }),
+            new(new(1304), 40000, 40000d / 151000, null, Name(1304, "迅捷"), "buff", new(702_300), 0.2525,
+                Traits(["speed", "cooldown"], new("speed", "RunSpeedMultiplier", 0.2, true), new("cooldown", "CooldownReduceRate", -0.05, true))),
+            new(new(1402), null, null, "effect-end-unknown", Name(1402, "守護"), "buff", null, null,
+                Traits(["defense"], new MabiTool.Contracts.CombatEffectModifier("defense", "PercentDamageReduction", -0.2, true))),
+            new(new(1450), 12000, 12000d / 151000, null, Name(1450, "祝福"), "buff", new(180_500), 0.0649)
+        ], [], new(2_781_420));
     }
 }

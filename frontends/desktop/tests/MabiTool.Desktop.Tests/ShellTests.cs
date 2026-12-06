@@ -136,6 +136,10 @@ public sealed class ShellTests
     public void InterfaceStartsInSimplifiedSwitchesToTraditionalAndKeepsGameNames()
     {
         string[] gameNames = ["琉特", "重擊", "連續射擊", "火球術", "戰鬥吟唱", "破甲", "緩速"];
+        // 效果名称在效果卡片的明细视图里逐条显示（缺省即明细，这里明确设定）。
+        MabiTool.Desktop.Pages.Combat.CombatEffectFavorites.Use(null);
+        MabiTool.Desktop.Pages.Combat.CombatEffectFavorites.SetSelfDetail(true);
+        MabiTool.Desktop.Pages.Combat.CombatEffectFavorites.SetTargetDetail(true);
         var window = LayoutProbe.Open(new SampleBackend(), 1280, 860, "combat-observation");
         // 明细表在 1280×860 下位于首屏以下，是虚拟化表格：先滚到表格处，行才生成。
         void RevealDamageTable()
@@ -172,6 +176,7 @@ public sealed class ShellTests
         {
             window.Close();
             ResetAppearance();
+            MabiTool.Desktop.Pages.Combat.CombatEffectFavorites.Use(null);
         }
     }
 

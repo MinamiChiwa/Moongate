@@ -5,8 +5,15 @@ using MabiTool.Desktop.Backend;
 
 namespace MabiTool.Desktop.Pages.Combat;
 
-/// <summary>“已提取到的 Buff”目录里的一项：效果编号、名称（游戏原文，未解析时为“未知效果 #编号”）与极性。</summary>
-public sealed record EffectCatalogEntry(string Id, string Name, EffectPolarity Polarity);
+/// <summary>
+/// “已提取到的 Buff”目录里的一项：效果编号、名称（游戏原文，未解析时为“未知效果 #编号”）与极性，
+/// 以及出现过的范围（<see cref="Self"/> 自身、<see cref="Target"/> 怪物；旧文件与只从客户端表收藏的项两者都为假，即范围未知）。
+/// </summary>
+public sealed record EffectCatalogEntry(string Id, string Name, EffectPolarity Polarity)
+{
+    public bool Self { get; init; }
+    public bool Target { get; init; }
+}
 
 /// <summary>
 /// 收藏层里的一行：编号、名称、极性、是否已收藏，以及客户端 Buff 表的描述（没有时为空）、是否本机观测到过、名称是否与其他项重名。
@@ -38,7 +45,7 @@ public sealed record FavoriteEntryView(string Id, string Name, EffectPolarity Po
 public sealed record FavoriteSearchResult(IReadOnlyList<FavoriteEntryView> Items, int Total);
 
 /// <summary>
-/// DPS 模块的 Buff 收藏与“只显示收藏”筛选：整个前端只有这一份状态，主页面、DPS 明细窗口与浮窗都读它。
+/// DPS 模块的 Buff 收藏、“只显示收藏”筛选与效果卡片的“明细／加成归类”视图：整个前端只有这一份状态，主页面、DPS 明细窗口与浮窗都读它。
 /// 后端适配层在 <c>GetCombat</c> 里统一套用筛选并顺带记下本机观测到的效果（“已提取到的 Buff”目录，至多 <see cref="MaximumCatalog"/> 项），
 /// 页面与浮窗只显示结果，不各自筛选。收藏与筛选属于界面的显示选择（与表格列设置、背包备注同类），保存在前端文件
 /// 工具根下的 <c>desktop\combat-effects.json</c>；应用启动时由 <see cref="Use"/> 换成该文件，测试与样本只在内存里。
@@ -67,6 +74,12 @@ public static class CombatEffectFavorites
 
     public static bool SelfOnly { get; private set; }
     public static bool TargetOnly { get; private set; }
+    /// <summary>
+    /// 自身与怪物效果卡片的视图：为真时是“明细”（效果条目列表，缺省），为假时是“加成归类”（一竖列类别行）；浮窗的两个效果元件共用。
+    /// 文件里记为 <c>SelfBonus</c>、<c>TargetBonus</c>（真为加成归类），旧文件的 <c>SelfDetail</c>、<c>TargetDetail</c> 不再读取，按明细显示。
+    /// </summary>
+    public static bool SelfDetail { get; private set; } = true;
+    public static bool TargetDetail { get; private set; } = true;
     public static IReadOnlyCollection<string> Favorites => favorites;
     public static int CatalogCount => catalog.Count;
 
@@ -77,6 +90,8 @@ public static class CombatEffectFavorites
         public List<string>? Favorites { get; set; }
         public bool SelfOnly { get; set; }
         public bool TargetOnly { get; set; }
+        public bool SelfBonus { get; set; }
+        public bool TargetBonus { get; set; }
         public List<EffectCatalogEntry>? Catalog { get; set; }
     }
 
@@ -85,7 +100,7 @@ public static class CombatEffectFavorites
     {
         path = file;
         Version++;
-        favorites.Clear(); catalog.Clear(); SelfOnly = TargetOnly = false;
+        favorites.Clear(); catalog.Clear(); SelfOnly = TargetOnly = false; SelfDetail = TargetDetail = true;
         if (file is null || !File.Exists(file)) return;
         try
         {
@@ -94,6 +109,7 @@ public static class CombatEffectFavorites
             foreach (var entry in document.Catalog ?? [])
                 if (entry is { Id.Length: > 0, Name.Length: > 0 } && (catalog.Count < MaximumCatalog || favorites.Contains(entry.Id))) catalog[entry.Id] = entry;
             SelfOnly = document.SelfOnly; TargetOnly = document.TargetOnly;
+            SelfDetail = !document.SelfBonus; TargetDetail = !document.TargetBonus;
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException) { }
     }
@@ -141,7 +157,7 @@ public static class CombatEffectFavorites
             var rename = Unresolved(id, known.Name);
             var repolar = known.Polarity == EffectPolarity.Unknown && polarity != EffectPolarity.Unknown;
             if (!rename && !repolar) return false;
-            catalog[id] = new(id, rename ? name : known.Name, repolar ? polarity : known.Polarity);
+            catalog[id] = known with { Name = rename ? name : known.Name, Polarity = repolar ? polarity : known.Polarity };
             return true;
         }
         catalog[id] = new(id, name, polarity);
@@ -169,6 +185,18 @@ public static class CombatEffectFavorites
     {
         if (TargetOnly == value) return;
         TargetOnly = value; Version++; Save(); Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    public static void SetSelfDetail(bool value)
+    {
+        if (SelfDetail == value) return;
+        SelfDetail = value; Version++; Save(); Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    public static void SetTargetDetail(bool value)
+    {
+        if (TargetDetail == value) return;
+        TargetDetail = value; Version++; Save(); Changed?.Invoke(null, EventArgs.Empty);
     }
 
     /// <summary>收藏层一次至多列出的行数；符合条件的更多时写明总数，请用户输入更多文字缩小范围。</summary>
@@ -235,28 +263,62 @@ public static class CombatEffectFavorites
     private sealed record Candidate(string Id, string Name, string Key, EffectPolarity Polarity, string? Description, bool Observed);
 
     /// <summary>
-    /// 记下这份数据里的效果（已解析的名称覆盖未解析的），排好顺序（收藏在前、按首次出现），再按“只显示收藏”筛选自身与怪物效果。
-    /// 主页面、明细窗口与浮窗拿到的都是这一份结果。
+    /// 记下这份数据里的效果与出现范围（已解析的名称覆盖未解析的），排好顺序（收藏在前、按首次出现），给出两张卡片的收藏区
+    /// （<see cref="FavoriteRows"/>），再按“只显示收藏”筛选自身与怪物效果。主页面、明细窗口与浮窗拿到的都是这一份结果。
     /// </summary>
     public static CombatPageData Apply(CombatPageData data)
     {
-        Record(data.SelfEffects.Concat(data.TargetEffects).Concat(data.AimEffects));
+        Record(data.SelfEffects, self: true);
+        Record(data.TargetEffects.Concat(data.AimEffects), self: false);
         // 后端没能解析名称（名称表读取中或不可用）而目录里有原文时显示目录里的原文（例如收藏时从客户端表记下的名称）。
         data = data with { SelfEffects = Named(data.SelfEffects), TargetEffects = Named(data.TargetEffects), AimEffects = Named(data.AimEffects) };
         // 顺序与倒计时总时长按全部效果记住（筛选之前），收藏的排在前面。
         var allSelf = CombatEffectOrder.Arrange(data.SelfEffects, "self");
         var allTarget = CombatEffectOrder.Arrange(data.TargetEffects, "target");
+        // 占位行的范围键与生效条目相同（怪物取当前效果目标），触发时沿用同一行。
+        var targetScope = allTarget.FirstOrDefault()?.Scope ?? data.TargetChips.FirstOrDefault(chip => chip.Current)?.Id ?? string.Empty;
         // 收藏浮窗不受“只显示收藏”影响：自身取筛选前的全部，目标取当前攻击目标的全部（另记倒计时总时长）。
-        data = data with { SelfEffects = allSelf, TargetEffects = allTarget, AllSelfEffects = allSelf, AimEffects = data.AimEffects.Count > 0 ? CombatEffectOrder.Arrange(data.AimEffects, "aim") : data.AimEffects };
+        data = data with
+        {
+            SelfEffects = allSelf, TargetEffects = allTarget, AllSelfEffects = allSelf, AllTargetEffects = allTarget,
+            AimEffects = data.AimEffects.Count > 0 ? CombatEffectOrder.Arrange(data.AimEffects, "aim") : data.AimEffects,
+            SelfFavoriteRows = FavoriteRows(allSelf, self: true, "self"), TargetFavoriteRows = FavoriteRows(allTarget, self: false, targetScope)
+        };
         MabiTool.Desktop.Overlay.FavoriteEffectTracker.Observe(data);
-        var self = SelfOnly ? allSelf.Where(row => row.Favorite).ToList() : allSelf;
-        var target = TargetOnly ? allTarget.Where(row => row.Favorite).ToList() : allTarget;
         if (!SelfOnly && !TargetOnly) return data;
         return data with
         {
-            SelfEffects = self, TargetEffects = target,
-            SelfFavoritesEmpty = SelfOnly && self.Count == 0 && data.SelfEffects.Count > 0,
-            TargetFavoritesEmpty = TargetOnly && target.Count == 0 && data.TargetEffects.Count > 0
+            SelfEffects = SelfOnly ? allSelf.Where(row => row.Favorite).ToList() : allSelf,
+            TargetEffects = TargetOnly ? allTarget.Where(row => row.Favorite).ToList() : allTarget
+        };
+    }
+
+    /// <summary>
+    /// 一张卡片的收藏区：这张卡片里正在生效的收藏，加上属于这张卡片而没有生效的收藏（占位行，名称与极性取目录）。
+    /// 属于哪张卡片按目录记下的出现范围：自身卡片放在自身出现过或范围未知（旧目录、只从客户端表收藏）的收藏，怪物卡片放在怪物身上出现过的收藏。
+    /// 顺序固定：正面、负面、其他，再按名称与编号，生效与否不改变位置。
+    /// </summary>
+    internal static IReadOnlyList<EffectRow> FavoriteRows(IReadOnlyList<EffectRow> active, bool self, string scope)
+    {
+        if (favorites.Count == 0) return [];
+        var live = new Dictionary<string, EffectRow>(StringComparer.Ordinal);
+        foreach (var row in active) if (row is { Favorite: true, EffectId: { } id }) live.TryAdd(id, row);
+        return favorites.Where(id => live.ContainsKey(id) || Belongs(id, self))
+            .Select(id => live.TryGetValue(id, out var row) ? row : Dormant(id, scope))
+            .OrderBy(row => row.Polarity switch { EffectPolarity.Positive => 0, EffectPolarity.Negative => 1, _ => 2 })
+            .ThenBy(row => row.Name, StringComparer.Ordinal).ThenBy(row => row.EffectId, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static bool Belongs(string id, bool self) =>
+        catalog.TryGetValue(id, out var entry) ? self ? entry.Self || !entry.Target : entry.Target : self;
+
+    private static EffectRow Dormant(string id, string scope)
+    {
+        var name = NameOf(id) ?? Localization.UiText.Pick($"未知效果 #{id}", $"未知效果 #{id}");
+        return new EffectRow(string.Empty, name, string.Empty, string.Empty, string.Empty, id, name, PolarityOf(id), Scope: scope)
+        {
+            Favorite = true, Dormant = true
         };
     }
 
@@ -269,7 +331,8 @@ public static class CombatEffectFavorites
         return rows.Select(row => Known(row) is { } name ? row with { Name = name, Tip = name } : row).ToList();
     }
 
-    private static void Record(IEnumerable<EffectRow> rows)
+    // 记下效果与出现范围（自身或怪物）；范围只增不减。
+    private static void Record(IEnumerable<EffectRow> rows, bool self)
     {
         var changed = false;
         foreach (var row in rows)
@@ -279,13 +342,19 @@ public static class CombatEffectFavorites
             var resolved = row.Tip.Length == 0 || row.Tip == row.Name;
             if (catalog.TryGetValue(id, out var known))
             {
-                if (known.Polarity == row.Polarity && (known.Name == row.Name || !resolved)) continue;
-                catalog[id] = known with { Name = resolved ? row.Name : known.Name, Polarity = row.Polarity == EffectPolarity.Unknown ? known.Polarity : row.Polarity };
+                var updated = known with
+                {
+                    Name = resolved ? row.Name : known.Name, Polarity = row.Polarity == EffectPolarity.Unknown ? known.Polarity : row.Polarity,
+                    Self = known.Self || self, Target = known.Target || !self
+                };
+                // 内容没有变化时不写文件：名称表读取期间极性暂为未知，沿用目录里已有的极性，不必每次刷新都保存。
+                if (updated == known) continue;
+                catalog[id] = updated;
                 changed = true;
                 continue;
             }
             if (catalog.Count >= MaximumCatalog) continue;
-            catalog[id] = new(id, row.Name, row.Polarity);
+            catalog[id] = new(id, row.Name, row.Polarity) { Self = self, Target = !self };
             changed = true;
         }
         if (!changed) return;
@@ -302,6 +371,7 @@ public static class CombatEffectFavorites
             File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(new Document
             {
                 Favorites = favorites.Order(StringComparer.Ordinal).ToList(), SelfOnly = SelfOnly, TargetOnly = TargetOnly,
+                SelfBonus = !SelfDetail, TargetBonus = !TargetDetail,
                 Catalog = catalog.Values.OrderBy(entry => entry.Id, StringComparer.Ordinal).ToList()
             }, Json));
             File.Move(temporary, path, true);

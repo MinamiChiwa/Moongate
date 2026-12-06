@@ -42,7 +42,16 @@ namespace MabiTool.Host;
 
 public static class BackendApplication
 {
-    internal static string HostVersion => typeof(BackendApplication).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+    private static readonly Lazy<string> hostVersion = new(() =>
+        PortableInstallation.Detect(AppContext.BaseDirectory)?.Identity.Version
+        ?? typeof(BackendApplication).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
+
+    /// <summary>
+    /// 宿主版本：解压版取发行身份 <c>components/release.json</c> 的版本（组件程序集版本固定，不随发行变化，未改动的文件跨版本逐字节相同，
+    /// 增量更新只下载实际变化的文件）；从源码运行没有发行身份时取程序集版本。
+    /// </summary>
+    internal static string HostVersion => hostVersion.Value;
+
     public static IReadOnlyList<StorageDataDefinition> StorageData { get; } = Array.AsReadOnly<StorageDataDefinition>([
         MusicStorageData.Definition, ColorStorageData.Definition, RoomStorageData.Definition, CombatStorageData.Definition, InventoryStorageData.Definition,
         new("core", ["platform_assets", "platform_asset_references", "core_module_configuration", "platform_shortcut_settings", "platform_shortcut_receipts"])]);

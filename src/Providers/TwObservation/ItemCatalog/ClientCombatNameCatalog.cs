@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
@@ -11,18 +12,24 @@ namespace MabiTool.Providers.TwObservation.ItemCatalog;
 /// EmptyMonsters 为 Monster 表中名称为空或只有空格的行；BossGroupNames 为这些空名怪物经 Raid → RaidGroup、BattleZone → BattleZoneGroup 关联到的首领组名。
 /// EffectDescriptions 为 Buff 表第 3 列 DescriptionText（去掉富文本标记，至多 <see cref="ClientCombatNameCatalog.MaximumDescriptionChars"/> 字）；
 /// 列结构不符时为空，名称照常可用。Dungeons 为 Dungeon 表的关卡名（StageGroupDisplayName·StageDisplayName）；列结构不符时为空并记 dungeon 原因。
+/// ChannelMaps 为 Channel 表各频道的地图名（GameSpace.DisplayName，见 <see cref="ClientMapCatalog"/>），副本表 ID 不在 Dungeon 表时作为副本名称
+/// （2026-12-02 混沌神殿、復活祭壇的频道不在 Dungeon 表）；读不到时为空。
+/// EffectTraits 为效果归类（Buff 表效果引用与 MagicEffect 表，见 <see cref="ClientEffectClassifier"/>）；Buff 表第 8–22 列或 MagicEffect 表结构不符时为空，名称照常可用。
 /// </summary>
 public sealed record CombatNameTables(string Id, IReadOnlyDictionary<uint, string> Monsters, IReadOnlyDictionary<uint, string> Skills,
     IReadOnlyDictionary<uint, string> Effects, IReadOnlyDictionary<string, string> Unsupported,
     IReadOnlyDictionary<uint, string>? EffectPolarities = null,
     IReadOnlyDictionary<string, IReadOnlyDictionary<uint, string>>? Actors = null,
     IReadOnlySet<uint>? EmptyMonsters = null, IReadOnlyDictionary<uint, string>? BossGroupNames = null,
-    IReadOnlyDictionary<uint, string>? EffectDescriptions = null, IReadOnlyDictionary<uint, string>? Dungeons = null)
+    IReadOnlyDictionary<uint, string>? EffectDescriptions = null, IReadOnlyDictionary<uint, string>? Dungeons = null,
+    IReadOnlyDictionary<uint, string>? ChannelMaps = null, IReadOnlyDictionary<uint, ClientEffectTraits>? EffectTraits = null)
 {
     /// <summary>名称常驻内存的估算：每条按 48 字节加 UTF-16 文本计。</summary>
     public long Bytes => new[] { Monsters, Skills, Effects }.Concat(Actors?.Values ?? []).Append(BossGroupNames ?? new Dictionary<uint, string>())
         .Append(EffectDescriptions ?? new Dictionary<uint, string>()).Append(Dungeons ?? new Dictionary<uint, string>())
-        .Sum(table => table.Sum(pair => 48L + pair.Value.Length * 2L)) + (EffectPolarities?.Count ?? 0) * 24L + (EmptyMonsters?.Count ?? 0) * 16L;
+        .Append(ChannelMaps ?? new Dictionary<uint, string>())
+        .Sum(table => table.Sum(pair => 48L + pair.Value.Length * 2L)) + (EffectPolarities?.Count ?? 0) * 24L + (EmptyMonsters?.Count ?? 0) * 16L
+        + (EffectTraits?.Values.Sum(traits => 96L + traits.Modifiers.Count * 72L) ?? 0);
 }
 
 /// <summary>
@@ -45,9 +52,9 @@ public static partial class ClientCombatNameCatalog
     };
     private const string GimmickSheet = "GimmickActor", GimmickStateSheet = "GimmickActorState";
     private const string RaidSheet = "Raid", RaidGroupSheet = "RaidGroup", BattleZoneSheet = "BattleZone", BattleZoneGroupSheet = "BattleZoneGroup";
-    public const string DungeonSheet = "Dungeon", DungeonGroupSheet = "DungeonGroup";
+    public const string DungeonSheet = "Dungeon", DungeonGroupSheet = "DungeonGroup", MagicEffectSheet = "MagicEffect";
     private static readonly string[] Sheets = [MonsterSheet, SkillSheet, BuffSheet, .. ActorSheets.Values, GimmickSheet, GimmickStateSheet,
-        RaidSheet, RaidGroupSheet, BattleZoneSheet, BattleZoneGroupSheet, DungeonSheet, DungeonGroupSheet];
+        RaidSheet, RaidGroupSheet, BattleZoneSheet, BattleZoneGroupSheet, DungeonSheet, DungeonGroupSheet, MagicEffectSheet];
     /// <summary>
     /// Dungeon 第 0–10 列（metadata 字段声明顺序）。键块存索引列（见 <see cref="DungeonKeys"/>），行正文依次为 HideOnUI（bool）、
     /// StageGroupDisplayName 与 StageDisplayName（文本偏移）；2026-12-01 对本机 tw-20261125 客户端离线核对。
@@ -64,6 +71,19 @@ public static partial class ClientCombatNameCatalog
     /// <summary>当前客户端 BuffSheetData 第 0–7 列（tw-20261110 构建离线核对）：第 1–6 列为文本偏移，第 7 列 AffectType 为枚举名的文本偏移（Buff、Debuff、None）。</summary>
     public static readonly IReadOnlyList<string> BuffPolarityColumns = ["Id", "DisplayBuffTypeText", "DisplayName", "DescriptionText",
         "BuffScrollDisplayName", "BuffScrollDescriptionText", "BuffGainNotification", "AffectType"];
+    /// <summary>
+    /// BuffSheetData 第 0–22 列（2026-12-06 对 tw 客户端离线核对，4,691 行全部读完）：第 1–10 列为 12 个文本偏移（CardIconPath 与 BigIconPath 各占两个），
+    /// 其后 IconHidden、ShowIconToPartyMember、ShowStackCount 各 1 字节，ConflictGroupId 4 字节，StackingType 枚举文本偏移，BuffTags 文本数组，
+    /// MaxStackCount int32，ExpiredOnAfterDuration 1 字节，Duration 8 字节，Priority int32，Interval 8 字节（秒，-1 为无），ContinuousMagicEffectIds 为 4 字节 Id 数组。
+    /// </summary>
+    public static readonly IReadOnlyList<string> BuffTraitColumns = [.. BuffPolarityColumns, "CardIconPath", "IconPath", "BigIconPath", "IconHidden",
+        "ShowIconToPartyMember", "ShowStackCount", "ConflictGroupId", "StackingType", "BuffTags", "MaxStackCount", "ExpiredOnAfterDuration", "Duration",
+        "Priority", "Interval", "ContinuousMagicEffectIds"];
+    /// <summary>
+    /// MagicEffectSheetData 第 0–8 列（8,927 行全部读完）：键块 Id；正文 GroupName、Tier、Activation（5 组条件与参数）、Execution（触发、参数、bool、int32、
+    /// 3 组条件与参数、成功率 float、冷却 8 字节）、Action（动作名与字符串参数数组）、IsUnique、Tooltip、Grade。
+    /// </summary>
+    public static readonly IReadOnlyList<string> MagicEffectColumns = ["Id", "GroupName", "Tier", "Activation", "Execution", "Action", "IsUnique", "Tooltip", "Grade"];
     /// <summary>当前客户端 SkillSheetData 第 0–49 列（tw-20261110 构建，GameAssembly 字段类型已离线核对）。</summary>
     public static readonly IReadOnlyList<string> SkillColumns = ["Id", "MainProcessScriptType", "GeneralSkillSubScriptType", "ControlCategory", "Args",
         "SkillActor", "CastingActionName", "CastingDuration", "ChannelingActionName", "ChannelingEndActionName", "ChannelingDuration",
@@ -216,6 +236,52 @@ public static partial class ClientCombatNameCatalog
             if (Description(ClientNameTable.ReadString(text, checked((int)row.Var()))) is { } value) descriptions.TryAdd(key, value);
         });
         if (unsupported.Remove("effect-description")) descriptions.Clear();
+        var traits = EffectTraits();
+        // 效果归类单独读取：MagicEffect 表或 Buff 表第 8–22 列结构不符时只有归类为空。
+        Dictionary<uint, ClientEffectTraits> EffectTraits()
+        {
+            var magic = new Dictionary<uint, ClientMagicEffect>();
+            var result = new Dictionary<uint, ClientEffectTraits>();
+            string Text(uint offset) => ClientNameTable.ReadString(text, checked((int)offset));
+            static bool Set(string value) => value.Length > 0 && value != "None";
+            if (!Rows("effect-traits", MagicEffectSheet, MagicEffectColumns, (key, row) =>
+                {
+                    row.Var(); row.Int();
+                    var conditional = false;
+                    for (var i = 0; i < 5; i++) { conditional |= Set(Text(row.Var())); row.Var(); }
+                    conditional |= Text(row.Var()) is var trigger && Set(trigger) && trigger != "WhileActivated";
+                    row.Var(); row.Take(1); row.Int();
+                    for (var i = 0; i < 3; i++) { row.Var(); row.Var(); }
+                    Skip(row, "F"); row.Take(8);
+                    var action = Text(row.Var());
+                    var count = row.Var();
+                    if (count > 64) throw new InvalidDataException("效果参数超过预算");
+                    var args = new string[count];
+                    for (var i = 0; i < args.Length; i++) args[i] = Text(row.Var());
+                    magic.TryAdd(key, new(action, args, conditional));
+                }))
+            { unsupported.Remove("effect-traits"); return result; }
+            Rows("effect-traits", BuffSheet, BuffTraitColumns, (key, row) =>
+            {
+                for (var i = 0; i < 6; i++) row.Var();
+                var polarity = Text(row.Var()) switch { "Buff" => "buff", "Debuff" => "debuff", "None" => "none", _ => null };
+                for (var i = 0; i < 5; i++) row.Var();
+                var hidden = row.Take(1)[0] != 0; row.Take(2); row.UInt32();
+                var stacking = Text(row.Var());
+                var tagCount = row.Var();
+                if (tagCount > 64) throw new InvalidDataException("效果标签超过预算");
+                var tags = new string[tagCount];
+                for (var i = 0; i < tags.Length; i++) tags[i] = Text(row.Var());
+                row.Int(); row.Take(1); row.Take(8); row.Int();
+                var interval = BinaryPrimitives.ReadDoubleLittleEndian(row.Take(8));
+                var effectCount = row.Var();
+                if (effectCount > 256) throw new InvalidDataException("效果引用超过预算");
+                var effects = new List<ClientMagicEffect>();
+                for (var i = 0; i < effectCount; i++) if (magic.TryGetValue(row.UInt32(), out var effect)) effects.Add(effect);
+                result.TryAdd(key, ClientEffectClassifier.Classify(polarity, hidden, stacking, tags, interval, effects));
+            });
+            return unsupported.Remove("effect-traits") ? new() : result;
+        }
         var dungeons = Dungeons();
         // 副本关卡名“组名·关卡名”：组名取 DungeonGroup 表的 FullDisplayName（Dungeon 行里的 StageGroupDisplayName 只是“1層”这样的层名，
         // 读不到组名时才用它），关卡名为 StageDisplayName。表缺失或结构不符时只有关卡名不可用（dungeon 原因）。
@@ -247,7 +313,7 @@ public static partial class ClientCombatNameCatalog
             }
             return result;
         }
-        return new(id, monsters, skills, effects, unsupported, polarities, actors, emptyMonsters, bossGroups, descriptions, dungeons);
+        return new(id, monsters, skills, effects, unsupported, polarities, actors, emptyMonsters, bossGroups, descriptions, dungeons, EffectTraits: traits);
     }
     /// <summary>
     /// Dungeon 表键块：每行依次为 Id、DungeonGroup（各 4 字节）、DungeonCategory、DungeonEventType、WorldDifficulty（枚举文本偏移）、

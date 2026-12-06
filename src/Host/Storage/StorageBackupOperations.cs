@@ -55,7 +55,10 @@ public sealed class StorageBackupOperations(OperationStore operations, SqliteSto
         if (latest is not null && clock.GetUtcNow() - latest.Snapshot.CreatedAt < TimeSpan.FromDays(1)) return false;
         var state = await data.CaptureAsync(ct);
         if (state.Counts.All(x => x.Records.Value == 0) && latest is null) return false;
-        return latest is null || (await data.CaptureBackupAsync(latest.Snapshot, ct)).Digest != state.Digest;
+        if (latest is null) return true;
+        // 上一份备份的文件缺失或损坏时无法比对：重新备份，旧记录在新的自动备份完成后随合并清理移除（不再每轮报错而永远不备份）。
+        try { return (await data.CaptureBackupAsync(latest.Snapshot, ct)).Digest != state.Digest; }
+        catch (Exception error) when (error is StorageException or IOException or UnauthorizedAccessException) { return true; }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

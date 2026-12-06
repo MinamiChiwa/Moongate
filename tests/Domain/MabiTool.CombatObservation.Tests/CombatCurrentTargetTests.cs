@@ -53,6 +53,22 @@ public sealed class CombatCurrentTargetTests
     }
 
     [Fact]
+    public void ChangingTheMainTargetSwitchesAtOnceBeforeTheNewTargetIsHit()
+    {
+        var driver = new Driver();
+        driver.Hit(1000, A, 5000);
+        Assert.Equal(CombatSession.EntityId(A), driver.Target!.EntityId);
+        // 游戏里改选 B，还没打到它：立即切到 B（不等命中，也不等 1.5 秒）；随后还在打 A 的余波不把目标拉回。
+        driver.Main = new(B, At.AddMilliseconds(1200), 1200);
+        driver.Step(1200);
+        Assert.Equal(("main-target", CombatSession.EntityId(B)), (driver.Target!.Basis, driver.Target.EntityId));
+        driver.Hit(1400, A, 5000);
+        Assert.Equal(CombatSession.EntityId(B), driver.Target!.EntityId);
+        driver.Hit(1800, B, 10);
+        Assert.Equal(CombatSession.EntityId(B), driver.Target!.EntityId);
+    }
+
+    [Fact]
     public void ANewCandidateMustLeadForOneAndAHalfSeconds()
     {
         var driver = new Driver();

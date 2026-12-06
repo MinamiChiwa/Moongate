@@ -5,10 +5,12 @@ namespace MabiTool.Modules.CombatObservation.Domain;
 /// <summary>
 /// 按副本信号组成“一局副本”与房间。时间一律取信号的抓包单调时点，不用消息里的服务器时刻。
 /// <list type="bullet">
-/// <item>开局：副本状态由非 2 变为 2（同一刻的进入副本给出 DungeonSheetId），或没有进行中的一局时收到门下发；已知不在副本（进入频道后没有进入副本）时门的消息不开局。</item>
-/// <item>门表：门下发按 ID 升序为路线顺序，位置 p 的门开始打开（状态 4，或没见到 4 时的 5）即进入第 p+1 个房间，同时结束第 p 个房间；
-/// 出口门（位置 p+1）由锁住变为已解锁（1）为清场。出口门进房时已解锁，或与入口门进入 4、5 的时刻相差不超过 50 ms 时解锁，记为无战斗。
-/// 开局到第一次开门为入口段。比预期更靠后的门打开时，当前房间结束时刻未知、记为不完整。</item>
+/// <item>开局：副本状态由非 2 变为 2（同一刻的进入副本给出 DungeonSheetId）；或进入频道后随即收到一批门下发（门只在副本频道里成批下发，
+/// 没有副本状态信号的副本据此开局，表 ID 取该频道）；或观察开始后还没有任何频道信号时收到门下发。一局结束之后，同一频道里门的消息不开局。</item>
+/// <item>门表：门下发按 ID 升序为路线顺序；首批下发时已经打开（4、5）的门是开着的通道，不作房间边界。经边界门开始打开（状态 4，或没见到 4 时的 5）
+/// 进入下一个房间，同时结束当前房间；房间序号为该门之前的边界门数加 1，出口门为其后的第一扇边界门，出口门由锁住变为已解锁（1）为清场。
+/// 出口门进房时已解锁，或与入口门进入 4、5 的时刻相差不超过 50 ms 时解锁，记为无战斗。开局到第一次开门为入口段。
+/// 比预期更靠后的边界门打开时，当前房间结束时刻未知、记为不完整。</item>
 /// <item>偶遇转移：同一局里再次进入同一副本频道或副本状态 2→2 之后的一批新门，按 ID 升序与原门表逐位对应，房间序号与当前房间的开始时刻延续，当前房间标为跨实例。
 /// 没有这些信号时的一批全新门表视为重试，结束本局并开始新的一局。</item>
 /// <item>中途接入：没有门表时从第一次门变化开始，房间序号未知（为 0）；第一次变化是解锁时当前房间开始未知（Partial）。</item>
@@ -78,6 +80,12 @@ internal sealed class DungeonRunTracker(string observationId)
         /// <summary>当前门表（按 ID 升序即路线顺序）与各门最近的状态；中途接入没有门表时只记状态。</summary>
         public List<ulong> Doors { get; } = [];
         public Dictionary<ulong, int> States { get; } = [];
+        /// <summary>
+        /// 首批门下发时已经打开（4、5）的门：路线上已开着的通道，不作房间边界（2026-12-02 混沌神殿首批 8 扇门里 3 扇下发即为 5）。
+        /// 偶遇转移时按位置冻结（<see cref="FrozenOpen"/>），新实例里已开的门是进度而非路线结构。
+        /// </summary>
+        public HashSet<ulong> InitialOpen { get; } = [];
+        public HashSet<int>? FrozenOpen { get; set; }
         public bool BatchOpen { get; set; }
         public double BatchAt { get; set; } = double.NegativeInfinity;
         public bool Active => State == CombatDungeonRunState.InProgress;
@@ -94,6 +102,8 @@ internal sealed class DungeonRunTracker(string observationId)
     private int? dungeonState;
     /// <summary>进入频道或一局结束之后还没有再次进入副本：门的消息不开局（中途接入只在观察开始后还没有任何副本信号时成立）。</summary>
     private bool outside;
+    /// <summary>刚进入、还没有开局的频道：随后的一批门下发即开局（没有副本状态信号的副本）。开局或一局结束时清除。</summary>
+    private ulong? freshChannel;
     private bool transferPending;
     private (ulong Revision, CombatDungeonRun? Value) cached = (ulong.MaxValue, null);
 
@@ -152,10 +162,15 @@ internal sealed class DungeonRunTracker(string observationId)
     private void OnChannel(ulong sheet, DateTimeOffset at, double ms)
     {
         channelSheet = sheet; outside = true;
-        if (current is not { Active: true } run) return;
-        // 同一副本频道再次进入：随后的一批新门按偶遇转移对应；其他频道结束本局。
-        if (run.Sheet != 0 && run.Sheet == sheet) transferPending = true;
-        else End(run, CombatDungeonRunState.Left, ChannelChangedReason, at, ms);
+        if (current is { Active: true } run)
+        {
+            // 同一副本频道再次进入：随后的一批新门按偶遇转移对应；其他频道结束本局。
+            if (run.Sheet != 0 && run.Sheet == sheet) { transferPending = true; return; }
+            End(run, CombatDungeonRunState.Left, ChannelChangedReason, at, ms);
+        }
+        // 门只在副本频道里成批下发（城镇、野外与独立首领战的样本都没有门）：这个频道随后的一批门即开局，
+        // 不依赖进入副本与副本状态（2026-12-02 混沌神殿、復活祭壇只有进入频道与门）。
+        freshChannel = sheet;
     }
 
     private void OnEntered(ulong sheet)
@@ -197,8 +212,8 @@ internal sealed class DungeonRunTracker(string observationId)
     {
         if (current is not { Active: true } run)
         {
-            if (outside) return;
-            run = Start(enteredSheet ?? channelSheet ?? 0, at, ms, midJoin: false);
+            if (outside && freshChannel is null) return;
+            run = Start(freshChannel ?? enteredSheet ?? channelSheet ?? 0, at, ms, midJoin: false);
         }
         if (run.Doors.Contains(door)) { run.States[door] = state; return; }
         if (run.BatchOpen && ms - run.BatchAt <= BatchWindowMs) { AddDoor(run, door, state, ms); return; }
@@ -206,6 +221,7 @@ internal sealed class DungeonRunTracker(string observationId)
         {
             // 偶遇转移：新门按 ID 升序与原门表逐位对应，当前房间延续并标为跨实例。
             transferPending = false;
+            run.FrozenOpen ??= Enumerable.Range(0, run.Doors.Count).Where(position => run.InitialOpen.Contains(run.Doors[position])).ToHashSet();
             run.Doors.Clear(); run.States.Clear();
             if (run.Current is { } room) room.Transferred = true;
         }
@@ -222,6 +238,7 @@ internal sealed class DungeonRunTracker(string observationId)
     {
         run.BatchOpen = true; run.BatchAt = ms;
         run.States[door] = state;
+        if (run.FrozenOpen is null && state is 4 or 5) run.InitialOpen.Add(door);
         if (run.Doors.Count >= MaximumDoors) return;
         var index = run.Doors.BinarySearch(door);
         run.Doors.Insert(index < 0 ? ~index : index, door);
@@ -266,7 +283,28 @@ internal sealed class DungeonRunTracker(string observationId)
             else Close(room, at, ms, endUnknown: false);
         }
         else if (run.Rooms.Count == 0 && !run.MidJoin) run.EntranceMs ??= Math.Max(0, ms - run.StartedMs);
-        StartRoom(run, position is { } index ? index + 1 : 0, door, position is { } entrance ? entrance + 1 : null, at, ms, partial: false);
+        StartRoom(run, position is { } index ? Boundaries(run, index) + 1 : 0, door, position is { } entrance ? NextBoundary(run, entrance) : null, at, ms, partial: false);
+    }
+
+    /// <summary>门表位置是否为下发时已经打开的通道（不作房间边界）。</summary>
+    private static bool OpenPassage(Run run, int position) =>
+        run.FrozenOpen is { } frozen ? frozen.Contains(position) : run.InitialOpen.Contains(run.Doors[position]);
+
+    /// <summary>位置之前的房间边界门数：经该位置的门进入的房间序号为它加 1，以该位置为出口的房间序号即它本身。</summary>
+    private static int Boundaries(Run run, int position)
+    {
+        var count = 0;
+        for (var index = 0; index < position && index < run.Doors.Count; index++)
+            if (!OpenPassage(run, index)) count++;
+        return count;
+    }
+
+    /// <summary>位置之后的第一扇边界门（出口门）；没有时为空（最后一个房间）。</summary>
+    private static int? NextBoundary(Run run, int position)
+    {
+        for (var index = position + 1; index < run.Doors.Count; index++)
+            if (!OpenPassage(run, index)) return index;
+        return null;
     }
 
     /// <summary>出口门解锁：当前房间清场；中途接入时第一次变化是解锁则补一个开始未知的房间。</summary>
@@ -279,10 +317,10 @@ internal sealed class DungeonRunTracker(string observationId)
             revision++;
             return;
         }
-        // 门表模式下入口门（位置 0）解锁是初始状态；其余情形是进入时已在房间里，房间开始未知。
-        if (run.Current is null && run.Rooms.Count == 0 && (run.MidJoin || position is > 0))
+        // 门表模式下入口门（第一扇边界门）解锁是初始状态；其余情形是进入时已在房间里，房间开始未知。
+        if (run.Current is null && run.Rooms.Count == 0 && (run.MidJoin || position is { } exit && Boundaries(run, exit) > 0))
         {
-            var created = StartRoom(run, position ?? 0, null, position, at, ms, partial: true);
+            var created = StartRoom(run, position is { } p ? Boundaries(run, p) : 0, null, position, at, ms, partial: true);
             if (created is null) return;
             created.ClearedAt = at; created.ClearedMs = ms;
         }
@@ -308,7 +346,7 @@ internal sealed class DungeonRunTracker(string observationId)
     {
         if (current is not null) previous = current;
         current = new($"{observationId}:dungeon-{++ordinal}", sheet, at, ms, midJoin);
-        transferPending = false; revision++;
+        transferPending = false; freshChannel = null; revision++;
         return current;
     }
 
@@ -323,7 +361,7 @@ internal sealed class DungeonRunTracker(string observationId)
             Close(room, at, ms, endUnknown: false);
         }
         run.EndedAt = at; run.EndedMs = ms; run.State = state; run.EndReason = reason; run.BatchOpen = false;
-        transferPending = false; outside = true; revision++;
+        transferPending = false; outside = true; freshChannel = null; revision++;
     }
 
     /// <summary>

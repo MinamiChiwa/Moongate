@@ -22,7 +22,8 @@ namespace MabiTool.Desktop.Overlay;
 /// 元件内容不接收输入；显示器顶部有编辑提示条与“完成编辑”。
 /// 手柄改变的是元件外框的宽高（缩放前的逻辑像素，<see cref="WidgetPlacement.Width"/>、<see cref="WidgetPlacement.Height"/>），
 /// 内容按新的尺寸重新排版；拖手柄时外框左上角留在原处（比例位置随新尺寸重新换算，<see cref="AnchoredRatio"/>）。
-/// 缩放倍率只由“－／＋”与版面页的缩放控件改变。拖动按光标位置跨显示器（<see cref="DragTo"/>）。
+/// 缩放倍率只由“－／＋”与版面页的缩放控件改变。拖动按光标位置跨显示器（<see cref="DragTo"/>），碰到工作区边距时贴边，
+/// 越过超过 <see cref="EdgeRelease"/> 后可以拖出屏幕（<see cref="PlaceAlong"/>）。
 /// 元件的内容由模块声明的 <see cref="WidgetDescriptor.CreateView"/> 提供。
 /// 外框分三层：底板（底色或自定图像、玻璃边缘与投影，按背景不透明度显示）、内容（按内容不透明度显示，内边距不变）、编辑高亮边。
 /// 浮窗配色（整体配色与元件对底板、文字的覆盖）写进外框的资源字典（<see cref="OverlayColors.Apply"/>），改色时就地替换画刷，不重建元件。
@@ -45,6 +46,11 @@ public sealed class OverlayCanvas : Panel
     public const double ContentShadowBelow = 0.5;
     /// <summary>关闭按钮在元件缩放为 1 时的边长；它在外框右上角最右侧，锁在它左边隔 <see cref="ZoomGap"/>。</summary>
     public const double CloseSize = 18;
+    /// <summary>
+    /// 拖动碰到工作区边距后贴边的宽度（逻辑像素，按所在显示器的缩放比例放大）：元件越过边缘不到这个距离时停在边缘，超过后跟随光标拖出屏幕。
+    /// 取 48 是 8 px 格线的 6 格：比拖动时手抖与格线跳动大得多，往边上一甩会停住；想拖出去时多推一小段就能出去，不必拖很远。
+    /// </summary>
+    public const double EdgeRelease = 48;
 
     private static readonly Geometry CloseGlyph = Geometry.Parse("M8 8L16 16M16 8L8 16");
     // 移到下一块显示器：向右的箭头。
@@ -68,8 +74,11 @@ public sealed class OverlayCanvas : Panel
     /// <summary>一个元件在画布上的几个部件：外框（含缩放）、锁图标、“－／＋”、尺寸手柄，以及元件声明的默认与最小尺寸。</summary>
     private sealed class Slot(WidgetPlacement placement, LayoutTransformControl frame, Border plate, Border skin, Border outline,
         LayoutTransformControl lockHost, Border lockFace, LayoutTransformControl handle, OverlayWidgetModel? model,
-        LayoutTransformControl zoom, Size? defaultSize, Size minimumSize, LayoutTransformControl close, LayoutTransformControl next, Panel body)
+        LayoutTransformControl zoom, Size? defaultSize, Size minimumSize, LayoutTransformControl close, LayoutTransformControl next, Panel body,
+        LayoutTransformControl? view = null)
     {
+        /// <summary>效果元件的“明细／加成归类”切换（其他元件为空），排在悬停按钮行最左。</summary>
+        public LayoutTransformControl? View { get; } = view;
         /// <summary>三层所在的格：浮窗配色的资源与图标着色放在这里，底板与内容都在它下面。</summary>
         public Panel Body { get; } = body;
         /// <summary>上一次写进资源字典的配色（整体配色与元件覆盖的内容）；没变时不再写。</summary>
@@ -113,7 +122,7 @@ public sealed class OverlayCanvas : Panel
     private string? hoveredWidgetId;
     private bool resizing;
     // 手势开始前的摆放：手势因数值无效或异常中止时恢复。
-    private (double X, double Y, string? Screen, double? Width, double? Height) gestureStart;
+    private (double X, double Y, double OverhangX, double OverhangY, string? Screen, double? Width, double? Height) gestureStart;
     // 手势最近一次有输入（光标移动或指针事件）的时间与轮询到的光标位置；光标不动时轮询不重算，空闲超时由此判定。
     private DateTimeOffset lastActivity;
     private PixelPoint? lastCursor;
@@ -353,7 +362,7 @@ public sealed class OverlayCanvas : Panel
             var areas = slots
                 .Select(slot => new WidgetHitArea(slot.Frame.Bounds,
                     slot.Close.IsVisible ? slot.Lock.Bounds.Union(slot.Close.Bounds) : slot.Lock.Bounds, slot.Placement.Locked && !editing,
-                    slot.Frame.IsVisible, slot.Zoom.IsVisible ? slot.Zoom.Bounds : default))
+                    slot.Frame.IsVisible, slot.Zoom.IsVisible ? slot.View is { IsVisible: true } view ? slot.Zoom.Bounds.Union(view.Bounds) : slot.Zoom.Bounds : default))
                 .ToList();
             if (banner.IsVisible) areas.Add(new WidgetHitArea(banner.Bounds, default, false, true));
             return areas;
@@ -368,6 +377,7 @@ public sealed class OverlayCanvas : Panel
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        Pages.Combat.CombatEffectFavorites.Changed -= OnEffectViewChanged;
         if (store is null || catalog is null || backend is null) return;
         suspended = (store, catalog, backend);
         Detach();
@@ -376,6 +386,8 @@ public sealed class OverlayCanvas : Panel
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        Pages.Combat.CombatEffectFavorites.Changed -= OnEffectViewChanged;
+        Pages.Combat.CombatEffectFavorites.Changed += OnEffectViewChanged;
         if (suspended is not { } source || store is not null) return;
         suspended = null;
         Attach(source.Store, source.Catalog, source.Backend);
@@ -398,6 +410,7 @@ public sealed class OverlayCanvas : Panel
         Scale(slot.Handle, factor);
         Scale(slot.Zoom, factor);
         Scale(slot.Next, factor);
+        if (slot.View is { } view) Scale(view, factor);
         ApplySize(slot);
     }
 
@@ -450,12 +463,31 @@ public sealed class OverlayCanvas : Panel
     /// 外框在一个方向上的比例位置，使外框起点落在离工作区起点 <paramref name="offset"/> 处：外框长 <paramref name="size"/>、
     /// 工作区长 <paramref name="extent"/>、两侧边距各 <paramref name="inset"/>（都是本画布逻辑像素）。
     /// 比例是外框在剩余空间（工作区减外框、减两侧边距）里的位置，与排版同一换算；剩余空间不为正时为 0，结果限制在 0–1。
+    /// 起点在边距以外（元件已拖出左边或上边）时比例为 0，另给伸出距离（本画布逻辑像素，负值）。
     /// 改尺寸时按新尺寸重新换算比例，外框左上角留在原处。
     /// </summary>
-    private static double AnchoredRatio(double offset, double size, double extent, double inset)
+    private static (double Ratio, double Overhang) AnchoredRatio(double offset, double size, double extent, double inset)
     {
+        // 拖出左边或上边的元件：比例为 0，伸出的距离照旧，左上角同样不动。
+        if (offset < inset) return (0, offset - inset);
         var free = extent - size - inset * 2;
-        return free <= 0 ? 0 : Math.Clamp((offset - inset) / free, 0, 1);
+        return (free <= 0 ? 0 : Math.Clamp((offset - inset) / free, 0, 1), 0);
+    }
+
+    /// <summary>
+    /// 拖动时外框在一个方向上的落点，换成比例与伸出距离（都是本画布逻辑像素）。<paramref name="wanted"/> 是按光标与抓取点算出的外框起点，
+    /// <paramref name="low"/> 是工作区起点加边距（比例 0 处），<paramref name="free"/> 是剩余空间（比例 0 到 1 的跨度，不为正时按 0），
+    /// <paramref name="release"/> 是贴边宽度（<see cref="EdgeRelease"/> 乘以所在显示器的倍数）。
+    /// 在 0–1 之间照原样换成比例；越过一侧边缘不超过 release 时停在边缘（比例 0 或 1，不伸出）；超过 release 时跟随光标，
+    /// 比例停在 0 或 1，越过的距离作为伸出距离（左上为负、右下为正）。只看当前位置：拖回 release 以内重新贴边，回到工作区内照常移动。
+    /// </summary>
+    public static (double Ratio, double Overhang) PlaceAlong(double wanted, double low, double free, double release)
+    {
+        var span = Math.Max(0, free);
+        var high = low + span;
+        if (low - wanted > release) return (0, wanted - low);
+        if (wanted - high > release) return (span > 0 ? 1 : 0, wanted - high);
+        return (span > 0 ? (Math.Clamp(wanted, low, high) - low) / span : 0, 0);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -463,11 +495,14 @@ public sealed class OverlayCanvas : Panel
         foreach (var slot in slots)
         {
             var size = slot.Frame.DesiredSize;
-            // 比例位置取元件所在显示器的工作区（没有显示器信息时是整个画布），四周留同样的边距（按那块显示器的逻辑像素计）。
-            var (area, dpi) = RegionOf(slot.Placement, finalSize);
+            // 比例位置取元件所在显示器的工作区（没有显示器信息时是整个画布），四周留同样的边距（按那块显示器的逻辑像素计）；
+            // 拖出边缘的元件再加上伸出距离（同样按那块显示器的逻辑像素计）。
+            var placement = slot.Placement;
+            var (area, dpi) = RegionOf(placement, finalSize);
             var inset = Inset * dpi;
             var free = new Size(Math.Max(0, area.Width - size.Width - inset * 2), Math.Max(0, area.Height - size.Height - inset * 2));
-            var rect = new Rect(area.X + inset + free.Width * slot.Placement.X, area.Y + inset + free.Height * slot.Placement.Y, size.Width, size.Height);
+            var rect = new Rect(area.X + inset + free.Width * placement.X + placement.OverhangX * dpi,
+                area.Y + inset + free.Height * placement.Y + placement.OverhangY * dpi, size.Width, size.Height);
             slot.Frame.Arrange(rect);
             var factor = Factor(slot);
             slot.Lock.Arrange(LockRect(rect, factor));
@@ -475,6 +510,13 @@ public sealed class OverlayCanvas : Panel
             var zoom = ZoomRect(rect, factor);
             slot.Zoom.Arrange(zoom);
             slot.Next.Arrange(new Rect(zoom.X - (ZoomGap + ZoomSize) * factor, zoom.Y, ZoomSize * factor, ZoomSize * factor));
+            if (slot.View is { } view)
+            {
+                // 在“－／＋”（编辑状态下是“移到下一块显示器”）左侧，与按钮行同一高度。
+                var right = (slot.Next.IsVisible ? zoom.X - (ZoomGap + ZoomSize) * factor : zoom.X) - ZoomGap * factor;
+                var wanted = view.DesiredSize;
+                view.Arrange(new Rect(right - wanted.Width, zoom.Y, wanted.Width, wanted.Height));
+            }
             slot.Handle.Arrange(HandleRect(rect, factor));
         }
         // 提示条在本显示器工作区顶部正中。
@@ -527,6 +569,7 @@ public sealed class OverlayCanvas : Panel
             slot.Close.PointerReleased -= OnCloseReleased;
             slot.Next.PointerPressed -= OnNextPressed;
             slot.Next.PointerReleased -= OnNextReleased;
+            if (slot.View is { } view) { view.PointerPressed -= OnViewPressed; view.PointerReleased -= OnViewReleased; }
             foreach (var button in ((StackPanel)slot.Zoom.Child!).Children)
             {
                 button.PointerPressed -= OnZoomPressed;
@@ -646,8 +689,10 @@ public sealed class OverlayCanvas : Panel
             Hint(next, () => Localization.UiText.Pick("移到下一块显示器", "移到下一塊顯示器"));
             next.PointerPressed += OnNextPressed;
             next.PointerReleased += OnNextReleased;
+            // 效果元件的“明细／加成归类”切换：外观同“－／＋”，排在悬停按钮行最左，随光标显示、上锁时隐藏，与 DPS 页对应卡片共用同一状态。
+            var viewSwitch = EffectViewScope(placement.WidgetId) is { } scope ? ViewSwitch(scope) : null;
             var slot = new Slot(placement, frame, plate, skin, outline, lockHost, face, handle, model, zoom,
-                OverlayWidgetSizes.DefaultOf(descriptor), OverlayWidgetSizes.MinimumOf(descriptor), close, next, body);
+                OverlayWidgetSizes.DefaultOf(descriptor), OverlayWidgetSizes.MinimumOf(descriptor), close, next, body, viewSwitch);
             // 依赖的展示主题缺失时元件在游戏浮窗里隐藏；状态随后端刷新变化。
             if (model is not null) model.PropertyChanged += (_, _) => UpdateStates();
             frame.PointerPressed += OnFramePressed;
@@ -672,6 +717,7 @@ public sealed class OverlayCanvas : Panel
         foreach (var slot in slots) Children.Add(slot.Close);
         foreach (var slot in slots) Children.Add(slot.Zoom);
         foreach (var slot in slots) Children.Add(slot.Next);
+        foreach (var slot in slots) if (slot.View is { } view) Children.Add(view);
         foreach (var slot in slots) Children.Add(slot.Handle);
         Children.Add(banner);
         builtLayout = store.Active;
@@ -693,6 +739,95 @@ public sealed class OverlayCanvas : Panel
     }
 
     private string? Text(string key) => this.TryFindResource(key, out var value) ? value as string : null;
+
+    // ---- 效果元件的“明细／加成归类”切换 ----
+
+    private sealed record ViewParts(string Scope, TextBlock Detail, TextBlock Bonus, Avalonia.Controls.Shapes.Ellipse Knob);
+
+    private static string? EffectViewScope(string widgetId) => widgetId switch
+    {
+        "combat.self-effects" => "self",
+        "combat.target-effects" => "target",
+        _ => null
+    };
+
+    private static bool BonusShown(string scope) =>
+        scope == "self" ? !Pages.Combat.CombatEffectFavorites.SelfDetail : !Pages.Combat.CombatEffectFavorites.TargetDetail;
+
+    /// <summary>胶囊按钮：两侧是两种视图的名称，中间小滑轨的圆钮滑向当前一侧；当前一侧加粗，另一侧变淡。</summary>
+    private LayoutTransformControl ViewSwitch(string scope)
+    {
+        TextBlock Label(string hans, string hant)
+        {
+            var label = new TextBlock { Text = Localization.UiText.Pick(hans, hant), FontSize = 11, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+            label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("OverlayLockGlyphBrush"));
+            return label;
+        }
+        var detail = Label("明细", "明細");
+        var bonus = Label("Buff 加成", "Buff 加成");
+        var knob = new Avalonia.Controls.Shapes.Ellipse { Width = 6, Height = 6, Margin = new Thickness(1, 0), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+        knob.Bind(Avalonia.Controls.Shapes.Shape.FillProperty, knob.GetResourceObservable("OverlayLockGlyphBrush"));
+        var track = new Border
+        {
+            Width = 16, Height = 10, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Child = knob,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+        };
+        track.Bind(Border.BorderBrushProperty, track.GetResourceObservable("OverlayLockGlyphBrush"));
+        var face = new Border
+        {
+            Classes = { "overlayzoom" }, Height = ZoomSize, CornerRadius = new CornerRadius(ZoomSize / 2), Padding = new Thickness(7, 0),
+            Child = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 4, Children = { detail, track, bonus } }
+        };
+        var host = new LayoutTransformControl
+        {
+            Child = face, Cursor = new Cursor(StandardCursorType.Hand), IsVisible = false, Classes = { "overlaycontrol" },
+            Tag = new ViewParts(scope, detail, bonus, knob)
+        };
+        ToolTip.SetTip(host, Text("C.EffectViewTip"));
+        Hint(host, () => Text("C.EffectViewTip"));
+        host.PointerPressed += OnViewPressed;
+        host.PointerReleased += OnViewReleased;
+        UpdateView(host);
+        return host;
+    }
+
+    private static void UpdateView(LayoutTransformControl view)
+    {
+        if (view.Tag is not ViewParts parts) return;
+        var bonus = BonusShown(parts.Scope);
+        parts.Detail.FontWeight = bonus ? FontWeight.Normal : FontWeight.Bold;
+        parts.Bonus.FontWeight = bonus ? FontWeight.Bold : FontWeight.Normal;
+        parts.Detail.Opacity = bonus ? 0.5 : 1;
+        parts.Bonus.Opacity = bonus ? 1 : 0.5;
+        parts.Knob.HorizontalAlignment = bonus ? Avalonia.Layout.HorizontalAlignment.Right : Avalonia.Layout.HorizontalAlignment.Left;
+    }
+
+    private void OnEffectViewChanged(object? sender, EventArgs e)
+    {
+        foreach (var slot in slots) if (slot.View is { } view) UpdateView(view);
+    }
+
+    private Control? pressedView;
+
+    private void OnViewPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Control view || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        pressedView = view;
+        e.Pointer.Capture(view);
+        e.Handled = true;
+    }
+
+    private void OnViewReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var view = pressedView;
+        pressedView = null;
+        if (view is null || view != sender || view.Tag is not ViewParts parts) return;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+        if (!new Rect(view.Bounds.Size).Contains(e.GetPosition(view))) return;
+        if (parts.Scope == "self") Pages.Combat.CombatEffectFavorites.SetSelfDetail(!Pages.Combat.CombatEffectFavorites.SelfDetail);
+        else Pages.Combat.CombatEffectFavorites.SetTargetDetail(!Pages.Combat.CombatEffectFavorites.TargetDetail);
+    }
 
     private static Border ZoomButton(Geometry glyph, string name, Geometry? fill = null)
     {
@@ -752,6 +887,7 @@ public sealed class OverlayCanvas : Panel
             slot.Handle.IsVisible = visible && movable;
             slot.Zoom.IsVisible = visible && movable;
             slot.Next.IsVisible = visible && editing && OverlayArea.Next(monitors, MonitorOf(slot.Placement)?.Key) is not null;
+            if (slot.View is { } view) { view.IsVisible = visible && movable; UpdateView(view); }
             slot.Frame.Opacity = editing && closed ? 0.4 : 1;
             ApplyOpacity(slot);
             ApplyColors(slot);
@@ -799,6 +935,7 @@ public sealed class OverlayCanvas : Panel
             slot.Close.Opacity = opacity;
             slot.Zoom.Opacity = opacity;
             slot.Next.Opacity = opacity;
+            if (slot.View is { } view) view.Opacity = opacity;
             slot.Handle.Opacity = opacity;
         }
     }
@@ -807,7 +944,7 @@ public sealed class OverlayCanvas : Panel
     {
         (dragging, resizing) = (slot, resize);
         var placement = slot.Placement;
-        gestureStart = (placement.X, placement.Y, placement.Screen, placement.Width, placement.Height);
+        gestureStart = (placement.X, placement.Y, placement.OverhangX, placement.OverhangY, placement.Screen, placement.Width, placement.Height);
         (lastActivity, lastCursor) = (Clock.GetUtcNow(), null);
         dragOrigin = e.GetPosition(this);
         var frame = slot.Frame.Bounds;
@@ -821,8 +958,8 @@ public sealed class OverlayCanvas : Panel
         // 取整的半像素误差会让贴着右边或下边的元件一按手柄就因可用宽高向下取整而缩小一格。
         var (region, dpi) = RegionOf(placement, Bounds.Size);
         var (inset, desired) = (Inset * dpi, slot.Frame.DesiredSize);
-        anchor = new Point(inset + Math.Max(0, region.Width - desired.Width - inset * 2) * placement.X,
-            inset + Math.Max(0, region.Height - desired.Height - inset * 2) * placement.Y);
+        anchor = new Point(inset + Math.Max(0, region.Width - desired.Width - inset * 2) * placement.X + placement.OverhangX * dpi,
+            inset + Math.Max(0, region.Height - desired.Height - inset * 2) * placement.Y + placement.OverhangY * dpi);
         // 指针交给按下的部件：拖出元件或窗口区域时仍收到移动与松开。
         e.Pointer.Capture(captureTarget);
         captured = e.Pointer;
@@ -970,8 +1107,9 @@ public sealed class OverlayCanvas : Panel
             // 比例位置是外框在工作区剩余空间里的位置，剩余空间随尺寸变化：按新尺寸重新换算，左上角才不跟着移动。
             var across = AnchoredRatio(anchor.X, width * factor, area.Width, margin);
             var down = AnchoredRatio(anchor.Y, height * factor, area.Height, margin);
-            if (!double.IsFinite(across) || !double.IsFinite(down)) return false;
-            (placement.Width, placement.Height, placement.X, placement.Y) = (width, height, across, down);
+            if (!double.IsFinite(across.Ratio) || !double.IsFinite(down.Ratio) || !double.IsFinite(across.Overhang) || !double.IsFinite(down.Overhang)) return false;
+            (placement.Width, placement.Height, placement.X, placement.Y) = (width, height, across.Ratio, down.Ratio);
+            (placement.OverhangX, placement.OverhangY) = (across.Overhang / dpi, down.Overhang / dpi);
             ApplySize(slot);
             InvalidateMeasure();
             return true;
@@ -980,16 +1118,17 @@ public sealed class OverlayCanvas : Panel
         if (MonitorAt(point) is { } monitor && monitor.Key != MonitorOf(placement)?.Key) placement.Screen = monitor.Key;
         var (region, scale) = RegionOf(placement, Bounds.Size);
         var size = new Size(sizeStart.Width * placement.Scale * scale, sizeStart.Height * placement.Scale * scale);
-        var (inset, grid) = (Inset * scale, Grid * scale);
-        // 抓取点留在光标下；外框左上角相对工作区对齐格线。
+        var (inset, grid, release) = (Inset * scale, Grid * scale, EdgeRelease * scale);
+        // 抓取点留在光标下；外框左上角相对工作区对齐格线。碰到边距时贴边，越过超过贴边宽度后跟随光标拖出屏幕（PlaceAlong）。
         var left = region.X + Math.Round((point.X - grab.X * size.Width - region.X) / grid) * grid;
         var top = region.Y + Math.Round((point.Y - grab.Y * size.Height - region.Y) / grid) * grid;
-        var free = new Size(region.Width - size.Width - inset * 2, region.Height - size.Height - inset * 2);
-        var (x, y) = (free.Width <= 0 ? 0 : Math.Clamp((left - region.X - inset) / free.Width, 0, 1),
-            free.Height <= 0 ? 0 : Math.Clamp((top - region.Y - inset) / free.Height, 0, 1));
-        if (!double.IsFinite(x) || !double.IsFinite(y)) return false;
-        if (x.Equals(placement.X) && y.Equals(placement.Y) && screen == placement.Screen) return true;
-        (placement.X, placement.Y) = (x, y);
+        var (x, outX) = PlaceAlong(left, region.X + inset, region.Width - size.Width - inset * 2, release);
+        var (y, outY) = PlaceAlong(top, region.Y + inset, region.Height - size.Height - inset * 2, release);
+        (outX, outY) = (outX / scale, outY / scale);
+        if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(outX) || !double.IsFinite(outY)) return false;
+        if (x.Equals(placement.X) && y.Equals(placement.Y) && outX.Equals(placement.OverhangX) && outY.Equals(placement.OverhangY)
+            && screen == placement.Screen) return true;
+        (placement.X, placement.Y, placement.OverhangX, placement.OverhangY) = (x, y, outX, outY);
         // 各显示器的浮窗（包括本画布）随之重排；元件跨到另一块显示器时由那块显示器的浮窗接着显示。
         if (store is not null) store.NotifyMoved();
         else Refresh();
@@ -1000,7 +1139,7 @@ public sealed class OverlayCanvas : Panel
     private void Abort(Slot slot, string reason, Exception? error)
     {
         var placement = slot.Placement;
-        (placement.X, placement.Y, placement.Screen, placement.Width, placement.Height) = gestureStart;
+        (placement.X, placement.Y, placement.OverhangX, placement.OverhangY, placement.Screen, placement.Width, placement.Height) = gestureStart;
         OverlayDragTrace.Fault($"{(resizing ? "resize" : "drag")} {placement.WidgetId} aborted ({reason}) and restored"
                                + (error is null ? string.Empty : $": {error.GetType().Name}: {error.Message}"));
         ApplySize(slot);

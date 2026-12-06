@@ -68,6 +68,18 @@ class NativeRuntimeTests(unittest.TestCase):
         self.assertTrue(result['accepted'])
         self.assertTrue(result['no_game_memory'])
 
+    def test_port_interruption_ends_as_interrupted_with_its_reason(self):
+        # 准备阶段宿主端口报告中断（点工具的停止按钮会先使游戏失去焦点）：按中断结束并写明原因，不当作内部错误。
+        for code, reason in (('input.focusChanged', 'focus_lost'), ('input.bindingChanged', 'window_changed'), ('input.runStopped', 'user_stop')):
+            with self.subTest(code=code):
+                port = NativePort(self.temp.name)
+                def invoke(method, args, port=port, code=code):
+                    if method == 'game.nativeAccess': raise protocol.ProtocolError(code)
+                    return port(method, args)
+                runtime = ProxyNativeRuntime(ProxyGame(threading.Event(), invoke, self.temp.name, port.run))
+                result = self.context().run(native_runtime=runtime)
+                self.assertEqual((result['stop_reason'], result['interruption_reason']), ('interrupted', reason))
+
     def test_bound_identity_cannot_be_replaced(self):
         for changes in (dict(pid=2), dict(hwnd='2'), dict(server='unknown'), dict(processCreationTime='-1'),
                         dict(processCreationTime='0'), dict(processCreationTime='01'),

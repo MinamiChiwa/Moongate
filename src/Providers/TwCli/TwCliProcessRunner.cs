@@ -32,7 +32,9 @@ public sealed class TwCliProcessRunner : ITwCliRunner
         try { process.Start(); }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            return new(-1, string.Empty, "启动命令行工具失败：" + error.Message, false, Elapsed());
+            // 系统错误号随诊断记录（例如 32 文件被占用、5 拒绝访问、225 被安全软件拦截），默认记录里看不到错误文字时据此判断。
+            return new(-1, string.Empty, "启动命令行工具失败：" + error.Message, false, Elapsed(),
+                error is Win32Exception win32 ? win32.NativeErrorCode : error.HResult);
         }
         try { process.StandardInput.Close(); } catch (IOException) { }
         var stdout = ReadBoundedAsync(process.StandardOutput);

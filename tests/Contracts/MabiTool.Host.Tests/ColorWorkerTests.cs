@@ -94,7 +94,7 @@ public sealed class ColorWorkerTests : IDisposable
     [InlineData("duplicate-json", "worker.frameInvalid")]
     [InlineData("wrong-sequence", "worker.sequenceInvalid")]
     [InlineData("duplicate-accepted", "worker.phaseInvalid")]
-    [InlineData("flood", "worker.outputBackpressure")]
+    [InlineData("flood", "worker.outputRateExceeded")]
     public async Task FaultsInterruptRequestAndCleanUp(string mode, string code)
     {
         await using var worker = await ColorWorkerSession.StartAsync(Options(mode), failures.Enqueue);

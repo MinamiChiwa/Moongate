@@ -87,6 +87,9 @@
   <sys:String x:Key="C.ColEffect">正面效果</sys:String>
   <sys:String x:Key="C.ColUptimeShare">时间占比</sys:String>
   <sys:String x:Key="C.ColUptimeActive">生效时长</sys:String>
+  <sys:String x:Key="C.ColUptimeBonus">加成</sys:String>
+  <sys:String x:Key="C.ColUptimeDamage">覆盖期间伤害</sys:String>
+  <sys:String x:Key="C.ColUptimeDamageShare">伤害占比</sys:String>
   <sys:String x:Key="C.Dungeon">副本房间</sys:String>
   <sys:String x:Key="C.DungeonTip">房间从入口门开始打开起算：出口门解锁为清场，出口门开始打开为结束，同时开始下一个房间；时间取抓包单调时钟。没有战斗的过道默认折叠。</sys:String>
   <sys:String x:Key="C.DungeonRooms">房间耗时</sys:String>
@@ -117,12 +120,14 @@
   <sys:String x:Key="C.StartTimer">开始计时</sys:String>
   <sys:String x:Key="C.WaitFirstHit">等待首次伤害</sys:String>
   <sys:String x:Key="C.EffectFavoritesOnly">只显示收藏</sys:String>
-  <sys:String x:Key="C.EffectFavoritesOnlyTip">只显示已收藏的效果；主页面与浮窗同时生效</sys:String>
+  <sys:String x:Key="C.EffectFavoritesOnlyTip">只显示已收藏的效果；作用于明细视图，主页面与浮窗同时生效</sys:String>
+  <sys:String x:Key="C.EffectCategoryView">Buff 加成</sys:String>
+  <sys:String x:Key="C.EffectDetailView">明细</sys:String>
+  <sys:String x:Key="C.EffectViewTip">明细：逐条列出效果，名称后写出数值，收藏固定在最前；Buff 加成：攻击、伤害、暴击等 13 类常驻一竖列，写出各类合计，悬停列出各效果与数值。浮窗的效果元件共用这一视图</sys:String>
   <sys:String x:Key="C.ManageFavorites">收藏…</sys:String>
   <sys:String x:Key="C.ManageFavoritesTip">按名称或编号搜索客户端 Buff 表与已提取到的效果并收藏</sys:String>
   <sys:String x:Key="C.FavoritesTitle">效果收藏</sys:String>
   <sys:String x:Key="C.FavoritesSearch">按名称或编号搜索</sys:String>
-  <sys:String x:Key="C.NoFavoriteEffects">没有收藏的效果正在生效</sys:String>
   <sys:String x:Key="C.EffectsNone">无</sys:String>
   <sys:String x:Key="C.AllEffects">这一行的全部效果</sys:String>
   <sys:String x:Key="C.AllTargets">全部目标</sys:String>

@@ -148,6 +148,15 @@ public sealed partial class GameObservationService
             lock (gate) prearm = captureCounters?.Prearm;
             var fields = new DiagnosticFields().Value("kind", data.Kind.KnownValue?.ToString().ToLowerInvariant()).Value("reason", data.Reason)
                 .Count("items", data.Items.Count).Flag("identity", data.Identity is not null);
+            if (data.Kind.KnownValue == InventoryFrameKind.Full)
+            {
+                // 装备栏随登录数据给出；登录数据停读时装备栏缺失、部分库存类别未读，切换角色后能据此分辨装备卡为何没有更新。
+                if (data.Equipment is { } equipment) fields.Count("equipmentSlots", equipment.Slots.Count); else fields.Value("equipmentSlots", "none");
+                fields.Count("unreadDomains", data.Coverage.Where(cover => cover.Reason == "inventory.domainUnread").Select(cover => cover.Category).Distinct().Count());
+                bool changed;
+                lock (gate) { changed = lastFullCharacter is { } previous && previous != data.Identity?.CharacterId; lastFullCharacter = data.Identity?.CharacterId ?? lastFullCharacter; }
+                fields.Flag("characterChanged", changed);
+            }
             if (prearm is not null)
                 fields.Count("prearmBuffered", prearm.Buffered.Value).Count("prearmDelivered", prearm.Delivered.Value).Count("prearmExpired", prearm.Expired.Value);
             trace?.Emit(DiagnosticEvents.InventoryFrameState, fields);
@@ -170,6 +179,8 @@ public sealed partial class GameObservationService
     private readonly Dictionary<string, long> inventoryFrameCounts = new(StringComparer.Ordinal);
     private long inventoryFramesTruncated;
     private InventoryFrameDiagnostic? lastInventoryFrame;
+    /// <summary>上一次完整同步的角色（只在内存里比较是否换了角色，不写入诊断）。</summary>
+    private string? lastFullCharacter;
     /// <summary>与战斗诊断相同，在新捕获开始时清零；捕获停止后保留上一轮读数供调试工具读取。</summary>
     private void ResetInventoryDiagnostics()
     {

@@ -18,6 +18,9 @@ public static class InventoryEquipmentMapper
     public static InventoryEquipmentView Map(InventoryEquipmentState? state, IEquipmentTexts? texts, string? textsReason, UInt64String revision)
     {
         if (state is null) return new(null, null, null, false, null, revision, "inventory.equipmentNotObserved", [], textsReason);
+        // 当前角色没有记下装备栏：给出这个角色与原因，不给其他角色的装备。
+        if (state.Missing is { } missing)
+            return new(state.AccountId, state.Identity.CharacterId, state.Identity.DisplayName, state.Current, null, state.Revision, missing, [], textsReason);
         var enhancements = state.Enhancements.ToDictionary(x => x.SlotType);
         var unique = state.UniqueRuneEnabled.Select(x => x.Value).ToHashSet();
         var slots = state.Slots.Select(x => x.SlotType).Concat(enhancements.Keys).Distinct().Order().Select(slotType =>

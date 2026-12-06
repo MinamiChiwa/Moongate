@@ -12,6 +12,8 @@ public interface ICombatNameResolver
     string? EffectPolarity(uint sheetId) => null;
     /// <summary>觉醒效果标记（badge、badge-cooldown、class、class-cooldown），按 Buff Id 判定；名称表不可用时按内置清单（<see cref="CombatAwakening"/>）。</summary>
     string? EffectAwakening(uint sheetId) => CombatAwakening.Builtin.GetValueOrDefault(sheetId);
+    /// <summary>效果归类（客户端 Buff 表效果引用与 MagicEffect 表），数值按 <paramref name="stacks"/> 层换算；名称表未读取、表里没有该效果或列结构不符时为空。</summary>
+    CombatEffectTraits? EffectTraits(uint sheetId, int? stacks) => null;
 }
 
 /// <summary>
@@ -51,7 +53,8 @@ public static partial class CombatNameProjection
             Effects = uptime.Effects.Select(effect => effect with
             {
                 ResolvedName = Effect(effect.EffectId, names),
-                Polarity = effect.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectPolarity((uint)effect.EffectId.Value) : null
+                Polarity = effect.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectPolarity((uint)effect.EffectId.Value) : null,
+                Traits = effect.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectTraits((uint)effect.EffectId.Value, null) : null
             }).ToArray()
         } : null
     };
@@ -63,7 +66,8 @@ public static partial class CombatNameProjection
         {
             ResolvedName = Effect(view.Instance.EffectId, names),
             Polarity = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectPolarity((uint)view.Instance.EffectId.Value) : null,
-            Awakening = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectAwakening((uint)view.Instance.EffectId.Value) : null
+            Awakening = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectAwakening((uint)view.Instance.EffectId.Value) : null,
+            Traits = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectTraits((uint)view.Instance.EffectId.Value, view.Instance.Stacks) : null
         }).ToArray()
     };
     public static CombatTimelinePage Project(CombatTimelinePage value, ICombatNameResolver names) =>

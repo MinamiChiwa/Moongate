@@ -17,9 +17,10 @@ public sealed record InventoryEquipmentSlot(int SlotType, UInt64String? Instance
 public sealed record InventorySlotEnhance(int SlotType, JsonElement Data);
 
 /// <summary>
-/// 角色装备栏（只读）：当前库存身份的角色（没有当前身份时为最近一次观察到装备的角色）在最近一次完整同步与其后增量里的装备。
-/// <see cref="Current"/> 为假表示不是本次抓包里的数据（旧数据）。<see cref="Reason"/> 不为空时没有装备数据（例如 <c>inventory.equipmentNotObserved</c>：
-/// 需要在抓包开着时登录）。<see cref="TextsReason"/> 不为空时客户端文字表没有读到，名称与词条只给编号。
+/// 角色装备栏（只读）：当前库存身份的角色（还没有任何库存身份时为最近一次观察到装备的角色）在最近一次完整同步与其后增量里的装备。
+/// <see cref="Current"/> 为假表示不是本次抓包里的数据（旧数据）。<see cref="Reason"/> 不为空时没有装备数据，角色字段仍是当前库存身份的角色，不给其他角色的装备：
+/// <c>inventory.equipmentNotObserved</c> 需要在抓包开着时登录，<c>inventory.equipmentNotInLogin</c> 本次完整同步的登录数据里没有读到装备栏。
+/// <see cref="TextsReason"/> 不为空时客户端文字表没有读到，名称与词条只给编号。
 /// </summary>
 public sealed record InventoryEquipmentView(string? AccountId, string? CharacterId, string? CharacterName, bool Current,
     DateTimeOffset? ObservedAt, UInt64String Revision, string? Reason, IReadOnlyList<EquipmentSlotView> Slots, string? TextsReason = null);

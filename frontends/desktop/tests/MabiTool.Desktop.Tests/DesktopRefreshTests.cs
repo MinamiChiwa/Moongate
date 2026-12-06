@@ -215,6 +215,40 @@ public sealed class DesktopRefreshTests
         Assert.Equal("ent-m1", backend.GetCombat().SelectedTarget);
     }
 
+    // 战斗中的每次更新：快照读到即显示，不等进行中的覆盖率查询；之后的变化也不排在这次查询后面。
+    [AvaloniaFact]
+    public async Task LiveUpdatesDoNotWaitForSlowTimelineReads()
+    {
+        var (backend, stub, _) = await ConnectAsync();
+        await using var _ = backend;
+        // 覆盖率同一分段至多每 2 秒读一次：等过这一间隔，下一次分段变化要重读覆盖率（时间线查询 1.5 秒）。
+        await Task.Delay(2300, TestContext.Current.CancellationToken);
+        await Until(() => stub.TimelineInFlight == 0, "没有进行中的时间线查询");
+        stub.TimelineDelay = TimeSpan.FromMilliseconds(1500);
+        var clock = Stopwatch.StartNew();
+        stub.Checkpoint(true);
+        await Until(() => backend.ShownWorkspaceRevision == stub.WorkspaceRevision, "显示第一次变化");
+        Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(500), $"变化后 {clock.Elapsed.TotalMilliseconds:0} ms 才显示");
+        await Until(() => stub.TimelineInFlight > 0, "后台开始读取覆盖率");
+        clock.Restart();
+        stub.Checkpoint(true);
+        await Until(() => backend.ShownWorkspaceRevision == stub.WorkspaceRevision, "覆盖率查询进行中显示下一次变化");
+        Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(500), $"覆盖率查询进行中，变化后 {clock.Elapsed.TotalMilliseconds:0} ms 才显示");
+        Assert.True(stub.TimelineInFlight > 0);
+    }
+
+    // 效果倒计时从宿主计算剩余时间的抓包时点起递减，不从读到的时刻起算（否则多出抓包到显示的延迟，比游戏慢）。
+    [Fact]
+    public void EffectCountdownStartsAtTheCaptureTime()
+    {
+        var now = Stopwatch.GetTimestamp();
+        var mono = now * (1000d / Stopwatch.Frequency);
+        Assert.InRange(Stopwatch.GetElapsedTime(LiveBackend.EffectClock(mono - 800, simulation: false), now).TotalMilliseconds, 790, 810);
+        // 模拟来源、没有时点，或时点不在本机时钟上（晚于此刻、早于 10 分钟前）：从读到的此刻起算。
+        foreach (var (value, simulation) in new (double?, bool)[] { (mono - 800, true), (null, false), (mono + 5000, false), (mono - 700_000, false) })
+            Assert.True(LiveBackend.EffectClock(value, simulation) >= now);
+    }
+
     [AvaloniaFact]
     public async Task UserSelectionIsReadWithoutWaitingForTheCoalescingWindow()
     {

@@ -25,6 +25,27 @@ def opencv_unavailable():
         return 'component.missing'
 
 
+# 发给宿主的一局结果字段：宿主读取的字段（ColorWorkerResults.ReadResult）与几项小的判定、实测色码和输入次数。
+# 完整结果另写入运行目录（精准为 native-result.json）；规划轮次、逐步记录与观察帧随运行变长，
+# 正常长度的一局整体发送就会超过 1 MiB 单帧上限，在收尾时中断运行。
+RESULT_FIELDS = ('stop_reason', 'outcome', 'region_count', 'measurements', 'unavailable_reason', 'interruption_reason',
+                 'stop_detail', 'preparation_stage', 'best_current', 'verified', 'accepted', 'target_exact',
+                 'actual_colors', 'actual_deltas', 'actual_input_attempts', 'no_game_memory')
+
+
+def wire_result(result):
+    """寻色一局结果发给宿主的部分：只带宿主读取的字段。"""
+    return {key: result[key] for key in RESULT_FIELDS if key in result} if isinstance(result, dict) else result
+
+
+def wire_event(row):
+    """引擎事件发给宿主的部分：结束事件里的一局结果同样只带宿主读取的字段。"""
+    data = row.get('data')
+    if row.get('kind') == 'finished' and isinstance(data, dict) and 'result' in data:
+        return dict(row, data=dict(data, result=wire_result(data['result'])))
+    return row
+
+
 class Worker:
     def __init__(self, stream, token, asset_root, *, heartbeat_timeout=5.):
         self.stream, self.token, self.asset_root = stream, token, asset_root
@@ -165,7 +186,7 @@ class Worker:
             from ._vendor.dye_regions import bind_region_rules
             from ._vendor.screenshot_search import actual_result
             context = ColorEngineContext(values['profile'], {}, Path(self.asset_root) / frame['runId'],
-                                         lambda row: self.send('event', row, frame),
+                                         lambda row: self.send('event', wire_event(row), frame),
                                          run_id=frame['runId'])
             with self.lock:
                 self.current_context = context
@@ -187,9 +208,9 @@ class Worker:
                     self.asset_root, frame['runId'])
                 if method == 'color.native':
                     from .native_runtime import ProxyNativeRuntime
-                    result = context.run(native_runtime=ProxyNativeRuntime(factory(context.stop)))
+                    result = wire_result(context.run(native_runtime=ProxyNativeRuntime(factory(context.stop))))
                 else:
-                    result = context.run(screenshot_game_factory=factory, wait_for_retry=values.get('interactive', False))
+                    result = wire_result(context.run(screenshot_game_factory=factory, wait_for_retry=values.get('interactive', False)))
             if cancel.is_set(): raise InterruptedError()
             with self.lock:
                 self.send('result', result, frame)

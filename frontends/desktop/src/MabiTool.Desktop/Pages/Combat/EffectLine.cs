@@ -11,15 +11,16 @@ using MabiTool.Desktop.Localization;
 namespace MabiTool.Desktop.Pages.Combat;
 
 /// <summary>
-/// 效果列表的一行，自绘：极性色标、收藏星标、名称、层数与右对齐的剩余时间；行背景按“剩余 ÷ 总时长”填充，作为倒计时进度。
-/// 倒计时节拍（<see cref="EffectTicker"/>）上只重绘这一行，不重新测量、不触发列表重排。点按星标收藏或取消。
+/// 效果列表的一行，自绘：极性色标、收藏星标、名称与其后的数值（不需条件的修改项，次要色）、层数与右对齐的剩余时间；
+/// 行背景按“剩余 ÷ 总时长”填充，作为倒计时进度。没有触发的收藏（<see cref="EffectRow.Dormant"/>）名称为淡色、剩余写“未触发”、没有进度。
+/// 倒计时节拍（<see cref="EffectTicker"/>）上只重绘这一行，不重新测量、不触发列表重排；悬停文字在提示打开时才生成。点按星标收藏或取消。
 /// </summary>
 public sealed class EffectLine : Control
 {
     public const double RowHeight = 26, CompactHeight = 20;
     /// <summary>少于这么久时文字与进度换成警示色。</summary>
     public const double WarningMs = 5000;
-    private const double StarLeft = 20, StarWidth = 16, NameLeft = 38, TimeWidth = 46;
+    private const double StarLeft = 20, StarWidth = 16, NameLeft = 38, TimeWidth = 46, ValueGap = 8;
 
     // 浮窗原配色（不随主题变化）：白字在填充色上对比 4.8–5.2，在轨道上不低于 11；填充与轨道亮度差明显。轨道可在浮窗配色里改 RGB，透明度固定 #E6。
     internal static readonly Color OverlayTrackColor = Color.Parse("#E6141826");
@@ -70,18 +71,49 @@ public sealed class EffectLine : Control
     private IBrush FillOf(EffectRow row, bool warning) => Overlay
         ? warning ? OverlayWarning : row.Polarity switch
             { EffectPolarity.Positive => OverlayPositive, EffectPolarity.Negative => OverlayNegative, _ => OverlayOther }
-        : warning ? WarningTint : row.Polarity switch
-            { EffectPolarity.Positive => PositiveTint, EffectPolarity.Negative => NegativeTint, _ => OtherTint };
+        : warning ? WarningTint : TintOf(row.Polarity);
+
+    /// <summary>主窗口的低饱和半透明极性色（倒计时进度与分类芯片的底色）。</summary>
+    internal static IBrush TintOf(EffectPolarity polarity) =>
+        polarity switch { EffectPolarity.Positive => PositiveTint, EffectPolarity.Negative => NegativeTint, _ => OtherTint };
 
     /// <summary>测试与渲染共用的时钟；默认取本机 <see cref="Stopwatch"/>。</summary>
     internal Func<long> Clock { get; set; } = Stopwatch.GetTimestamp;
+
+    // 名称后的数值文字与名称、数值的自然宽度：名称或数值文字、字号变化时重测，刷新与倒计时重绘时沿用。
+    private string inline = string.Empty;
+    private string? measuredName;
+    private double nameNatural = -1, inlineNatural = -1;
+
+    public EffectLine() => ToolTip.AddToolTipOpeningHandler(this, (_, _) => { if (Row is { } row) ToolTip.SetTip(this, Tip(row)); });
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == RowProperty)
-            ToolTip.SetTip(this, Row is { } row ? string.Join("\n", new[] { row.Hint, row.Meta, row.Coverage }.Where(text => text.Length > 0)) : null);
-        if (change.Property == CompactProperty) InvalidateMeasure();
+        {
+            // 悬停文字在提示打开时生成；提示为空时不会触发打开事件，这里只放占位。提示正开着时就地换成新内容。
+            if (Row is not { } row) ClearValue(ToolTip.TipProperty);
+            else if (ToolTip.GetIsOpen(this)) ToolTip.SetTip(this, Tip(row));
+            else if (ToolTip.GetTip(this) is null) ToolTip.SetTip(this, row.Hint);
+            var next = Row is { Dormant: false } shown ? CombatEffectCategories.Inline(shown.Traits) : string.Empty;
+            if (next != inline || Row?.Name != measuredName) nameNatural = inlineNatural = -1;
+            inline = next;
+            measuredName = Row?.Name;
+        }
+        if (change.Property == CompactProperty) { nameNatural = inlineNatural = -1; InvalidateMeasure(); }
+        if (change.Property == OverlayProperty) nameNatural = inlineNatural = -1;
+    }
+
+    /// <summary>悬停文字：全名、施放者与层数、覆盖率，然后逐项列出修改项（需条件的注“（条件）”）；没有触发的收藏注明“未触发”。</summary>
+    internal static string Tip(EffectRow row)
+    {
+        var lines = new List<string> { row.Hint };
+        if (row.Dormant) lines.Add(UiText.Pick("收藏的效果，当前未触发", "收藏的效果，目前未觸發"));
+        lines.AddRange(new[] { row.Meta, row.Coverage }.Where(text => text.Length > 0));
+        if (!row.Dormant && row.Traits is { } traits)
+            lines.AddRange(traits.Modifiers.Select(CombatEffectCategories.Describe));
+        return string.Join("\n", lines);
     }
 
     protected override Size MeasureOverride(Size availableSize) =>
@@ -118,9 +150,10 @@ public sealed class EffectLine : Control
         }
     }
 
-    /// <summary>这一行此刻显示的内容：名称、层数、剩余文字、进度（0–1，常驻或未知为空）与是否警示。</summary>
+    /// <summary>这一行此刻显示的内容：名称、层数、剩余文字、进度（0–1，常驻或未知为空）与是否警示；没有触发的收藏剩余写“未触发”。</summary>
     public static (string Name, string Stacks, string Remaining, double? Progress, bool Warning) Describe(EffectRow row, long now)
     {
+        if (row.Dormant) return (row.Name, string.Empty, UiText.Pick("未触发", "未觸發"), null, false);
         var remaining = CombatEffectOrder.Remaining(row, now);
         var text = row.Infinite ? UiText.Pick("持续", "持續")
             : remaining is { } ms ? string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, Math.Ceiling(ms / 1000)):0}s")
@@ -143,6 +176,8 @@ public sealed class EffectLine : Control
         else if (progress is { } ratio and > 0) context.DrawRectangle(tint, null, bounds.WithWidth(bounds.Width * ratio), radius, radius);
 
         var middle = bounds.Y + bounds.Height / 2;
+        // 没有触发的收藏：色标淡化，名称与“未触发”为次要色。
+        using (context.PushOpacity(row.Dormant ? 0.45 : 1))
         using (context.PushTransform(Matrix.CreateTranslation(-5, -5.5) *
                    (row.Polarity == EffectPolarity.Negative ? Matrix.CreateRotation(Math.PI) : Matrix.Identity) *
                    Matrix.CreateTranslation(10, middle)))
@@ -153,17 +188,36 @@ public sealed class EffectLine : Control
         var shadow = Overlay ? OverlayShadow : null;
         var size = Compact ? 11 : 12;
         var family = TextElement.GetFontFamily(this);
+        var nameWeight = Overlay ? FontWeight.SemiBold : FontWeight.Normal;
         if (row.Favorite || IsPointerOver)
             Draw(context, row.Favorite ? "★" : "☆", StarLeft, middle, StarWidth, row.Favorite ? StarBrush : muted, size + 1, family, FontWeight.Normal, shadow: shadow);
         var right = bounds.Right - 6;
         // 浮窗的警示由填充色表达，文字保持条目文字色。
-        var timeBrush = warning && !Overlay ? Brush("UnknownBrush", Brushes.DarkOrange) : ink;
+        var timeBrush = row.Dormant ? muted : warning && !Overlay ? Brush("UnknownBrush", Brushes.DarkOrange) : ink;
         // 剩余时间占固定宽度、右对齐，数字变化不挤动名称；层数紧挨其左。
-        Draw(context, remaining, right - TimeWidth, middle, TimeWidth, timeBrush, size, family, FontWeight.Bold, TextAlignment.Right, shadow);
+        Draw(context, remaining, right - TimeWidth, middle, TimeWidth, timeBrush, size, family, row.Dormant ? FontWeight.Normal : FontWeight.Bold, TextAlignment.Right, shadow);
         if (stacks.Length > 0) Draw(context, stacks, right - TimeWidth - 34, middle, 30, muted, size, family, FontWeight.Normal, TextAlignment.Right, shadow);
-        var nameWidth = Math.Max(0, right - TimeWidth - (stacks.Length > 0 ? 40 : 6) - NameLeft);
-        Draw(context, name, NameLeft, middle, nameWidth, ink, size, family, Overlay ? FontWeight.SemiBold : FontWeight.Normal, shadow: shadow);
+        var available = Math.Max(0, right - TimeWidth - (stacks.Length > 0 ? 40 : 6) - NameLeft);
+        var (nameWidth, inlineWidth) = Split(available, name, size, family, nameWeight);
+        Draw(context, name, NameLeft, middle, nameWidth, row.Dormant ? muted : ink, size, family, nameWeight, shadow: shadow);
+        if (inlineWidth > 0) Draw(context, inline, NameLeft + nameWidth + ValueGap, middle, inlineWidth, muted, size, family, FontWeight.Normal, shadow: shadow);
     }
+
+    // 名称与其后数值的宽度：都放得下时各取所需；放不下时名称至少保留一半（名称本身更短时取名称宽度），数值占其余并省略；数值不足 24 时不画。
+    private (double Name, double Inline) Split(double available, string name, double size, FontFamily family, FontWeight weight)
+    {
+        if (inline.Length == 0 || available <= 0) return (available, 0);
+        if (nameNatural < 0) nameNatural = Natural(name, size, family, weight);
+        if (inlineNatural < 0) inlineNatural = Natural(inline, size, family, FontWeight.Normal);
+        if (nameNatural + ValueGap + inlineNatural <= available) return (nameNatural, inlineNatural);
+        var nameWidth = Math.Min(nameNatural, Math.Max(available * 0.5, available - ValueGap - inlineNatural));
+        var rest = available - nameWidth - ValueGap;
+        return rest < 24 ? (available, 0) : (nameWidth, rest);
+    }
+
+    private static double Natural(string text, double size, FontFamily family, FontWeight weight) =>
+        Math.Ceiling(new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(family, FontStyle.Normal, weight), size, Brushes.Black)
+            .WidthIncludingTrailingWhitespace) + 1;
 
     private IBrush Brush(string key, IBrush fallback) =>
         this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush ? brush : fallback;

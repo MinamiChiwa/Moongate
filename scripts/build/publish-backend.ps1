@@ -128,8 +128,13 @@ try {
         $componentOutput = Join-Path $workRoot "components/$component"
         # 桌面前端保留 apphost（窗口程序，入口以随包运行时的 DOTNET_ROOT 启动它）。
         $appHost = if ($component -in @('observation-worker', 'life-vision', 'desktop')) { 'true' } else { 'false' }
+        # 稳定构建：组件程序集不写入随发行变化的内容，源码没变的文件跨版本逐字节相同，增量更新只下载实际变化的文件。
+        # 不传 Version（程序集版本固定为 Directory.Build.props 的值，发行版本只记在 release.json 与包根入口）、不带提交号；
+        # 发行物本就不带 .pdb，不生成调试目录（否则写入随机的构建工作区路径），其余路径按 PathMap 映射为固定前缀。
         $arguments = @('publish', $projects[$component], '-c', 'Release', '--nologo', '--self-contained', 'false',
-            "-p:UseAppHost=$appHost", '-p:RestoreLockedMode=true', "-p:Version=$Version", "-p:RuntimeFrameworkVersion=$RuntimeVersion",
+            "-p:UseAppHost=$appHost", '-p:RestoreLockedMode=true', "-p:RuntimeFrameworkVersion=$RuntimeVersion",
+            '-p:IncludeSourceRevisionInInformationalVersion=false', '-p:DebugType=none', '-p:DebugSymbols=false',
+            "-p:PathMap=$([IO.Path]::GetFullPath($workRoot))=/_/work/%2C$repositoryRoot=/_/",
             "-p:ArtifactsPath=$(Join-Path $workRoot 'build')",
             '-maxcpucount:1', '-nodeReuse:false', '-o', $componentOutput)
         if ($component -eq 'core') {
@@ -138,9 +143,8 @@ try {
         }
         if ($component -eq 'desktop') {
             # RuntimeIdentifier=win-x64 由前端目录的 Directory.Build.props 固定；命令行 -r 会传给引用项目并破坏其锁定还原。
-            # InformationalVersion 带渠道标识，设置页的版本据此标注预览版。
-            $arguments += @('-p:PublishReadyToRun=false', '-p:PublishTrimmed=false', '-p:PublishSingleFile=false',
-                "-p:InformationalVersion=$displayVersion", '-p:IncludeSourceRevisionInInformationalVersion=false')
+            # 设置页的预览标注读发行身份的渠道，程序集不带渠道标识。
+            $arguments += @('-p:PublishReadyToRun=false', '-p:PublishTrimmed=false', '-p:PublishSingleFile=false')
         }
         if ($NoRestore) { $arguments += '--no-restore' }
         & $dotnetCommand @arguments

@@ -1494,7 +1494,7 @@ public sealed class OverlayTests
         Assert.True(model.MeasureIdle);
         Assert.Equal("1:00 · 从首次伤害开始计时", model.MeasureSettings);
         Assert.True(model.HasMeasureResult);
-        Assert.Equal("1.9万", model.MeasureResult!.Dps);
+        Assert.Equal("1.89万", model.MeasureResult!.Dps);
         model.IntentCommand.Execute("combat.measure.start");
         Assert.Equal(("combat.measure.start", (string?)null), backend.UiIntents[^1]);
         Assert.True(model.MeasureWaiting);
@@ -1502,7 +1502,7 @@ public sealed class OverlayTests
         backend.SampleMeasurementPhase = MeasurementPhase.Running;
         backend.RaiseChanged();
         Assert.True(model.MeasureRunning);
-        Assert.Equal(("103.3万", "5.6万"), (model.MeasureDamage, model.MeasureDps));
+        Assert.Equal(("103.27万", "5.58万"), (model.MeasureDamage, model.MeasureDps));
         Assert.InRange(model.MeasureProgress, 0.3, 0.32);
         // 元件显示且测量进行中时剩余时间按本机时钟重算。
         model.SetShown(true);
@@ -1571,15 +1571,84 @@ public sealed class OverlayTests
             LayoutProbe.Settle();
             Assert.Equal(12, canvas.BoundsOf("rooms.readiness")!.Value.X, 1);
 
-            // 拖出浮窗时停在边缘。
-            Drag(overlay, canvas.BoundsOf("rooms.readiness")!.Value.Center, new Vector(5000, 5000));
+            // 同一次按住：拖到右边距外不到 48 px 时贴边停住；越过超过 48 px 后跟随光标拖出浮窗；拖回 48 px 以内重新贴边。
+            var frame = canvas.BoundsOf("rooms.readiness")!.Value;
+            var edge = canvas.Bounds.Width - 12 - frame.Width;
+            var press = frame.Center;
+            Point Toward(double left) => press + new Vector(left - frame.X, 0);
+            overlay.MouseDown(press, MouseButton.Left);
+            overlay.MouseMove(Toward(edge + 40));
+            LayoutProbe.Settle();
+            Assert.Equal((1d, 0d), (placement.X, placement.OverhangX));
+            Assert.Equal(edge, canvas.BoundsOf("rooms.readiness")!.Value.X, 1);
+            overlay.MouseMove(Toward(edge + 200));
+            LayoutProbe.Settle();
+            var outside = canvas.BoundsOf("rooms.readiness")!.Value;
+            Assert.Equal(1d, placement.X);
+            // 抓取点留在光标下（外框左上角对齐 8 px 格线），伸出的距离就是越过右边距的距离。
+            Assert.InRange(outside.X - (edge + 200), -4.5, 4.5);
+            Assert.Equal(outside.X - edge, placement.OverhangX, 1);
+            Assert.True(outside.Right > canvas.Bounds.Width, outside.ToString());
+            overlay.MouseMove(Toward(edge + 40));
+            LayoutProbe.Settle();
+            Assert.Equal((1d, 0d), (placement.X, placement.OverhangX));
+            Assert.Equal(edge, canvas.BoundsOf("rooms.readiness")!.Value.X, 1);
+
+            // 一直拖到浮窗之外再松开：比例停在右下角，伸出的距离照常保存；“恢复默认位置”把它放回浮窗内。
+            overlay.MouseMove(press + new Vector(5000, 5000));
+            overlay.MouseUp(press + new Vector(5000, 5000), MouseButton.Left);
+            LayoutProbe.Settle();
+            Assert.False(canvas.IsManipulating);
             Assert.Equal((1d, 1d), (placement.X, placement.Y));
+            Assert.True(placement.OverhangX > OverlayCanvas.EdgeRelease && placement.OverhangY > OverlayCanvas.EdgeRelease,
+                $"{placement.OverhangX}, {placement.OverhangY}");
+            store.ResetPosition(placement);
+            LayoutProbe.Settle();
+            Assert.Equal((0d, 0d), (placement.OverhangX, placement.OverhangY));
+            Assert.True(new Rect(canvas.Bounds.Size).Contains(canvas.BoundsOf("rooms.readiness")!.Value));
         }
         finally
         {
             overlay.Close();
             main.Close();
         }
+    }
+
+    [Fact]
+    public void EdgeDragSticksLeavesPastTheReleaseSnapsBackAndTheOverhangIsSaved()
+    {
+        // 边距内起点 12、剩余空间 600（比例 1 处起点 612），贴边宽度 48。
+        static (double, double) At(double wanted, double free = 600) => OverlayCanvas.PlaceAlong(wanted, 12, free, OverlayCanvas.EdgeRelease);
+        Assert.Equal((0.5, 0d), At(312));
+        // 越过右边或左边不超过 48：贴边停住，不伸出。
+        Assert.Equal((1d, 0d), At(612 + 40));
+        Assert.Equal((1d, 0d), At(612 + 48));
+        Assert.Equal((0d, 0d), At(12 - 40));
+        // 超过 48：跟随光标，比例停在 1 或 0，越过的距离作为伸出距离。
+        Assert.Equal((1d, 56d), At(612 + 56));
+        Assert.Equal((0d, -100d), At(12 - 100));
+        // 拖回：先回到 48 以内重新贴边，再回到工作区内照常移动。
+        Assert.Equal((1d, 0d), At(612 + 32));
+        Assert.Equal((0.75, 0d), At(462));
+        // 元件比工作区大（剩余空间不为正）：比例为 0，同样先贴边、超过 48 后伸出。
+        Assert.Equal((0d, 0d), At(12 + 40, -50));
+        Assert.Equal((0d, 60d), At(12 + 60, -50));
+
+        // 伸出距离随版面保存，重新读取后不变；旧文件与在工作区内的元件不写这个字段。
+        var path = Path.Combine(Path.GetTempPath(), $"moongate-layout-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new OverlayLayoutStore(path);
+            var dps = store.Place("combat.dps");
+            store.Place("combat.skills");
+            (dps.X, dps.OverhangX, dps.Y, dps.OverhangY) = (1, 120, 0, -30);
+            store.Commit();
+            store.Flush();
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(path), "\"OverhangX\""));
+            var saved = new OverlayLayoutStore(path).Active.Widgets.Single(widget => widget.WidgetId == "combat.dps");
+            Assert.Equal((1d, 120d, 0d, -30d), (saved.X, saved.OverhangX, saved.Y, saved.OverhangY));
+        }
+        finally { DeleteLayoutFile(path); }
     }
 
     [AvaloniaFact]

@@ -94,6 +94,36 @@ public sealed class EventStreamTests
     }
 
     [Fact]
+    public async Task ProjectionWaitingOnTheWriterHoldsBackOnlyProjectionSnapshots()
+    {
+        using var workspace = new Workspace(); using var lease = DataRootLease.Open(workspace.Options);
+        await using var store = SqliteStore.Open(lease); var hub = new StateEventHub(store, "epoch");
+        await using var listener = await hub.SubscribeAsync(Owner, All);
+        var state = Event(1);
+        await store.WriteAsync(tx => SqliteStore.AppendEvent(tx, state.Event));
+        var sequence = (long)store.ReadScalar("SELECT sequence FROM core_outbox WHERE event_id=$event", ("$event", state.Event.EventId))!;
+        // 写队列被占住（例如正在保存的检查点）：投影写库排在它后面。
+        using var release = new ManualResetEventSlim();
+        var occupied = store.WriteAsync(_ => release.Wait(TimeSpan.FromSeconds(10)));
+        var publication = hub.PublishAsync(state with { Sequence = sequence }, default);
+        var projected = hub.SnapshotAsync(Owner, All);
+        try
+        {
+            // 模块快照与即时通知不等写库；读取投影的快照与投影同一顺序，等投影提交。
+            await hub.CaptureAsync(Owner, All, (_, cursor) => cursor).WaitAsync(TimeSpan.FromSeconds(2));
+            await hub.PublishVolatileAsync(new("combat-live-1", "combat-live", "combat-live", new(1), "combat.live.changed",
+                JsonSerializer.SerializeToElement(new { owner = "owner" })), DateTimeOffset.UtcNow).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(publication.IsCompleted); Assert.False(projected.IsCompleted);
+        }
+        finally { release.Set(); }
+        Assert.True(await occupied); await publication;
+        Assert.Equal(1UL, Assert.Single((await projected).Resources, resource => resource.Type == "module.configuration-changed").ResourceRevision.Value);
+        var delivered = new List<string>();
+        while (listener.TryRead(out var item)) delivered.Add(item!.Type);
+        Assert.Contains("module.configuration-changed", delivered);
+    }
+
+    [Fact]
     public async Task FiltersAndOwnershipApplyToSnapshotReplayAndLiveEventsAndBindCanonicalCursors()
     {
         using var workspace = new Workspace(); using var lease = DataRootLease.Open(workspace.Options);

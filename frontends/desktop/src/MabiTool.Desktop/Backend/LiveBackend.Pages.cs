@@ -308,11 +308,22 @@ public sealed partial class LiveBackend
             extensions is not null, extensions);
     }
 
-    /// <summary>预览渠道的发行包以 <c>InformationalVersion=&lt;版本&gt;-preview</c> 构建前端，设置页的版本后标注“预览版”。</summary>
-    private static readonly bool PreviewBuild = typeof(LiveBackend).Assembly
-        .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
-        .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
-        .Any(attribute => attribute.InformationalVersion.Split('+')[0].EndsWith("-preview", StringComparison.Ordinal));
+    /// <summary>
+    /// 预览渠道的发行包在发行身份 <c>components/release.json</c> 里记 <c>channel=preview</c>，设置页的版本后标注“预览版”；
+    /// 程序集不写入发行版本（未改动的文件跨版本逐字节相同），从源码运行没有发行身份时不标注。
+    /// </summary>
+    private static readonly bool PreviewBuild = ReleaseChannel(AppContext.BaseDirectory) == "preview";
+
+    private static string? ReleaseChannel(string programDirectory)
+    {
+        if (MabiTool.ModuleSdk.ToolRoot.PackageRoot(programDirectory) is not { } package) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(package, "components", "release.json")));
+            return document.RootElement.TryGetProperty("channel", out var channel) && channel.ValueKind == JsonValueKind.String ? channel.GetString() : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
 
     public SettingsPageData GetSettings()
     {

@@ -382,6 +382,26 @@ public sealed class FavoriteOverlayTests : IDisposable
     }
 
     [AvaloniaFact]
+    public void OldFilesOpenInDetailAndUnscopedFavoritesSitOnTheSelfCard()
+    {
+        // 构造函数写入的是上一版格式：没有视图字段，目录项没有出现范围。两张卡片为明细，收藏 100、200 都在自身卡片的收藏区占位。
+        Assert.True(CombatEffectFavorites.SelfDetail);
+        Assert.True(CombatEffectFavorites.TargetDetail);
+        Assert.Equal([("100", "戰鬥吟唱", true), ("200", "破甲", true)],
+            CombatEffectFavorites.FavoriteRows([], self: true, "self").Select(row => (row.EffectId, row.Name, row.Dormant)));
+        Assert.Empty(CombatEffectFavorites.FavoriteRows([], self: false, "boss"));
+        // 上一版保存的 "SelfDetail": false 是当时的缺省（分类），现在按明细读取；切到加成归类后另存为 SelfBonus，重新读取保持。
+        File.WriteAllText(effects, """{ "Favorites": ["100"], "SelfDetail": false, "TargetDetail": false }""");
+        CombatEffectFavorites.Use(effects);
+        Assert.True(CombatEffectFavorites.SelfDetail);
+        Assert.True(CombatEffectFavorites.TargetDetail);
+        CombatEffectFavorites.SetSelfDetail(false);
+        CombatEffectFavorites.Use(effects);
+        Assert.False(CombatEffectFavorites.SelfDetail);
+        Assert.True(CombatEffectFavorites.TargetDetail);
+    }
+
+    [AvaloniaFact]
     public void SelfItemsKeepCountingDownAfterAMapChangeUntilTheExpireArrives()
     {
         var store = OldStore();

@@ -72,6 +72,57 @@ public sealed class CombatDungeonRoomTests
         Assert.Equal(At.AddMilliseconds(150000), dungeon.EndedAt);
     }
 
+    /// <summary>
+    /// 2026-12-02 用户排查包（0.2.4-preview，混沌神殿、復活祭壇）的信号原样回放：没有进入副本与副本状态，只有进入频道与门。
+    /// 进入城镇频道不开局；进入副本频道后的一批门开局，表 ID 取频道；首批下发即打开（5）的三扇门是通道，房间按边界门编号 1–5，
+    /// 91、92 两扇开着的门不让房间跳号、不使结束时刻未知；首领房没有通关信号，进入下一个副本频道时这一局以离开结束、首领房不完整。
+    /// </summary>
+    [Fact]
+    public void AChannelDoorBatchStartsARunWithoutDungeonStateAndDoorsAlreadyOpenAreNotBoundaries()
+    {
+        const double O = 14_800_000;
+        var run = new Run();
+        CombatDungeonSignal Channel(ulong sheet, double ms) => Signal(CombatDungeonSignalKind.ChannelEntered, ms - O, sheet: sheet);
+        void Doors(double ms, params (ulong Id, int State)[] doors) => run.Send(ms - O, doors.Select(door => Appeared(door.Id, door.State, ms - O)), null);
+        void Change(double ms, ulong door, int state) => run.Send(ms - O, Door(door, state, ms - O));
+
+        run.Send(14850165 - O, Channel(975984897, 14850165));
+        run.Send(14869412 - O, Channel(702127204, 14869412));
+        Assert.Null(run.Session.Capture().Workspace.Dungeon);
+        run.Send(14928387 - O, Channel(1503856043, 14928387));
+        Doors(14928389, (2759586, 5), (2759587, 1), (2759588, 0), (2759589, 1), (2759590, 0), (2759591, 5), (2759592, 5), (2759593, 1));
+        Change(14944032, 2759587, 4); Change(14945225, 2759587, 5);
+        Change(15117276, 2759588, 1); Change(15122308, 2759588, 4); Change(15123491, 2759588, 5);
+        Change(15137319, 2759589, 4); Change(15138528, 2759589, 5);
+        Change(15285869, 2759590, 1); Change(15290952, 2759590, 4); Change(15292153, 2759590, 5);
+        Change(15329179, 2759593, 4); Change(15330360, 2759593, 5); Change(15330801, 2759593, 0);
+        run.Send(15823100 - O, Channel(1830260527, 15823100));
+
+        var temple = run.Dungeon;
+        Assert.Equal((CombatDungeonRunState.Left, "dungeon.channelChanged", 1503856043UL, 128389.0, 15643.0),
+            (temple.State.KnownValue!.Value, temple.EndReason, temple.DungeonSheetId.Value, temple.StartedMonotonicMs, temple.EntranceMs!.Value));
+        Assert.Equal([1, 2, 3, 4, 5], temple.Rooms.Select(room => room.Ordinal));
+        Room(temple.Rooms[0], 1, 144032, 173244, 178276, true, CombatDungeonRoomState.Passed);
+        Room(temple.Rooms[1], 2, 322308, 0, 15011, false, CombatDungeonRoomState.Passed);
+        Room(temple.Rooms[2], 3, 337319, 148550, 153633, true, CombatDungeonRoomState.Passed);
+        // 90 之后经过两扇开着的门（91、92）到 93：一个过道，结束时刻已知。
+        Room(temple.Rooms[3], 4, 490952, 0, 38227, false, CombatDungeonRoomState.Passed);
+        Room(temple.Rooms[4], 5, 529179, null, 493921, true, CombatDungeonRoomState.Incomplete);
+
+        // 紧接着的下一个副本频道同样以门开局，回到城镇（进入频道没有门）时结束。
+        Doors(15823101, (2757799, 5), (2757800, 1), (2757801, 0), (2757802, 1), (2757803, 0), (2757804, 5), (2757805, 5), (2757806, 1));
+        Change(15846043, 2757800, 4); Change(15995691, 2757801, 1); Change(16003259, 2757801, 4);
+        Change(16016601, 2757802, 4); Change(16205992, 2757803, 1); Change(16210408, 2757803, 4);
+        Change(16249266, 2757806, 4); Change(16250488, 2757806, 5); Change(16250958, 2757806, 0);
+        run.Send(16631389 - O, Channel(702127204, 16631389));
+        var altar = run.Dungeon;
+        Assert.NotEqual(temple.RunId, altar.RunId);
+        Assert.Equal((CombatDungeonRunState.Left, 1830260527UL, 1023101.0), (altar.State.KnownValue!.Value, altar.DungeonSheetId.Value, altar.StartedMonotonicMs));
+        Assert.Equal([1, 2, 3, 4, 5], altar.Rooms.Select(room => room.Ordinal));
+        Assert.Equal([true, false, true, false, true], altar.Rooms.Select(room => room.Combat));
+        Assert.Equal([157216.0, 13342.0, 193807.0, 38858.0, 382123.0], altar.Rooms.Select(room => room.DurationMs!.Value));
+    }
+
     /// <summary>出口门进房时已解锁：过道，清场即开始。</summary>
     [Fact]
     public void ExitAlreadyUnlockedWhenEnteringIsAPassage()

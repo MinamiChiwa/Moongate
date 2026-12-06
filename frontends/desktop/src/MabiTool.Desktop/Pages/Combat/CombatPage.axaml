@@ -15,20 +15,40 @@
                             HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" />
       </Panel>
     </DataTemplate>
-    <!-- 效果卡片里的一区：极性标题与数量，其下单列排列这一区的条目；“无”时只占标题一行。 -->
+    <!-- 效果卡片里的一区：标题（收藏区为星标，其余为极性五边形）与数量，其下单列排列这一区的条目；“无”时只占标题一行。 -->
     <DataTemplate x:Key="EffectStripTemplate" DataType="combat:EffectStrip">
       <StackPanel Spacing="2" Margin="0,0,0,6">
         <StackPanel Orientation="Horizontal" Spacing="4" Height="22" ToolTip.Tip="{Binding TitleTip}">
           <Path Width="10" Height="11" VerticalAlignment="Center" Stretch="Fill" Data="M10,0 L19,5 L17,22 L3,22 L1,5 Z" Fill="{Binding Fill}"
-                RenderTransformOrigin="50%,50%">
+                RenderTransformOrigin="50%,50%" IsVisible="{Binding HasPentagon}">
             <Path.RenderTransform><RotateTransform Angle="{Binding Angle}" /></Path.RenderTransform>
           </Path>
+          <TextBlock FontSize="12" VerticalAlignment="Center" Foreground="#D99A00" Text="★" IsVisible="{Binding IsFavorites}" />
           <TextBlock Classes="strong" FontSize="12" VerticalAlignment="Center" Text="{Binding Title}" />
           <TextBlock Classes="muted" FontSize="12" VerticalAlignment="Center" Text="{Binding CountText}" IsVisible="{Binding !Empty}" />
           <TextBlock Classes="muted" FontSize="12" VerticalAlignment="Center" Text="{DynamicResource C.EffectsNone}" IsVisible="{Binding Empty}" />
         </StackPanel>
         <ItemsControl ItemsSource="{Binding All}" ItemTemplate="{StaticResource EffectItemTemplate}" />
       </StackPanel>
+    </DataTemplate>
+    <!-- 加成归类的一行：极性色标、类别名（定宽）、合计数值（单行省略，没有效果时淡色“—”）与效果个数；底色为低饱和极性色。
+         悬停列出各效果与修改项，打开时生成。 -->
+    <DataTemplate x:Key="EffectBonusTemplate" DataType="combat:EffectBonusRow">
+      <Border Classes="bonusrow" Background="{Binding Tint}" combat:LazyTip.Source="{Binding}">
+        <DockPanel>
+          <Border DockPanel.Dock="Right" Classes="categorycount" Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasMembers}">
+            <TextBlock Classes="muted" FontSize="11" Text="{Binding CountText}" />
+          </Border>
+          <Path DockPanel.Dock="Left" Width="10" Height="11" Margin="0,0,6,0" VerticalAlignment="Center" Stretch="Fill"
+                Data="M10,0 L19,5 L17,22 L3,22 L1,5 Z" Fill="{Binding Fill}" Opacity="{Binding IconOpacity}" RenderTransformOrigin="50%,50%">
+            <Path.RenderTransform><RotateTransform Angle="{Binding Angle}" /></Path.RenderTransform>
+          </Path>
+          <TextBlock DockPanel.Dock="Left" Width="60" Classes="strong" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                     Text="{Binding Label}" />
+          <TextBlock FontSize="12" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Value}"
+                     Classes.muted="{Binding Empty}" />
+        </DockPanel>
+      </Border>
     </DataTemplate>
     <!-- 效果收藏层：在客户端 Buff 表与已提取到的效果里按名称或编号搜索，逐项收藏或取消；收藏与“只显示收藏”对主页面与浮窗同时生效。
          重名的项第二行写描述摘要，悬停提示为完整描述。 -->
@@ -97,6 +117,17 @@
       <Setter Property="CornerRadius" Value="10" />
       <Setter Property="Padding" Value="6,3,8,3" />
       <Setter Property="Height" Value="36" />
+    </Style>
+    <!-- 加成归类的类别行：底色为低饱和极性色（没有效果时透明），个数是右侧的小圆角块；行高固定，数值变化不改变排版。 -->
+    <Style Selector="Border.bonusrow">
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="8,0" />
+      <Setter Property="Height" Value="24" />
+    </Style>
+    <Style Selector="Border.categorycount">
+      <Setter Property="Background" Value="{DynamicResource InsetBrush}" />
+      <Setter Property="CornerRadius" Value="7" />
+      <Setter Property="Padding" Value="5,0" />
     </Style>
     <!-- 工具栏右侧的状态标签：圆点表示状态，战斗中用模块色调、切图中用待处理色，其余为次要色。 -->
     <Style Selector="Border.tag">
@@ -522,8 +553,11 @@
       </controls:Card>
 
       <!--
-        8. 自身效果与怪物效果（等宽并排，各半宽×2）：效果按正面、负面、未分类三区单列排列（收藏在前，按首次出现）；卡片高度由尺寸档决定，
-        说明文字各占固定的一行（过长截断，全文在悬停提示里），其下的列表占满剩余高度，效果多时在列表里滚动。效果增减与数值刷新不改变卡片尺寸。
+        8. 自身效果与怪物效果（等宽并排，各半宽×2）：标题栏切换“明细”“加成归类”（按卡片记忆，缺省明细；浮窗的效果元件共用这一状态）。
+        明细视图最上方是“收藏”区（属于这张卡片的收藏固定在前，没触发的占位），其下按正面、负面、未分类三区单列排列（按首次出现），
+        “只显示收藏”只作用于明细、打开时只留收藏区。加成归类视图是一竖列常驻的类别行（固定 13 类，“其他”“未读取”有内容时追加）。
+        卡片高度由尺寸档决定，说明文字各占固定的一行（同一时刻只显示一条，过长截断，全文在悬停提示里），其下的列表占满剩余高度，
+        效果多时在列表里滚动。效果增减与数值刷新不改变卡片尺寸。
         内容较重，延后建立：卡片外壳先按尺寸档占好位置，挂上窗口后的下一个调度帧再建立内容。
       -->
       <controls:Card x:Name="SelfEffectsPanel" CardId="self-effects" Title="{DynamicResource C.SelfEffects}"
@@ -533,6 +567,14 @@
         </controls:Card.Icon>
         <controls:Card.Actions>
           <StackPanel Orientation="Horizontal" Spacing="6">
+            <controls:SelectionBorder Classes="segmented compact" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource C.EffectViewTip}">
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="SelfDetailViewButton" Classes="segment" Classes.active="{Binding SelfDetailView}"
+                        Command="{Binding ShowSelfDetailCommand}" Content="{DynamicResource C.EffectDetailView}" />
+                <Button x:Name="SelfBonusViewButton" Classes="segment" Classes.active="{Binding SelfBonusView}"
+                        Command="{Binding ShowSelfBonusCommand}" Content="{DynamicResource C.EffectCategoryView}" />
+              </StackPanel>
+            </controls:SelectionBorder>
             <Button x:Name="SelfFavoritesOnlyButton" Classes="chip" Classes.active="{Binding SelfFavoritesOnly}"
                     Content="{DynamicResource C.EffectFavoritesOnly}" ToolTip.Tip="{DynamicResource C.EffectFavoritesOnlyTip}"
                     Command="{Binding ToggleSelfFavoritesOnlyCommand}" />
@@ -545,16 +587,31 @@
             <TextBlock DockPanel.Dock="Top" Classes="name muted" FontSize="12" Margin="0,0,0,6" Text="{DynamicResource C.SelfNote}"
                        ToolTip.Tip="{DynamicResource C.SelfNote}" />
             <Panel DockPanel.Dock="Top" Height="18" Margin="0,0,0,6">
-              <TextBlock Classes="name muted" FontSize="12" Text="{DynamicResource C.Empty}" IsVisible="{Binding NoSelfEffects}" />
-              <TextBlock Classes="name unconfirmed" FontSize="12" Text="{DynamicResource C.NoFavoriteEffects}" IsVisible="{Binding SelfFavoritesEmpty}" />
+              <TextBlock x:Name="SelfMessageText" Classes="name" Classes.muted="{Binding !SelfMessageWarns}" Classes.unconfirmed="{Binding SelfMessageWarns}"
+                         FontSize="12" Text="{Binding SelfMessage}" ToolTip.Tip="{Binding SelfMessage}" IsVisible="{Binding HasSelfMessage}" />
             </Panel>
-            <ScrollViewer x:Name="SelfEffectsBody" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-              <StackPanel>
-                <ContentControl x:Name="SelfPositiveRow" Content="{Binding SelfPositive}" ContentTemplate="{StaticResource EffectStripTemplate}" />
-                <ContentControl x:Name="SelfNegativeRow" Content="{Binding SelfNegative}" ContentTemplate="{StaticResource EffectStripTemplate}" />
-                <ContentControl x:Name="SelfOtherRow" Content="{Binding SelfOther}" ContentTemplate="{StaticResource EffectStripTemplate}" />
-              </StackPanel>
-            </ScrollViewer>
+            <Panel>
+              <ScrollViewer x:Name="SelfBonusBody" IsVisible="{Binding SelfBonusView}"
+                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="SelfBonusRows" ItemsSource="{Binding SelfBonus.Rows}" ItemTemplate="{StaticResource EffectBonusTemplate}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Spacing="2" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                </ItemsControl>
+              </ScrollViewer>
+              <ScrollViewer x:Name="SelfEffectsBody" IsVisible="{Binding SelfDetailView}"
+                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                  <ContentControl x:Name="SelfFavoritesRow" Content="{Binding SelfFavorites}" ContentTemplate="{StaticResource EffectStripTemplate}"
+                                  IsVisible="{Binding !SelfFavorites.Empty}" />
+                  <StackPanel IsVisible="{Binding SelfStripsShown}">
+                    <ContentControl x:Name="SelfPositiveRow" Content="{Binding SelfPositive}" ContentTemplate="{StaticResource EffectStripTemplate}" />
+                    <ContentControl x:Name="SelfNegativeRow" Content="{Binding SelfNegative}" ContentTemplate="{StaticResource EffectStripTemplate}" />
+                    <ContentControl x:Name="SelfOtherRow" Content="{Binding SelfOther}" ContentTemplate="{StaticResource EffectStripTemplate}" />
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </Panel>
           </DockPanel>
         </DataTemplate></controls:DeferredContent>
       </controls:Card>
@@ -566,6 +623,14 @@
         </controls:Card.Icon>
         <controls:Card.Actions>
           <StackPanel Orientation="Horizontal" Spacing="6">
+            <controls:SelectionBorder Classes="segmented compact" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource C.EffectViewTip}">
+              <StackPanel Orientation="Horizontal">
+                <Button x:Name="TargetDetailViewButton" Classes="segment" Classes.active="{Binding TargetDetailView}"
+                        Command="{Binding ShowTargetDetailCommand}" Content="{DynamicResource C.EffectDetailView}" />
+                <Button x:Name="TargetBonusViewButton" Classes="segment" Classes.active="{Binding TargetBonusView}"
+                        Command="{Binding ShowTargetBonusCommand}" Content="{DynamicResource C.EffectCategoryView}" />
+              </StackPanel>
+            </controls:SelectionBorder>
             <Button x:Name="TargetFavoritesOnlyButton" Classes="chip" Classes.active="{Binding TargetFavoritesOnly}"
                     Content="{DynamicResource C.EffectFavoritesOnly}" ToolTip.Tip="{DynamicResource C.EffectFavoritesOnlyTip}"
                     Command="{Binding ToggleTargetFavoritesOnlyCommand}" />
@@ -625,17 +690,31 @@
               </controls:SelectionBorder>
             </Panel>
             <Panel DockPanel.Dock="Top" Height="18" Margin="0,0,0,6">
-              <TextBlock x:Name="TargetEffectsNoteText" Classes="name muted" FontSize="12" Text="{Binding TargetEffectsNote}"
-                         ToolTip.Tip="{Binding TargetEffectsNote}" IsVisible="{Binding HasTargetEffectsNote}" />
-              <TextBlock Classes="name unconfirmed" FontSize="12" Text="{DynamicResource C.NoFavoriteEffects}" IsVisible="{Binding TargetFavoritesEmpty}" />
+              <TextBlock x:Name="TargetEffectsNoteText" Classes="name" Classes.muted="{Binding !TargetMessageWarns}" Classes.unconfirmed="{Binding TargetMessageWarns}"
+                         FontSize="12" Text="{Binding TargetMessage}" ToolTip.Tip="{Binding TargetMessage}" IsVisible="{Binding HasTargetMessage}" />
             </Panel>
-            <ScrollViewer x:Name="TargetEffectsBody" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-              <StackPanel>
-                <ContentControl x:Name="TargetPositiveRow" Content="{Binding TargetPositive}" ContentTemplate="{StaticResource EffectStripTemplate}" />
-                <ContentControl x:Name="TargetNegativeRow" Content="{Binding TargetNegative}" ContentTemplate="{StaticResource EffectStripTemplate}" />
-                <ContentControl x:Name="TargetOtherRow" Content="{Binding TargetOther}" ContentTemplate="{StaticResource EffectStripTemplate}" />
-              </StackPanel>
-            </ScrollViewer>
+            <Panel>
+              <ScrollViewer x:Name="TargetBonusBody" IsVisible="{Binding TargetBonusView}"
+                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="TargetBonusRows" ItemsSource="{Binding TargetBonus.Rows}" ItemTemplate="{StaticResource EffectBonusTemplate}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Spacing="2" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                </ItemsControl>
+              </ScrollViewer>
+              <ScrollViewer x:Name="TargetEffectsBody" IsVisible="{Binding TargetDetailView}"
+                            VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                  <ContentControl x:Name="TargetFavoritesRow" Content="{Binding TargetFavorites}" ContentTemplate="{StaticResource EffectStripTemplate}"
+                                  IsVisible="{Binding !TargetFavorites.Empty}" />
+                  <StackPanel IsVisible="{Binding TargetStripsShown}">
+                    <ContentControl x:Name="TargetPositiveRow" Content="{Binding TargetPositive}" ContentTemplate="{StaticResource EffectStripTemplate}" />
+                    <ContentControl x:Name="TargetNegativeRow" Content="{Binding TargetNegative}" ContentTemplate="{StaticResource EffectStripTemplate}" />
+                    <ContentControl x:Name="TargetOtherRow" Content="{Binding TargetOther}" ContentTemplate="{StaticResource EffectStripTemplate}" />
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </Panel>
           </DockPanel>
         </DataTemplate></controls:DeferredContent>
       </controls:Card>
@@ -739,7 +818,7 @@
           <TextBlock x:Name="TagNote" Classes="note" TextWrapping="Wrap" Text="{x:Static combat:CombatPageModel.TagTip}" />
           <tables:DataTable x:Name="DamageTable" TableId="{Binding DamageTableId}" ColumnsSource="{Binding DamageColumns}"
                             ItemsSource="{Binding Rows}" EmptyText="{DynamicResource C.Empty}" BodyMaxHeight="420" />
-          <!-- 时间占比：当前范围内每种正面效果的生效时长 ÷ 统计时长；没有数据写“未读取”，时间不可靠的写“未知”。 -->
+          <!-- 时间占比：当前范围内每种正面效果的生效时长 ÷ 统计时长，加成（单层）、覆盖期间伤害与伤害占比；没有数据写“未读取”，时间不可靠的写“未知”。 -->
           <StackPanel x:Name="UptimeGroup" Spacing="6" IsVisible="{Binding HasUptime}">
             <TextBlock Classes="strong" Text="{DynamicResource C.Uptime}" />
             <TextBlock x:Name="UptimeNoteText" Classes="note" TextWrapping="Wrap" Text="{Binding UptimeNote}" IsVisible="{Binding HasUptimeNote}" />
@@ -758,8 +837,12 @@
                   </DataTemplate>
                 </tables:TableColumn.CellTemplate>
               </tables:TableColumn>
-              <tables:TableColumn Id="share" HeaderKey="C.ColUptimeShare" Path="Share" Kind="Number" Width="110" ToolTipPath="Tip" />
-              <tables:TableColumn Id="active" HeaderKey="C.ColUptimeActive" Path="Active" Kind="Number" Width="110" ToolTipPath="Tip" />
+              <tables:TableColumn Id="share" HeaderKey="C.ColUptimeShare" Path="Share" Kind="Number" Width="96" ToolTipPath="Tip" />
+              <tables:TableColumn Id="active" HeaderKey="C.ColUptimeActive" Path="Active" Kind="Number" Width="96" ToolTipPath="Tip" />
+              <tables:TableColumn Id="bonus" HeaderKey="C.ColUptimeBonus" Path="Bonus" Width="260" MinWidth="80" ToolTipPath="BonusTip" />
+              <tables:TableColumn Id="damage" HeaderKey="C.ColUptimeDamage" Path="Damage" Kind="Number" Width="124" ToolTipPath="Tip"
+                                  Display="{x:Static combat:CombatNumberFormat.Display}" />
+              <tables:TableColumn Id="damageShare" HeaderKey="C.ColUptimeDamageShare" Path="DamageShare" Kind="Number" Width="96" ToolTipPath="Tip" />
             </tables:DataTable>
           </StackPanel>
           <StackPanel x:Name="HealingTargetsGroup" Spacing="6" IsVisible="{Binding HasHealing}">

@@ -45,6 +45,8 @@ public sealed class CombatNameCatalog(GameControlContext controls, TimeProvider 
         };
         if (table is null) return new(kind, new(sheetId), null, CombatNames.Unavailable, "combat.nameTableMissing");
         if (table.TryGetValue(sheetId, out var text)) return new(kind, new(sheetId), text, CombatNames.Resolved);
+        // 副本表 ID 不在 Dungeon 表（只有进入频道与门的副本，表 ID 取自频道）：用该频道的地图名。
+        if (key == "dungeon" && current.ChannelMaps?.TryGetValue(sheetId, out var map) == true) return new(kind, new(sheetId), map, CombatNames.Resolved);
         // 怪物表名称为空：经 Raid／BattleZone 关联到首领组名时用组名，否则给出“客户端名称为空”。
         if (key == "monster" && current.EmptyMonsters?.Contains(sheetId) == true)
             return current.BossGroupNames?.TryGetValue(sheetId, out var group) == true
@@ -55,6 +57,16 @@ public sealed class CombatNameCatalog(GameControlContext controls, TimeProvider 
 
     public string? EffectPolarity(uint sheetId) =>
         Current(out _) is { EffectPolarities: { } polarities } && polarities.TryGetValue(sheetId, out var polarity) ? polarity : null;
+
+    /// <summary>效果归类：随层数放大的效果（StackingType=EffectStacking）把各项数值乘以层数，其余按表值；层数未知按 1 层。</summary>
+    public CombatEffectTraits? EffectTraits(uint sheetId, int? stacks)
+    {
+        if (Current(out _) is not { EffectTraits: { } all } || !all.TryGetValue(sheetId, out var traits)) return null;
+        var scale = traits.ScalesWithStacks && stacks is > 1 ? stacks.Value : 1;
+        var modifiers = scale == 1 ? traits.Modifiers
+            : traits.Modifiers.Select(modifier => modifier with { Value = modifier.Value * scale }).ToArray();
+        return new(traits.Hidden, traits.Categories, modifiers, traits.Elements) { ScalesWithStacks = traits.ScalesWithStacks };
+    }
 
     /// <summary>
     /// 客户端 Buff 表里全部可显示的效果（按编号排序），去掉名称为空与开发占位的行（<see cref="ClientCombatNameCatalog.IsPlaceholderName"/>）。
@@ -156,6 +168,14 @@ public sealed class CombatNameCatalog(GameControlContext controls, TimeProvider 
         image = MabiTool.Providers.TwObservation.Combat.TwClientFingerprint.ResolveFinalPath(image) ?? image;
         var directory = ClientItemCatalogLocation.Resolve(image);
         LocalDiscoverySecurity.RejectLinks(directory);
-        return ClientCombatNameCatalog.Extract(directory, ct);
+        var tables = ClientCombatNameCatalog.Extract(directory, ct);
+        // 频道地图名作为副本名称的后备；地图表读不到只是没有后备名称，不影响其余名称。
+        try
+        {
+            var maps = ClientMapCatalog.Read(directory, ct);
+            return tables with { ChannelMaps = maps.Values.Where(entry => entry.ChannelSheetId > 0 && entry.DisplayName.Length > 0)
+                .ToDictionary(entry => (uint)entry.ChannelSheetId, entry => entry.DisplayName) };
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException) { return tables; }
     }
 }

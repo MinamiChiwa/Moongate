@@ -161,6 +161,45 @@ public sealed class SharedInventoryCaptureTests
         Assert.True((await sdk.GetInventorySnapshotAsync()).Data!.Current);
         await app.StopAsync();
     }
+    /// <summary>
+    /// 自动备份占用维护屏障时常驻抓包与常驻库存同步停止，收尾写库被拒；维护结束后常驻库存同步重新开始并完成完整同步，库存模块照常受理新任务
+    /// （2026-12-06 用户排查包：自动备份之后背包与装备再也不更新）。
+    /// </summary>
+    [Fact]
+    public async Task InventoryResumesAfterAnAutomaticBackupMaintenance()
+    {
+        using var area = new GameObservationApiTests.Area();
+        var current = area.Bindings.Current!;
+        area.Bindings.Update(new("TW", current.Session.ProcessId, current.Session.ProcessStartTime, current.Session.WindowIdentity,
+            TwClientFingerprint.GameBuild, current.Bounds, current.DpiX, current.DpiY, false));
+        // 登录数据（含完整库存）等库存兴趣建立后才发送。
+        var hold = Path.Combine(area.Root, "identity-hold");
+        await File.WriteAllTextAsync(hold, "waiting");
+        await using var app = area.Build("current-combat-resident-inventory", combatProfile: Tw20261110CombatProtocol.CombatProfile, automation: true,
+            storage: new(Path.Combine(area.Root, "bootstrap"), true, PortableRoot: area.Root));
+        await using var cleanup = new StopApplication(app); await app.StartAsync();
+        using var client = GameObservationApiTests.Area.Owner(app); using var sdk = Sdk(client);
+        await Wait(() => InventoryInterest(area));
+        File.Delete(hold);
+        await Wait(async () => (await sdk.GetInventorySnapshotAsync()).Data?.Current == true);
+        var before = (await sdk.GetInventorySnapshotAsync()).Data!.LastObservedAt;
+
+        // 自动备份：维护期间常驻抓包停止、常驻库存同步被取消，收尾写库被拒。恢复后的新捕获要等库存兴趣建立后游戏重新给出登录数据。
+        var barrier = app.Services.GetRequiredService<ActivityBarrier>();
+        ActivityBarrier.MaintenanceLease? lease = null;
+        await Wait(() => (lease = barrier.TryEnterMaintenance("automatic-backup-test")) is not null);
+        await File.WriteAllTextAsync(hold, "waiting");
+        await Task.Delay(2500);
+        File.Delete(Path.Combine(area.Root, "interests"));
+        lease!.Dispose();
+
+        await Wait(() => InventoryInterest(area));
+        File.Delete(hold);
+        await Wait(async () => (await sdk.GetInventorySnapshotAsync()).Data is { Current: true } after && after.LastObservedAt > before);
+        var manual = await sdk.StartInventoryObservationAsync(new(area.Bindings.Current!.Session.Id), "inventory-after-maintenance");
+        Assert.False(SqliteStore.IsTerminal(manual.State.KnownValue));
+        await app.StopAsync();
+    }
     private static bool InventoryInterest(GameObservationApiTests.Area area)
     {
         try

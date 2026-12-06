@@ -255,20 +255,26 @@ public sealed record CombatEncounter(string Id, string Owner, string Observation
 /// 本机效果在统计范围内的生效时长（口径 self-effect-uptime-v1）。RangeMs 为统计范围时长（与 summary.durationMs 相同），
 /// ObservedMs 为扣除观测缺口时段后的时长；Effects 每种效果编号一项，同一效果的多层、多施放者与刷新按区间并集计时、不重复计算。
 /// Reasons 为范围内观测缺口的原因（缺口时段的生效状态未知，分子与分母一并扣除）及 effect-uptime-capacity（效果或区间超出上限）。
-/// 旧记录、未统计自身效果的观察与按起止时间截取的范围为空。
+/// 旧记录、未统计自身效果的观察与按起止时间截取的范围为空。Damage 为统计范围内计入的本机伤害合计（与各效果的 DamageWhileActive 同一口径），旧记录为空。
 /// </summary>
 public sealed record CombatEffectUptimeSummary(string CalculationVersion, double RangeMs, double ObservedMs,
-    IReadOnlyList<CombatEffectUptime> Effects, IReadOnlyList<string> Reasons);
+    IReadOnlyList<CombatEffectUptime> Effects, IReadOnlyList<string> Reasons,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DamageAmountString? Damage = null);
 /// <summary>
 /// 一种本机效果的生效时长：ActiveMs 为统计范围内（扣除缺口时段）至少有一个实例生效的总时长，Ratio = ActiveMs ÷ ObservedMs。
 /// 开始或结束时间不可靠时两者为空并以 Reason 说明：effect-end-unknown（时长未知且到范围结束仍未移除）、
 /// effect-start-unknown（范围开始时已生效、但最后一次观测早于抓包缺口，范围内没有再次观测到）、effect-uptime-capacity。
-/// ResolvedName 与 Polarity 在读取时按客户端 Buff 表补齐，含义与效果视图相同。
+/// ResolvedName 与 Polarity 在读取时按客户端 Buff 表补齐，含义与效果视图相同；Traits 为该效果的归类（单层数值，随层数放大的效果 ScalesWithStacks 为真）。
+/// DamageWhileActive 为该效果生效期间（至少一个实例在场）计入的本机伤害，DamageShare = DamageWhileActive ÷ 汇总的 Damage：
+/// 这是覆盖期间打出的伤害，不是该效果带来的增量；生效时长未知或旧记录时为空。
 /// </summary>
 public sealed record CombatEffectUptime(UInt64String EffectId, double? ActiveMs, double? Ratio,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? ResolvedName = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Polarity = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Polarity = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DamageAmountString? DamageWhileActive = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? DamageShare = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatEffectTraits? Traits = null);
 /// <summary>
 /// 不是自动分段的历史记录：<c>timed-measurement</c> 为定时测量的结果，<c>saved-range</c> 为“保存记录”按范围存下的副本。
 /// 自动分段与旧历史为空。Name 为用户起的名称；Source 记录保存时的来源范围。
@@ -302,9 +308,50 @@ public sealed record CombatEffectView(EffectInstance Instance, double? Remaining
     DateTimeOffset LastObservedAt, bool Aggregated, bool Stale,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? ResolvedName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Polarity = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Awakening = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Awakening = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatEffectTraits? Traits = null);
+/// <summary>
+/// 效果的归类，取自客户端 Buff 表的效果引用（ContinuousMagicEffectIds）、IconHidden、BuffTags、Interval 与 MagicEffect 表的动作。
+/// Hidden 为游戏不显示图标的效果（界面不计入分类）；Categories 为 <see cref="CombatEffectCategory.Order"/> 中的类别，按该顺序排列，
+/// 为空表示表里有该效果但没有可归类的效果（界面归入“其他”）；Modifiers 为各项数值修改，数值已按当前层数换算（随层数放大的效果乘以层数），
+/// 没有数值的动作（束缚、免疫、冷却重置等）只计入类别，不列为修改项；
+/// Elements 为持续伤害的元素（poison、fire、bleed、lightning、soul、dark、ice、holy）。名称表未读取、表里没有该效果或列结构不符时整项为空。
+/// </summary>
+public sealed record CombatEffectTraits(bool Hidden, IReadOnlyList<string> Categories, IReadOnlyList<CombatEffectModifier> Modifiers,
+    IReadOnlyList<string> Elements)
+{
+    /// <summary>数值随层数放大（Buff 表 StackingType=EffectStacking）；效果视图的数值已按当前层数换算，生效时长表里为单层数值。</summary>
+    public bool ScalesWithStacks { get; init; }
+}
+/// <summary>
+/// 一项数值修改：Category 为类别；Key 为客户端属性名（如 AttackPowerMultiplier、CriticalRate）或动作名（如 RecoverHealthPercent、Binding）；
+/// Value 为数值，按实际效果的方向给出：减少类属性与动作取负值，键不变（如冷却时间减少 5% 的 CooldownReduceRate 记为 −0.05，
+/// 受到伤害减少 20% 的 PercentDamageReduction 记为 −0.2）；Ratio 为真时是比例（0.1 即 10%），否则为点数；
+/// Value 为空表示数值在游戏运行时才换算（如按队伍人数、按施放者属性），表里没有。
+/// Conditional 为真表示满足条件或触发时才生效（受击时、攻击时、需要某技能或某血量），界面单独标出，不计入类别合计。
+/// </summary>
+public sealed record CombatEffectModifier(string Category, string Key, double? Value, bool Ratio, bool Conditional = false);
+/// <summary>
+/// 效果类别与显示顺序：攻击、伤害、暴击、打击、破防、速度、冷却、防御、回复、保护、易伤、持续伤害、控制。
+/// 攻击为攻击力、属性、技能威力等角色属性；伤害为作用于打出伤害的增减（伤害、最终伤害、技能与基本攻击伤害、协同伤害、特定技能或元素伤害）。
+/// </summary>
+public static class CombatEffectCategory
+{
+    public const string Attack = "attack", Damage = "damage", Critical = "critical", Hit = "hit", Break = "break", Speed = "speed", Cooldown = "cooldown",
+        Defense = "defense", Recovery = "recovery", Protection = "protection", Vulnerability = "vulnerability", Dot = "dot", Control = "control";
+    public static IReadOnlyList<string> Order { get; } =
+        [Attack, Damage, Critical, Hit, Break, Speed, Cooldown, Defense, Recovery, Protection, Vulnerability, Dot, Control];
+}
 public sealed record CombatEntityEffects(string Id, string Owner, string ObservationId, UInt64String Revision,
-    EffectsSnapshot Snapshot, IReadOnlyList<CombatEffectView> Views);
+    EffectsSnapshot Snapshot, IReadOnlyList<CombatEffectView> Views)
+{
+    /// <summary>
+    /// 各视图 RemainingMs 的计算时点（观察单调毫秒，实时抓包时与本机单调时钟同一时间轴）：客户端从这一时点起递减剩余时间，
+    /// 倒计时不含抓包到读取的延迟。加入这一字段之前保存的效果为空。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? MonotonicMs { get; init; }
+}
 public sealed record CombatStorageSummary(int Encounters, UInt64String Bytes, int Favorites,
     UInt64String ProtectedBytes, bool OverBudget, int RemovedEncounters, UInt64String RemovedBytes);
 public sealed record CombatWorkspace(CombatObservationStatus Observation, CombatEncounter? Encounter,
@@ -346,9 +393,18 @@ public sealed record CombatLiveChanged(string Owner, string ObservationId, UInt6
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? CapturedAt = null);
 /// <summary>
 /// 前端报告的战斗数据显示延迟：界面显示战斗数据时距该数据抓包时刻的时长。Samples 为最近窗口的样本数（1–4096），TotalSamples 为本次连接累计的样本数，
-/// 中位数、p95 与最大值为最近窗口的统计（0–60000 ms）。
+/// 中位数、p95 与最大值为最近窗口的统计（0–60000 ms）。延迟的拆分（同一窗口，中位数与 p95）：Read 为一轮读取（开始读快照到交给界面），
+/// Queue 为交给界面线程到开始刷新（界面线程忙时变长），Apply 为界面整页刷新的耗时；旧客户端不报告时为空。
 /// </summary>
-public sealed record CombatDisplayLatencyReport(int Samples, int TotalSamples, double MedianMs, double P95Ms, double MaximumMs);
+public sealed record CombatDisplayLatencyReport(int Samples, int TotalSamples, double MedianMs, double P95Ms, double MaximumMs)
+{
+    public double? ReadMedianMs { get; init; }
+    public double? ReadP95Ms { get; init; }
+    public double? QueueMedianMs { get; init; }
+    public double? QueueP95Ms { get; init; }
+    public double? ApplyMedianMs { get; init; }
+    public double? ApplyP95Ms { get; init; }
+}
 /// <summary>显示延迟报告的回执：Recorded 为是否写入诊断（同一客户端至多每 10 秒一次）。</summary>
 public sealed record CombatDisplayLatencyReceipt(bool Recorded);
 

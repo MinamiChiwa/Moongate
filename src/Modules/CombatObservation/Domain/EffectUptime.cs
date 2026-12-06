@@ -1,3 +1,4 @@
+using System.Numerics;
 using MabiTool.Contracts;
 
 namespace MabiTool.Modules.CombatObservation.Domain;
@@ -9,6 +10,7 @@ namespace MabiTool.Modules.CombatObservation.Domain;
 /// 不可靠的情形整种效果为未知：时长未知（既非有限也非常驻）的实例到记录结束仍未移除（effect-end-unknown）；
 /// 记录开始时已生效、但最后一次观测早于抓包缺口的实例，在记录内没有再次添加、刷新或移除（effect-start-unknown）。
 /// 观测缺口时段的生效状态未知，从分子与分母中一并扣除。效果至多 <see cref="MaximumEffects"/> 种，区间与进行中的实例合计至多 <see cref="MaximumIntervals"/> 个。
+/// 覆盖期间伤害：每次计入统计的本机伤害按发生时点计入当时有实例在场（服务器时长未到期）的每种效果；这是效果覆盖期间打出的伤害，不是效果带来的增量。
 /// </summary>
 internal sealed class EffectUptime
 {
@@ -31,10 +33,12 @@ internal sealed class EffectUptime
         public readonly Dictionary<InstanceKey, Active> Instances = [];
         public double Last;
         public string? Reason;
+        public BigInteger Damage;
     }
     private readonly Dictionary<UInt64String, Effect> effects = [];
     private int count;
     private bool overflow;
+    private BigInteger damage;
 
     public long Bytes => count * 64L + effects.Count * 192L;
 
@@ -63,6 +67,17 @@ internal sealed class EffectUptime
         effect.Instances[key] = new(at, finite ? at + value.DurationMs!.Value : null,
             !finite && value.DurationKind.KnownValue != EffectDurationKind.Infinite, uncertain);
         count++;
+    }
+
+    /// <summary>记入一次计入统计的本机伤害（相对记录开始的毫秒）：累计合计，并计入此刻有实例在场的每种效果。</summary>
+    public void AddDamage(double offset, BigInteger amount)
+    {
+        if (!double.IsFinite(offset) || amount <= 0) return;
+        damage += amount;
+        var at = Math.Max(0, offset);
+        foreach (var effect in effects.Values)
+            if (effect.Reason is null && effect.Instances.Values.Any(active => active.From <= at && (active.Expiry is null || active.Expiry > at)))
+                effect.Damage += amount;
     }
 
     // 到期时点已过的实例按服务器时长结束；未确认的基线实例到期时无从判断是否提前移除，整种效果为未知。
@@ -117,11 +132,12 @@ internal sealed class EffectUptime
             // 只有零时长或落在记录之外的区间：这一范围内没有生效过。
             if (union.Count == 0) continue;
             var activeMs = Math.Max(0, Length(union) - Overlap(union, missing));
-            items.Add(new(id, activeMs, observed > 0 ? Math.Clamp(activeMs / observed, 0, 1) : null));
+            items.Add(new(id, activeMs, observed > 0 ? Math.Clamp(activeMs / observed, 0, 1) : null,
+                DamageWhileActive: new(effect.Damage), DamageShare: Share(effect.Damage, damage)));
         }
         var reasons = gaps.Select(gap => gap.Reason).Distinct(StringComparer.Ordinal).ToList();
         if (overflow) reasons.Add(Capacity);
-        return new(CalculationVersion, end, observed, items, reasons);
+        return new(CalculationVersion, end, observed, items, reasons, new(damage));
     }
 
     /// <summary>
@@ -134,17 +150,20 @@ internal sealed class EffectUptime
         var extra = extraReasons?.ToList() ?? [];
         if (parts.Count == 1 && extra.Count == 0) return parts[0];
         double range = 0, observed = 0;
-        var totals = new Dictionary<UInt64String, (double Active, string? Reason)>();
+        // 覆盖期间伤害：任一记录没有伤害合计（旧记录）时合并后为空；某记录里没有出现的效果在该记录的覆盖期间伤害为 0。
+        BigInteger? damage = BigInteger.Zero;
+        var totals = new Dictionary<UInt64String, (double Active, string? Reason, BigInteger? Damage)>();
         var reasons = new List<string>();
         foreach (var part in parts)
         {
             range += part!.RangeMs; observed += part.ObservedMs; reasons.AddRange(part.Reasons);
+            damage = part.Damage is { } partDamage ? damage + partDamage.Value : null;
             foreach (var effect in part.Effects)
             {
-                totals.TryGetValue(effect.EffectId, out var sum);
+                if (!totals.TryGetValue(effect.EffectId, out var sum)) sum = (0, null, BigInteger.Zero);
                 totals[effect.EffectId] = effect.ActiveMs is { } active && sum.Reason is null
-                    ? (sum.Active + active, null)
-                    : (0, sum.Reason ?? effect.Reason ?? EndUnknown);
+                    ? (sum.Active + active, null, effect.DamageWhileActive is { } hit ? sum.Damage + hit.Value : null)
+                    : (0, sum.Reason ?? effect.Reason ?? EndUnknown, null);
             }
         }
         reasons.AddRange(extra);
@@ -156,9 +175,13 @@ internal sealed class EffectUptime
         }
         var effectsOut = kept.OrderBy(pair => pair.Key.Value).Select(pair => pair.Value.Reason is { } reason
             ? new CombatEffectUptime(pair.Key, null, null, reason)
-            : new CombatEffectUptime(pair.Key, pair.Value.Active, observed > 0 ? Math.Clamp(pair.Value.Active / observed, 0, 1) : null)).ToArray();
-        return new(CalculationVersion, range, observed, effectsOut, reasons.Distinct(StringComparer.Ordinal).ToArray());
+            : new CombatEffectUptime(pair.Key, pair.Value.Active, observed > 0 ? Math.Clamp(pair.Value.Active / observed, 0, 1) : null,
+                DamageWhileActive: damage is null || pair.Value.Damage is not { } hit ? null : new(hit),
+                DamageShare: damage is { } total && pair.Value.Damage is { } part ? Share(part, total) : null)).ToArray();
+        return new(CalculationVersion, range, observed, effectsOut, reasons.Distinct(StringComparer.Ordinal).ToArray(), damage is { } merged ? new(merged) : null);
     }
+
+    private static double? Share(BigInteger part, BigInteger total) => total > 0 ? Math.Clamp((double)part / (double)total, 0, 1) : null;
 
     private static List<Interval> Union(IEnumerable<Interval> source, double end)
     {

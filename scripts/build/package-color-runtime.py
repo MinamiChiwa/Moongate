@@ -269,6 +269,13 @@ def slim_component(output):
                 directories.append(match.relative_to(output).as_posix() + "/")
                 shutil.rmtree(match)
         removed.append({"pattern": pattern, "reason": reason, "files": files, "bytes": size})
+    # pip 为命令行入口生成的启动器内含带时间戳的压缩包，每次安装哈希都不同。启动器已随 site-packages/bin 删除，
+    # 安装记录 RECORD 里指向它们的行一并删除，依赖没变时这些文件跨版本逐字节相同，增量更新不再下载。
+    for record in sorted((output / "python/Lib/site-packages").glob("*.dist-info/RECORD")):
+        lines = record.read_bytes().splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith(b"../../bin/")]
+        if len(kept) != len(lines):
+            record.write_bytes(b"".join(kept))
     return removed, directories
 
 
