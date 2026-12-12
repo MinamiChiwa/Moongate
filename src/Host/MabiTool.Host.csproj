@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <!-- 本机单用户后端：服务器 GC 每个逻辑核一个堆，内存占用明显高于工作站 GC，吞吐收益用不上。 -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MabiTool.Host.Tests" />

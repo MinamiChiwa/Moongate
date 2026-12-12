@@ -292,6 +292,15 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         _ => []
     };
 
+    /// <summary>确认框顶部的精靈之翼花费提醒（开始、继续与加入任务）；不花费时为空。</summary>
+    public string? ConfirmCostNotice => confirm switch
+    {
+        ConfirmKind.Add when pendingAdd is { } add && snapshot is { } current => LifeQueueLogic.AddCostNotice(current, add.Request.Kind, add.Request.Count),
+        ConfirmKind.Start when snapshot is { } current => LifeQueueLogic.StartCostNotice(current),
+        _ => null
+    };
+    public bool HasConfirmCostNotice => ConfirmCostNotice is not null;
+
     public LifePicker? Picker => picker;
     public bool PickerOpen => picker is not null;
 

@@ -212,7 +212,7 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </ScrollViewer>
-      <!-- 按钮行带 overlayactions：元件上锁（鼠标穿透）时整行隐藏，见 OverlayCanvas。 -->
+      <!-- 按钮行带 overlayactions：元件上锁（鼠标穿透）时仍显示并接收鼠标，见 OverlayCanvas.HitAreas。 -->
       <Panel Grid.Row="5" Classes="overlayactions">
         <Grid Margin="0,6,0,0" IsVisible="{Binding InRoom}">
           <Grid.ColumnDefinitions>
@@ -255,7 +255,7 @@
         <TextBlock x:Name="ColorStatus" FontWeight="Bold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                    Classes="state" Classes.ready="{Binding Color.Live}" Classes.waiting="{Binding Color.Warn}" Text="{Binding Color.Status}" />
       </DockPanel>
-      <!-- 按钮行带 overlayactions：元件上锁（鼠标穿透）时整行隐藏，见 OverlayCanvas。 -->
+      <!-- 按钮行带 overlayactions：元件上锁（鼠标穿透）时仍显示并接收鼠标，见 OverlayCanvas.HitAreas。 -->
       <Panel DockPanel.Dock="Bottom" Classes="overlayactions">
         <Grid Margin="0,6,0,0" ColumnDefinitions="*,Auto" IsVisible="{Binding Color.Running}">
           <Button x:Name="ColorStopButton" Classes="overlaybutton stop" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"

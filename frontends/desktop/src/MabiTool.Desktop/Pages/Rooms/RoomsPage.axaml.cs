@@ -8,8 +8,15 @@ using MabiTool.Desktop.Localization;
 
 namespace MabiTool.Desktop.Pages.Rooms;
 
-public sealed partial class RoomsPage : UserControl
+public sealed partial class RoomsPage : UserControl, MabiTool.Desktop.Infrastructure.IReleasablePageView
 {
+    /// <summary>外框保留模型、释放界面前：解除本界面对模型的订阅与交给模型的回调。</summary>
+    public void ReleaseView()
+    {
+        if (model is not null) model.PickRequested -= OnPickRequested;
+        model = null;
+    }
+
     private TopLevel? host;
     private RoomsPageModel? model;
 

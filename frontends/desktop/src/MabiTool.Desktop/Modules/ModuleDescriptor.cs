@@ -31,7 +31,8 @@ public sealed record WidgetDescriptor(string Id, LocalizedText Title, IReadOnlyL
 public sealed class ModuleDescriptor
 {
     public ModuleDescriptor(string id, LocalizedText title, LocalizedText glyph, Color accent, ModuleOrigin origin,
-        Func<object> createPage, IReadOnlyList<WidgetDescriptor>? widgets = null, string? iconAssetId = null, bool pending = false)
+        Func<object> createPage, IReadOnlyList<WidgetDescriptor>? widgets = null, string? iconAssetId = null, bool pending = false,
+        Func<object, object>? createView = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentException.ThrowIfNullOrWhiteSpace(title.Simplified);
@@ -41,6 +42,7 @@ public sealed class ModuleDescriptor
         Accent = accent;
         Origin = origin;
         CreatePage = createPage;
+        CreateView = createView;
         Widgets = widgets ?? [];
         IconAssetId = iconAssetId;
         Pending = pending;
@@ -68,6 +70,11 @@ public sealed class ModuleDescriptor
     public IBrush TextFor(bool dark) => dark ? darkText : lightText;
     public ModuleOrigin Origin { get; }
     public Func<object> CreatePage { get; }
+    /// <summary>
+    /// 用已有的页面模型建立界面（参数为 <see cref="CreatePage"/> 建立的页面的数据上下文）。给出时，可保留的页面切走后只保留模型、
+    /// 释放界面，回来时用同一模型重建界面；为空时可保留的页面整页保留（扩展页面）。
+    /// </summary>
+    public Func<object, object>? CreateView { get; }
     public IReadOnlyList<WidgetDescriptor> Widgets { get; }
     /// <summary>自定义模块图示的资产 ID；为空时使用字章。</summary>
     public string? IconAssetId { get; }

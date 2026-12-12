@@ -156,6 +156,8 @@ public sealed partial class CombatHistoryStore
                 AdvanceHistory(tx); Clean(tx); return true;
             }, ct);
         }
+        // 启动时回收已删除观察留下的状态投影；正常退出时上面没有要收口的观察，不会经过 Clean。
+        await database.WriteAsync(tx => RemoveDeletedObservationProjections(tx), ct);
         await UpgradeUncompressedTimelinePagesAsync(ct);
     }
 

@@ -7,8 +7,15 @@ using MabiTool.Desktop.Controls;
 
 namespace MabiTool.Desktop.Pages.Dyeing;
 
-public sealed partial class ColorPage : UserControl
+public sealed partial class ColorPage : UserControl, MabiTool.Desktop.Infrastructure.IReleasablePageView
 {
+    /// <summary>外框保留模型、释放界面前：解除本界面对模型的订阅与交给模型的回调。</summary>
+    public void ReleaseView()
+    {
+        if (watched is not null) watched.PropertyChanged -= OnModelChanged;
+        watched = null;
+    }
+
     private ColorPageModel? watched;
     private readonly LayerFade atlasFade = new();
     private Point? dragFrom;

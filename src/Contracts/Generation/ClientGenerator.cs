@@ -213,6 +213,7 @@ function isProblem(value: unknown, status: number): value is ApiProblem {
 """;
 
     private const string CSharpRuntime = """
+using System.Buffers;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -271,26 +272,38 @@ public sealed class MabiToolApiException(int status, ApiProblem? problem)
     using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
     var limit = response.IsSuccessStatusCode ? maximumResponseBytes : 4 * 1024 * 1024;
     await using var stream = await response.Content.ReadAsStreamAsync(ct);
-    using var buffer = new MemoryStream();
-    var block = new byte[16384];
-    int count;
-    while ((count = await stream.ReadAsync(block, ct)) != 0) {
-      if (buffer.Length + count > limit) throw new InvalidDataException("Local API response exceeds size limit");
-      buffer.Write(block, 0, count);
-    }
-    if (!response.IsSuccessStatusCode) {
-      ApiProblem? problem = null;
-      if (response.Content.Headers.ContentType?.MediaType == "application/problem+json") {
-        try { problem = JsonSerializer.Deserialize<ApiProblem>(buffer.ToArray(), ContractJson.Options); }
-        catch (JsonException) { }
-        if (problem?.Status != (int)response.StatusCode) problem = null;
+    // 响应体读进共享池的缓冲（按声明的长度起步，没有长度时逐次加倍，不超过上限），直接从缓冲反序列化后归还：
+    // 定期轮询的大响应（例如分块传输、没有声明长度的生活快照）不再每次在大对象堆上留下新数组。
+    var buffer = ArrayPool<byte>.Shared.Rent(response.Content.Headers.ContentLength is long size && size > 0 && size <= limit ? (int)size : 65536);
+    try {
+      var length = 0;
+      while (true) {
+        if (length == buffer.Length) {
+          var larger = ArrayPool<byte>.Shared.Rent((int)Math.Min(2L * buffer.Length, limit + 1L));
+          buffer.AsSpan(0, length).CopyTo(larger);
+          ArrayPool<byte>.Shared.Return(buffer);
+          buffer = larger;
+        }
+        var count = await stream.ReadAsync(buffer.AsMemory(length), ct);
+        if (count == 0) break;
+        length += count;
+        if (length > limit) throw new InvalidDataException("Local API response exceeds size limit");
       }
-      throw new MabiToolApiException((int)response.StatusCode, problem);
+      if (!response.IsSuccessStatusCode) {
+        ApiProblem? problem = null;
+        if (response.Content.Headers.ContentType?.MediaType == "application/problem+json") {
+          try { problem = JsonSerializer.Deserialize<ApiProblem>(buffer.AsSpan(0, length), ContractJson.Options); }
+          catch (JsonException) { }
+          if (problem?.Status != (int)response.StatusCode) problem = null;
+        }
+        throw new MabiToolApiException((int)response.StatusCode, problem);
+      }
+      var value = JsonSerializer.Deserialize<T>(buffer.AsSpan(0, length), ContractJson.Options)
+        ?? throw new JsonException("Local API response is empty");
+      onResponse?.Invoke(new((int)response.StatusCode, response.Headers.ETag?.ToString(), response.Headers.Location?.ToString()));
+      return value;
     }
-    var value = JsonSerializer.Deserialize<T>(buffer.ToArray(), ContractJson.Options)
-      ?? throw new JsonException("Local API response is empty");
-    onResponse?.Invoke(new((int)response.StatusCode, response.Headers.ETag?.ToString(), response.Headers.Location?.ToString()));
-    return value;
+    finally { ArrayPool<byte>.Shared.Return(buffer); }
   }
 """;
 }

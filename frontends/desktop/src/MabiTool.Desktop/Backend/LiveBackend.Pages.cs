@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
 using MabiTool.Client;
@@ -604,7 +605,8 @@ public sealed partial class LiveBackend
     private bool inventoryFailed;
     // 系统信息（版本、API、运行环境）在一次连接内不变，连接后读一次。
     private SystemInfo? systemInfo;
-    private byte[]? pagesContent;
+    // 页面状态序列化后的内容，用来判断两次读取是否相同：两块缓冲轮流使用、保留容量，每次读取不再新建大数组。
+    private ArrayBufferWriter<byte> pagesContent = new(), pagesScratch = new();
 
     // 调用方持有 gate。没有任何可见界面时不读页面状态；背包只在背包页或背包表格窗口可见时读取。
     private bool PagesDue(long now) => AnySurface && (pagesDue || pageStateDue || inventoryDue && Showing("inventory")
@@ -700,14 +702,16 @@ public sealed partial class LiveBackend
         await RefreshDurationsAsync(api, next.Session, token);
         var extensionsChanged = await RefreshExtensionsAsync(api, token);
         // 内容与上次相同时保留原对象、不通知界面：页面与外壳取到同一份数据，不重排。
-        var content = PageContent(next);
+        // 页面状态只在这条读取循环里刷新，备用缓冲不会同时被别处写入。
+        var content = pagesScratch;
+        WritePageContent(next, content);
         bool changed;
         lock (gate)
         {
             if (readInventory && next.Inventory is null) inventoryFailed = true;
             changed = !ReferenceEquals(next.Inventory, pages.Inventory) || !ReferenceEquals(next.Pivot, pages.Pivot)
-                || pagesContent is null || !content.AsSpan().SequenceEqual(pagesContent);
-            if (changed) { pages = next; pagesContent = content; }
+                || pagesContent.WrittenCount == 0 || !content.WrittenSpan.SequenceEqual(pagesContent.WrittenSpan);
+            if (changed) { pages = next; (pagesContent, pagesScratch) = (content, pagesContent); }
         }
         if (changed || extensionsChanged) Notify();
     }
@@ -725,15 +729,21 @@ public sealed partial class LiveBackend
         return [.. (items ?? []).Where(item => item.Id != health.Id), snapshot];
     }
 
-    // 页面状态（背包快照与透视表按对象比较，不计入）序列化后的内容，用来判断两次读取是否相同。
-    private static byte[] PageContent(PageState value)
+    // 页面状态（背包快照与透视表按对象比较，不计入）序列化后的内容，写进给定的缓冲，用来判断两次读取是否相同。
+    private static void WritePageContent(PageState value, ArrayBufferWriter<byte> target)
     {
+        target.ResetWrittenCount();
         try
         {
+            using var writer = new Utf8JsonWriter(target);
             // 乐谱标题表由各来源的乐谱与修订得出，不重复序列化。
-            return JsonSerializer.SerializeToUtf8Bytes(value with { Inventory = null, Pivot = null, ScoreTitles = null }, ContractJson.Options);
+            JsonSerializer.Serialize(writer, value with { Inventory = null, Pivot = null, ScoreTitles = null }, ContractJson.Options);
         }
-        catch (Exception error) when (error is JsonException or NotSupportedException) { return Guid.NewGuid().ToByteArray(); }
+        catch (Exception error) when (error is JsonException or NotSupportedException)
+        {
+            target.ResetWrittenCount();
+            target.Write(Guid.NewGuid().ToByteArray());
+        }
     }
 
     /// <summary>

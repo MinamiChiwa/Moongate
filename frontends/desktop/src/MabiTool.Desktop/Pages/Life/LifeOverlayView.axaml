@@ -7,7 +7,7 @@
   <!--
     生活浮窗元件：Mode=facilities 为“加工设施”（各设施一行：名称、槽位圆点、当前剩余与全部完成还需、领取；点空槽在外框内打开配方菜单），
     Mode=queue 为“生活队列”（状态、暂停原因、当前与下一项、暂停/继续/停止当前）。颜色取浮窗配色资源；
-    操作区（按钮、菜单、确认）标 overlayactions，元件上锁时整块隐藏，视图随之关闭菜单与确认，鼠标穿透恢复。
+    操作区（按钮、槽位圆点、菜单、确认）标 overlayactions，元件上锁（鼠标穿透）时照常显示并接收鼠标，其余内容穿透。
   -->
   <UserControl.Styles>
     <Style Selector="Button.slot">
@@ -97,7 +97,7 @@
                       </ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="life:LifeSlotDot">
-                          <Button Classes="slot" Command="{Binding Command}" IsEnabled="{Binding Clickable}" ToolTip.Tip="{Binding Tip}">
+                          <Button Classes="slot overlayactions" Command="{Binding Command}" IsEnabled="{Binding Clickable}" ToolTip.Tip="{Binding Tip}">
                             <Panel>
                               <Ellipse Classes="dot" Classes.done="{Binding IsDone}" Classes.working="{Binding IsWorking}"
                                        Classes.scheduled="{Binding IsScheduled}" Classes.empty="{Binding IsEmpty}" />
@@ -115,7 +115,7 @@
         </ScrollViewer>
         <!--
           配方菜单：在外框内覆盖设施列表，尺寸取元件外框，不随过滤结果变化；顶部搜索框按配方名与材料名过滤，打开时聚焦。
-          上锁时随操作区隐藏并关闭。
+          上锁时同样可用，打开期间整块接收鼠标。
         -->
         <Panel x:Name="MenuArea" Classes="overlayactions">
           <Border x:Name="OverlayMenu" Classes="sheet" IsVisible="{Binding MenuOpen}">
@@ -151,6 +151,7 @@
         <Panel x:Name="FacilitiesConfirmArea" Classes="overlayactions">
           <Border Classes="sheet" IsVisible="{Binding ConfirmOpen}">
             <StackPanel Spacing="4">
+              <TextBlock Classes="warn" FontSize="13" FontWeight="Bold" TextWrapping="Wrap" Text="{Binding ConfirmCostNotice}" IsVisible="{Binding HasConfirmCostNotice}" />
               <ItemsControl ItemsSource="{Binding ConfirmLines}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="x:String"><TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding}" /></DataTemplate>
@@ -195,6 +196,7 @@
         <Panel x:Name="QueueConfirmArea" Classes="overlayactions">
           <Border Classes="sheet" IsVisible="{Binding ConfirmOpen}">
             <StackPanel Spacing="4">
+              <TextBlock Classes="warn" FontSize="13" FontWeight="Bold" TextWrapping="Wrap" Text="{Binding ConfirmCostNotice}" IsVisible="{Binding HasConfirmCostNotice}" />
               <ItemsControl ItemsSource="{Binding ConfirmLines}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="x:String"><TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding}" /></DataTemplate>

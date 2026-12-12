@@ -149,7 +149,9 @@ public sealed class InventoryApiTests
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));await foreach(var message in sdk.StreamEventsAsync(options,timeout.Token)){if(message.Event=="inventory.snapshot.changed")return message.Id+":"+message.Data.GetRawText();}throw new InvalidOperationException("缺少库存事件");
     }
     private static async Task Seed(HttpClient http,MabiToolClient sdk)
-    {var operation=await Post<OperationSnapshot>(http,InventoryApi.StartObservation.Path,new InventoryObservationRequest((await sdk.GetGameBindingAsync()).Binding!.Session.Id,ReplayIntervalMs:1000),"inventory-seed-observe");await Ready(http);await Post<OperationSnapshot>(http,InventoryApi.StopObservation.Path.Replace("{id}",operation.Id),new{});}
+    {var operation=await Post<OperationSnapshot>(http,InventoryApi.StartObservation.Path,new InventoryObservationRequest((await sdk.GetGameBindingAsync()).Binding!.Session.Id,ReplayIntervalMs:1000),"inventory-seed-observe");await Ready(http);await Post<OperationSnapshot>(http,InventoryApi.StopObservation.Path.Replace("{id}",operation.Id),new{});
+    // 停止后观察任务先写“观察已停止”的快照变化再结束；等它结束，之后的事件读取才看到同一份最新状态。
+    await Complete(http,operation.Id);}
     private static async Task<InventorySnapshot> Ready(HttpClient http)
     {using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));while(true){var value=await http.GetFromJsonAsync<InventorySnapshot>(InventoryApi.Snapshot.Path,ContractJson.Options,timeout.Token);if(value?.Data is {Current:true,Items.Count:>0})return value;await Task.Delay(20,timeout.Token);}}
     private static async Task<OperationSnapshot> Complete(HttpClient http,string id)

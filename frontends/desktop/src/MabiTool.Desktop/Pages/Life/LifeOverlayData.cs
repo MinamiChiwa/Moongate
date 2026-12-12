@@ -34,7 +34,7 @@ public sealed class LifeOverlayFacility : ObservableObject
 /// <summary>
 /// 生活浮窗元件（“加工设施”与“生活队列”）的数据：与“生活”页读同一份后端快照，后端变化时重读。
 /// 交互（领取、安排加工、暂停、继续、停止当前）发出与页面相同的请求；配方菜单与继续前的花费确认在元件外框内显示，
-/// 元件上锁时这些交互区隐藏，视图随之关闭菜单与确认（<see cref="CloseTransient"/>）。
+/// 元件上锁时这些交互区照常显示并可点。
 /// 配方菜单用页面同一个 <see cref="LifePicker"/> 过滤（配方名与缺少的材料名，忽略大小写与全角半角）；快照变化时重建菜单并沿用搜索词。
 /// </summary>
 public sealed class LifeOverlayData : ObservableObject, IDisposable
@@ -119,6 +119,11 @@ public sealed class LifeOverlayData : ObservableObject, IDisposable
     public bool MenuHasEmpty => menu?.HasEmpty == true;
 
     public bool ConfirmOpen => confirmStart || pendingAdd is not null;
+    /// <summary>确认区顶部的精靈之翼花费提醒，与生活页确认框相同；不花费时为空。</summary>
+    public string? ConfirmCostNotice => snapshot is null ? null
+        : pendingAdd is { } add ? LifeQueueLogic.AddCostNotice(snapshot, add.Kind, add.Count)
+        : confirmStart ? LifeQueueLogic.StartCostNotice(snapshot) : null;
+    public bool HasConfirmCostNotice => ConfirmCostNotice is not null;
     public IReadOnlyList<string> ConfirmLines
     {
         get
@@ -294,7 +299,7 @@ public sealed class LifeOverlayData : ObservableObject, IDisposable
         Raise(string.Empty);
     }
 
-    /// <summary>关闭元件内的配方菜单与确认（点“返回”“取消”，或元件上锁时由视图调用）。</summary>
+    /// <summary>关闭元件内的配方菜单与确认（点“返回”“取消”）。</summary>
     public void CloseTransient()
     {
         if (menuFacility is null && !confirmStart && pendingAdd is null) return;

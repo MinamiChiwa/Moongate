@@ -42,10 +42,10 @@ public static class BuiltInModules
                 new(FavoriteBoard.First, new("收藏浮窗 1", "收藏浮窗 1"), ["scale", "skin", "favorites"]),
                 new(FavoriteBoard.Second, new("收藏浮窗 2", "收藏浮窗 2"), ["scale", "skin", "favorites"]),
                 new(AwakeningBoard.Id, new("觉醒监控", "覺醒監控"), ["scale", "skin", "awakening"])
-            ]));
+            ], createView: model => new CombatPage { DataContext = model }));
         catalog.Register(new ModuleDescriptor("rooms", "合奏", "奏", Color.Parse("#6F51E0"), ModuleOrigin.BuiltIn,
             () => new RoomsPage { DataContext = new RoomsPageModel(backend) },
-            [new("rooms.readiness", new("信息浮窗", "資訊浮窗"), ["scale", "skin"])]));
+            [new("rooms.readiness", new("信息浮窗", "資訊浮窗"), ["scale", "skin"])], createView: model => new RoomsPage { DataContext = model }));
         // 乐谱库：本机乐谱、清单与演奏队列，经 CLI 工具的游戏内演奏在“游戏内演奏”层；侧栏里排在合奏之后。
         catalog.Register(new ModuleDescriptor("music-library", new("乐谱库", "樂譜庫"), new("谱", "譜"), Color.Parse("#C97A10"),
             ModuleOrigin.BuiltIn, () => new MusicPage { DataContext = new MusicPageModel(backend, mini.Show) },
@@ -53,19 +53,20 @@ public static class BuiltInModules
                 new("performance.now-playing", new("当前演奏", "目前演奏"), ["scale", "skin"]),
                 new("performance.nearby", new("附近演奏字幕", "附近演奏字幕"), ["holdSeconds", "skin"],
                     PresentationTopic: PresentationTopics.Nearby)
-            ]));
+            ], createView: model => new MusicPage { DataContext = model }));
         catalog.Register(new ModuleDescriptor("color", "染色", "染", Color.Parse("#D43D74"), ModuleOrigin.BuiltIn,
             () => new ColorPage { DataContext = new ColorPageModel(backend) },
-            [new("color.current", new("当前颜色", "目前顏色"), ["scale", "skin"])]));
+            [new("color.current", new("当前颜色", "目前顏色"), ["scale", "skin"])], createView: model => new ColorPage { DataContext = model }));
         catalog.Register(new ModuleDescriptor("inventory", "背包", "包", Color.Parse("#0E8C7D"), ModuleOrigin.BuiltIn,
-            () => new InventoryPage { DataContext = new InventoryPageModel(backend) }));
+            () => new InventoryPage { DataContext = new InventoryPageModel(backend) }, createView: model => new InventoryPage { DataContext = model }));
         // 角色：角色信息页（CLI 工具的属性、货币、任务、环境与附近玩家）与“环境信息”浮窗元件。
         catalog.Register(new ModuleDescriptor("character", "角色", "角", Color.Parse("#2E9E4F"), ModuleOrigin.BuiltIn,
             () => new CharacterPage { DataContext = new CharacterPageModel(backend) },
-            [new("environment.info", new("环境信息", "環境資訊"), ["scale", "skin"], PresentationTopic: PresentationTopics.Environment)]));
+            [new("environment.info", new("环境信息", "環境資訊"), ["scale", "skin"], PresentationTopic: PresentationTopics.Environment)],
+            createView: model => new CharacterPage { DataContext = model }));
         // 交易所：只查价的查价页。
         catalog.Register(new ModuleDescriptor("market", "交易所", "市", Color.Parse("#B8860B"), ModuleOrigin.BuiltIn,
-            () => new MarketPage { DataContext = new MarketPageModel(backend) }));
+            () => new MarketPage { DataContext = new MarketPageModel(backend) }, createView: model => new MarketPage { DataContext = model }));
         catalog.Register(new ModuleDescriptor("life", "生活", "生", Color.Parse("#4F9A3A"), ModuleOrigin.BuiltIn,
             () => new LifePage { DataContext = new LifePageModel(backend) },
             [
@@ -73,13 +74,17 @@ public static class BuiltInModules
                 new("life.queue", new("生活队列", "生活佇列"), ["scale", "skin"])
             ]));
         catalog.Register(new ModuleDescriptor("presentation", new("浮窗版面", "浮窗版面"), "窗", Color.Parse("#2A6FD6"),
-            ModuleOrigin.BuiltIn, () => OverlayPage.Create(new OverlayPageModel(catalog, overlay))));
+            ModuleOrigin.BuiltIn, () => OverlayPage.Create(new OverlayPageModel(catalog, overlay)),
+            createView: model => OverlayPage.Create((OverlayPageModel)model)));
         catalog.Register(new ModuleDescriptor("shell.modules", new("模块与扩展", "模組與擴充"), "模", Color.Parse("#5F6B85"),
-            ModuleOrigin.Shell, () => new ModulesPage { DataContext = new ModulesPageModel(backend, catalog) }));
+            ModuleOrigin.Shell, () => new ModulesPage { DataContext = new ModulesPageModel(backend, catalog) },
+            createView: model => new ModulesPage { DataContext = model }));
         catalog.Register(new ModuleDescriptor("shell.settings", new("设置", "設定"), new("设", "設"), Color.Parse("#5F6B85"),
-            ModuleOrigin.Shell, () => new SettingsPage { DataContext = new SettingsPageModel(backend) }));
+            ModuleOrigin.Shell, () => new SettingsPage { DataContext = new SettingsPageModel(backend) },
+            createView: model => new SettingsPage { DataContext = model }));
         catalog.Register(new ModuleDescriptor("shell.diagnostics", new("诊断", "診斷"), new("诊", "診"), Color.Parse("#5F6B85"),
-            ModuleOrigin.Shell, () => new DiagnosticsPage { DataContext = new DiagnosticsPageModel(backend) }));
+            ModuleOrigin.Shell, () => new DiagnosticsPage { DataContext = new DiagnosticsPageModel(backend) },
+            createView: model => new DiagnosticsPage { DataContext = model }));
         ExtensionModules.Attach(catalog, backend);
         return catalog;
     }

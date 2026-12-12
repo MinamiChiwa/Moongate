@@ -444,7 +444,22 @@ public sealed partial class LifeService
         connector.Cli.Interrupt();
     }
 
-    /// <summary>该设施一项已完成加工的名称（领取的 body 用它选中设施）；没有时为空。调用方持有 gate。</summary>
-    private string? WorkToCollect(string facility) =>
-        queue?.Works.FirstOrDefault(x => string.Equals(x.Facility, facility, StringComparison.Ordinal) && x.Completed == true)?.Name;
+    /// <summary>该设施的加工全部完成：至少一项，没有加工中或排队未开始的项目。调用方持有 gate。</summary>
+    private bool AllWorksDone(string facility)
+    {
+        var here = queue?.Works.Where(x => string.Equals(x.Facility, facility, StringComparison.Ordinal)).ToArray() ?? [];
+        return here.Length > 0 && here.All(x => x.Completed == true);
+    }
+
+    /// <summary>
+    /// 领取用的名称：该设施一项已完成加工的品名，游戏据此选中设施并领取全部已完成项；没有已完成的加工时为空。
+    /// 发出的品名另有一项仍在进行时游戏以 not_completed_yet 拒绝，所以优先取没有同名未完成项的，都有时取第一项。调用方持有 gate。
+    /// </summary>
+    private string? WorkToCollect(string facility)
+    {
+        if (queue is null) return null;
+        var here = queue.Works.Where(x => string.Equals(x.Facility, facility, StringComparison.Ordinal)).ToArray();
+        var done = here.Where(x => x.Completed == true).Select(x => x.Name).ToArray();
+        return done.FirstOrDefault(name => !here.Any(x => x.Completed != true && string.Equals(x.Name, name, StringComparison.Ordinal))) ?? done.FirstOrDefault();
+    }
 }

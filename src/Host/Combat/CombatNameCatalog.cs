@@ -120,7 +120,8 @@ public sealed class CombatNameCatalog(GameControlContext controls, TimeProvider 
     {
         lock (gate)
         {
-            var binding = controls.Bindings.Current?.Session;
+            // 名称投影按条目逐个调用这里：用限流的绑定读取（1 秒内复用上次窗口核对），不为每个条目重读游戏进程。
+            var binding = controls.Bindings.Recent?.Session;
             var process = binding is null ? ((int, DateTimeOffset)?)null : (binding.ProcessId, binding.ProcessStartTime);
             var stale = process is not null && source != process;
             if (binding is not null && stale && loading is null && (attempted != process || failure is null || clock.GetElapsedTime(failedAt) >= RetryInterval))

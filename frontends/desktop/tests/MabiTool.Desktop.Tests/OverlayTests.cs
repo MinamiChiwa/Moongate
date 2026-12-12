@@ -1100,17 +1100,19 @@ public sealed class OverlayTests
     }
 
     [AvaloniaFact]
-    public void LockedWidgetHidesItsActionsAndTheCloseButtonHidesItUntilReopened()
+    public void LockedWidgetKeepsItsActionsUsableAndTheCloseButtonHidesItUntilReopened()
     {
         UiMotion.Enabled = false;
         var backend = new SampleBackend();
         var catalog = BuiltInModules.CreateCatalog(backend);
+        var clicks = 0;
         catalog.Register(new ModuleDescriptor("sample.actions", "操作元件", "操", Color.Parse("#4B5563"),
             ModuleOrigin.Extension, () => new TextBlock(),
-            [new("actions.widget", "操作元件", [], _ => new StackPanel
+            [new("actions.widget", "操作元件", [], _ =>
             {
-                Width = 200, Spacing = 8,
-                Children = { new TextBlock { Text = "操作元件" }, new Button { Name = "ActionButton", Content = "开始", Classes = { "overlayactions" } } }
+                var button = new Button { Name = "ActionButton", Content = "开始", Classes = { "overlayactions" } };
+                button.Click += (_, _) => clicks++;
+                return new StackPanel { Width = 200, Spacing = 8, Children = { new TextBlock { Name = "ActionText", Text = "操作元件" }, button } };
             })]));
         var store = catalog.Overlay!.Store;
         var placement = store.Place("actions.widget");
@@ -1124,14 +1126,16 @@ public sealed class OverlayTests
         {
             var canvas = window.Canvas;
             var action = Named<Button>(window, "ActionButton");
-            // 上锁（鼠标穿透）时操作按钮不显示；解锁后显示。
+            // 上锁（鼠标穿透）时操作按钮照常显示，按钮范围接收鼠标、点了生效；按钮之外的内容仍穿透。
             Assert.True(placement.Locked);
-            Assert.False(action.IsEffectivelyVisible);
-            store.ToggleLock(placement);
-            LayoutProbe.Render(window);
             Assert.True(action.IsEffectivelyVisible);
-            store.ToggleLock(placement);
-            LayoutProbe.Render(window);
+            var actionCenter = Center(action, window);
+            var textCenter = Center(Named<TextBlock>(window, "ActionText"), window);
+            Assert.True(OverlayHitRegion.Accepts(window.InteractiveRegion, new PixelPoint((int)actionCenter.X, (int)actionCenter.Y)));
+            Assert.False(OverlayHitRegion.Accepts(window.InteractiveRegion, new PixelPoint((int)textCenter.X, (int)textCenter.Y)));
+            PressAt(window, actionCenter);
+            Assert.Equal(1, clicks);
+            Assert.True(placement.Locked);
 
             // 关闭按钮在锁的右边、外框内最右侧；上锁时也接收鼠标，按下即从浮窗上关闭，摆放数据保留。
             var close = canvas.CloseOf("actions.widget")!;
@@ -1196,11 +1200,15 @@ public sealed class OverlayTests
         LayoutProbe.Settle();
         try
         {
-            // 全部上锁：每个元件只有锁图标一块。
-            Assert.Equal(overlay.Canvas.WidgetIds.Count, overlay.InteractiveRegion.Count);
+            // 全部上锁：每个元件的锁图标一块，另加合奏信息浮窗显示中的按钮行（上锁时仍可点）。
+            Assert.Equal(overlay.Canvas.WidgetIds.Count + 1, overlay.InteractiveRegion.Count);
             var frame = overlay.Canvas.BoundsOf("rooms.readiness")!.Value;
             var lockRect = overlay.Canvas.LockOf("rooms.readiness")!.Bounds;
             Assert.True(OverlayHitRegion.Accepts(overlay.InteractiveRegion, new PixelPoint((int)lockRect.Center.X, (int)lockRect.Center.Y)));
+            var roomButton = new[] { "OverlayStartButton", "OverlayStopButton", "OverlayReadyButton", "OverlayLocalStopButton" }
+                .Select(name => Named<Button>(overlay.Canvas.FrameOf("rooms.readiness")!, name)).First(button => button.IsEffectivelyVisible);
+            var buttonCenter = Center(roomButton, overlay);
+            Assert.True(OverlayHitRegion.Accepts(overlay.InteractiveRegion, new PixelPoint((int)buttonCenter.X, (int)buttonCenter.Y)));
             Assert.False(OverlayHitRegion.Accepts(overlay.InteractiveRegion, new PixelPoint((int)frame.Center.X, (int)frame.Center.Y)));
 
             // 解锁后该元件的外框整块计入。
@@ -1454,10 +1462,9 @@ public sealed class OverlayTests
             Assert.DoesNotContain("open", LockFace(window.Canvas, "probe.widget").Classes);
             Assert.Equal(OverlayCanvas.LockSize, lockIcon.Bounds.Width, 1);
 
-            // 已上锁：按钮所在位置命中不到按钮，点下去没有意图，按住拖动也不移动元件。
+            // 已上锁：按钮不在操作区（overlayactions），所在位置不接收鼠标（穿透到下层），点下去没有意图，按住拖动也不移动元件。
             var buttonCenter = Center(button, window);
-            var hit = window.InputHitTest(buttonCenter) as Visual;
-            Assert.False(hit is not null && (hit == button || hit.GetVisualAncestors().Contains(button)));
+            Assert.False(OverlayHitRegion.Accepts(window.InteractiveRegion, new PixelPoint((int)buttonCenter.X, (int)buttonCenter.Y)));
             PressAt(window, buttonCenter);
             Assert.DoesNotContain(backend.UiIntents, intent => intent.Intent == "probe.press");
             var before = window.Canvas.BoundsOf("probe.widget")!.Value;

@@ -9,7 +9,7 @@ namespace MabiTool.Desktop.Pages.Life;
 
 /// <summary>
 /// 生活浮窗元件的视图：<see cref="Mode"/> 为 <c>facilities</c> 显示“加工设施”，<c>queue</c> 显示“生活队列”。
-/// 操作区（overlayactions）在元件上锁时由浮窗画布的样式隐藏；这时关闭元件内的配方菜单与确认，解锁后回到圆点显示。
+/// 操作区（overlayactions：领取、槽位圆点、按钮行、配方菜单与确认）在元件上锁时照常显示，浮窗按它们的范围接收鼠标（<see cref="Overlay.OverlayCanvas.HitAreas"/>）。
 /// 浮窗窗口平时不激活（键盘留给游戏）；配方菜单打开或点按搜索框时激活浮窗窗口并把焦点放进搜索框，输入的文字才会进入搜索框。
 /// </summary>
 public sealed partial class LifeOverlayView : UserControl
@@ -22,11 +22,6 @@ public sealed partial class LifeOverlayView : UserControl
     public LifeOverlayView()
     {
         InitializeComponent();
-        foreach (var area in new Control[] { MenuArea, FacilitiesConfirmArea, QueueConfirmArea })
-            area.PropertyChanged += (_, change) =>
-            {
-                if (change.Property == IsVisibleProperty && change.NewValue is false) (DataContext as LifeOverlayData)?.CloseTransient();
-            };
         DataContextChanged += (_, _) =>
         {
             if (watched is not null) watched.PropertyChanged -= OnDataChanged;

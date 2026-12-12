@@ -123,7 +123,7 @@ public sealed class ShellModulesTests
     }
 
     [AvaloniaFact]
-    public void ReturningToTheCombatPageReusesItWithoutWaitingForTheBackend()
+    public void ReturningToTheCombatPageKeepsItsModelWithoutWaitingForTheBackend()
     {
         var backend = new SampleBackend();
         var shell = new ShellViewModel(BuiltInModules.CreateCatalog(backend), backend);
@@ -140,9 +140,13 @@ public sealed class ShellModulesTests
             shell.Select(settings);
             LayoutProbe.Settle();
             Assert.IsType<SettingsPage>(shell.CurrentPage);
-            // 切走后停止接收后端通知；回到 DPS检测页时复用同一页面与固定集合，数据取自内存中的最近结果。
+            // 切走后停止接收后端通知、释放界面；回到 DPS检测页时先显示骨架，再用同一模型与固定集合重建界面，数据取自内存中的最近结果。
             shell.Select(combat);
-            Assert.Same(page, shell.CurrentPage);
+            Assert.True(shell.CurrentFrame!.ShowsSkeleton);
+            LayoutProbe.Settle();
+            var rebuilt = Assert.IsType<CombatPage>(shell.CurrentPage);
+            Assert.NotSame(page, rebuilt);
+            Assert.Same(model, rebuilt.DataContext);
             Assert.Same(kpis, model.Kpis);
             Assert.NotEmpty(model.Kpis);
         }
@@ -150,7 +154,7 @@ public sealed class ShellModulesTests
     }
 
     [AvaloniaFact]
-    public void NavigationShowsTheSkeletonFirstAndReusesVisitedPages()
+    public void NavigationShowsTheSkeletonFirstAndRebuildsVisitedPagesOnTheirModels()
     {
         var backend = new SampleBackend();
         var catalog = BuiltInModules.CreateCatalog(backend);
@@ -186,15 +190,20 @@ public sealed class ShellModulesTests
             Assert.Equal(1, frame.BuildCount);
             Assert.All(page.GetVisualDescendants().OfType<DeferredContent>(), block => Assert.True(block.IsBuilt));
 
-            // 页面建立之前就切走：建立被取消，不白建；回到保留的页面立即显示同一实例，不再建立。
+            // 页面建立之前就切走：建立被取消，不白建；保留的页面切走后界面释放、模型留着，回来时先显示骨架，再用同一模型重建界面。
+            var modulesModel = page.DataContext;
             shell.Select(counted);
             Assert.True(shell.CurrentFrame!.ShowsSkeleton);
+            Assert.True(frame.ShowsSkeleton);
+            Assert.True(frame.RetainsModel);
             shell.Select(modules);
             Assert.Same(frame, shell.CurrentFrame);
-            Assert.Same(page, shell.CurrentPage);
+            Assert.True(frame.ShowsSkeleton);
             LayoutProbe.Settle();
             Assert.Equal(0, created);
-            Assert.Equal(1, frame.BuildCount);
+            Assert.Equal(2, frame.BuildCount);
+            Assert.Same(modulesModel, Assert.IsType<ModulesPage>(shell.CurrentPage).DataContext);
+            Assert.False(frame.RetainsModel);
 
             // 不保留的页面：外框复用，切走时释放页面，回来时先显示骨架再重建。
             shell.Select(counted);
@@ -240,7 +249,7 @@ public sealed class ShellModulesTests
     }
 
     [AvaloniaFact]
-    public void CommonPagesArePrebuiltWhileIdleAndOpenWithoutRebuilding()
+    public void CommonPageModelsArePrebuiltWhileIdleAndTheirViewsAreBuiltOnFirstOpen()
     {
         var backend = new SampleBackend();
         ShellViewModel.PrebuildOnIdle = true;
@@ -250,20 +259,70 @@ public sealed class ShellModulesTests
         try
         {
             var shell = (ShellViewModel)window.DataContext!;
-            // 空闲时建好合奏与背包页（默认页 DPS检测在启动时已建立），建好后停用，不接收后端通知。
+            // 空闲时建好合奏与背包页的模型（默认页 DPS检测在启动时已建立）：建立一次界面预热后停用模型、释放界面。
+            // 第一次点开时先显示骨架，再用预建的模型建立界面。
             foreach (var id in new[] { "rooms", "inventory" })
             {
                 var item = shell.BuiltIn.Single(entry => entry.Module.Id == id);
                 var frame = shell.FrameFor(item.Module);
                 Assert.Equal(1, frame.BuildCount);
+                Assert.True(frame.RetainsModel);
+                Assert.True(frame.ShowsSkeleton);
                 shell.Select(item);
-                Assert.False(frame.ShowsSkeleton);
+                Assert.True(frame.ShowsSkeleton);
                 LayoutProbe.Settle();
-                Assert.Equal(1, frame.BuildCount);
+                Assert.Equal(2, frame.BuildCount);
+                Assert.False(frame.RetainsModel);
+                Assert.False(frame.ShowsSkeleton);
                 Assert.Equal(0, frame.PendingPanels);
             }
         }
         finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void LeavingAKeptPageReleasesItsViewForCollectionAndReturningRebuildsItOnTheSameModel()
+    {
+        var backend = new SampleBackend();
+        var window = LayoutProbe.Open(backend, 1280, 860, "shell.diagnostics");
+        try
+        {
+            var shell = (ShellViewModel)window.DataContext!;
+            var diagnostics = shell.ShellEntries.Single(item => item.Module.Id == "shell.diagnostics");
+            var settings = shell.ShellEntries.Single(item => item.Module.Id == "shell.settings");
+            var kept = shell.BuiltIn.Concat(shell.ShellEntries).Where(item => item.Module.CreateView is not null).ToList();
+            Assert.Contains(kept, item => item.Module.Id == "inventory");
+            Assert.DoesNotContain(kept, item => item.Module.Id == "life");
+            foreach (var item in kept)
+            {
+                var (view, model) = OpenAndLeave(shell, item, item == diagnostics ? settings : diagnostics);
+                // 切走后界面换回骨架、模型留着；界面不再被模型或外壳引用，可以被回收。
+                var frame = shell.FrameFor(item.Module);
+                Assert.True(frame.ShowsSkeleton, item.Module.Id);
+                Assert.True(frame.RetainsModel, item.Module.Id);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                Assert.False(view.IsAlive, item.Module.Id + " 的界面切走后仍被引用");
+                // 回来时用同一模型重建界面。
+                shell.Select(item);
+                LayoutProbe.Settle();
+                Assert.Same(model, ((Control)shell.CurrentPage!).DataContext);
+            }
+        }
+        finally { window.Close(); }
+
+        // 界面建立与切走放在单独的方法里，测试方法的局部变量不再引用界面。
+        static (WeakReference View, object Model) OpenAndLeave(ShellViewModel shell, NavigationItem item, NavigationItem other)
+        {
+            shell.Select(item);
+            LayoutProbe.Settle();
+            var page = (Control)shell.CurrentPage!;
+            var result = (new WeakReference(page), page.DataContext!);
+            shell.Select(other);
+            LayoutProbe.Settle();
+            return result;
+        }
     }
 
     [AvaloniaFact]

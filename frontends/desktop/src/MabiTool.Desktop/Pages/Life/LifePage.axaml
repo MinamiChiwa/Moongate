@@ -488,6 +488,10 @@
               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14" KeyboardNavigation.TabNavigation="Cycle">
         <StackPanel Spacing="10">
           <TextBlock x:Name="ConfirmTitleText" Classes="h2" FontSize="17" TextWrapping="Wrap" Text="{Binding ConfirmTitle}" />
+          <!-- 要花费精靈之翼时，总额放在明细之前醒目显示。 -->
+          <Border x:Name="ConfirmCostBanner" Classes="banner warning" IsVisible="{Binding HasConfirmCostNotice}">
+            <TextBlock FontSize="15" FontWeight="Bold" Foreground="{DynamicResource UnknownBrush}" TextWrapping="Wrap" Text="{Binding ConfirmCostNotice}" />
+          </Border>
           <ItemsControl x:Name="ConfirmLineList" ItemsSource="{Binding ConfirmLines}">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="x:String">

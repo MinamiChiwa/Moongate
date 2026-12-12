@@ -56,7 +56,25 @@ public sealed class MmPlayerPrefs(string preferencesDirectory, string stateDirec
     public bool PreferencesExist => File.Exists(Base);
 
     /// <summary>读取两个键的当前值；键所在类型段或增量记号与已核对格式不一致时抛出 <c>gameCli.preferencesInvalid</c>。</summary>
+    private const int ReadAttempts = 3;
+    private static readonly TimeSpan ReadRetryDelay = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>
+    /// 读两个连接器键的当前值。游戏写设置文件时会短暂独占，读不到时稍等重读；仍读不到报 <c>gameCli.preferencesUnreadable</c>，
+    /// 由连接器在下一轮状态检查重读。
+    /// </summary>
     public MmPlayerPrefsValues Read()
+    {
+        for (var attempt = 1; ; attempt++)
+            try { return ReadOnce(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == ReadAttempts) throw new TwCliPreferencesException("gameCli.preferencesUnreadable", "读不到台服设置文件：" + error.Message);
+                Thread.Sleep(ReadRetryDelay);
+            }
+    }
+
+    private MmPlayerPrefsValues ReadOnce()
     {
         var values = new Dictionary<string, string?> { [EnableKey] = null, [TimeKey] = null };
         string? sector = null;

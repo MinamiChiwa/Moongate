@@ -7,8 +7,15 @@ using static MabiTool.Desktop.Localization.UiText;
 
 namespace MabiTool.Desktop.Pages.Music;
 
-public sealed partial class MusicPage : UserControl
+public sealed partial class MusicPage : UserControl, MabiTool.Desktop.Infrastructure.IReleasablePageView
 {
+    /// <summary>外框保留模型、释放界面前：解除本界面对模型的订阅与交给模型的回调。</summary>
+    public void ReleaseView()
+    {
+        if (watched is not null) watched.PropertyChanged -= OnModelChanged;
+        watched = null;
+    }
+
     private MusicPageModel? watched;
 
     public MusicPage()

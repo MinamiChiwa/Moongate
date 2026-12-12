@@ -254,11 +254,22 @@ public sealed class LifeTests
             backend.LastNotice = null;
             backend.PublishLife(Snapshot(queue: works, tasks: tasks, facilities: facilities));
             Assert.Null(backend.LastNotice);
-            // 开启到点自动领取：领取有已完成加工的设施一次，同一批不再重复。
+            // 开启到点自动领取：皮革加工設備还有一项在加工，不领取；全部完成后领取一次，同一批不再重复。
             LifePreference.SetAutoCollect(true);
-            Assert.Equal(["皮革加工設備"], backend.LifeActions.Concat<object>(backend.LifeTaskAdds).Select(x => x is LifeActionRequest action ? action.Facility : ((LifeTaskAddRequest)x).Facility));
-            backend.PublishLife(Snapshot(queue: works, tasks: tasks, facilities: facilities));
-            Assert.Single(backend.LifeActions.Concat<object>(backend.LifeTaskAdds));
+            IEnumerable<string?> Collected() => backend.LifeActions.Concat<object>(backend.LifeTaskAdds)
+                .Select(x => x is LifeActionRequest action ? action.Facility : ((LifeTaskAddRequest)x).Facility);
+            Assert.Empty(Collected());
+            var allDone = new LifeAlterQueue(2, [new("皮革+", "皮革加工設備", "Completed", true, 0), new("皮革", "皮革加工設備", "Completed", true, 0),
+                new("木材", "木材加工設備", "NotStarted", false, null)]);
+            backend.PublishLife(Snapshot(queue: allDone, tasks: tasks, facilities: facilities));
+            Assert.Equal(["皮革加工設備"], Collected());
+            backend.PublishLife(Snapshot(queue: allDone, tasks: tasks, facilities: facilities));
+            Assert.Single(Collected());
+            // 领走后下一批（同样 1 项）全部完成：照常再领。
+            backend.PublishLife(Snapshot(queue: new(0, [new("木材", "木材加工設備", "NotStarted", false, null)]), tasks: tasks, facilities: facilities));
+            backend.PublishLife(Snapshot(queue: new(1, [new("皮革", "皮革加工設備", "Completed", true, 0), new("木材", "木材加工設備", "NotStarted", false, null)]),
+                tasks: tasks, facilities: facilities));
+            Assert.Equal(["皮革加工設備", "皮革加工設備"], Collected());
         }
         // 刷新沿用同一个设施块（控件不重建）。
         Assert.Same(leather, model.Facilities[0]);
@@ -590,9 +601,9 @@ public sealed class LifeTests
         overlay.Menu[0].AddCommand.Execute(null);
         Assert.Equal(("alter", "皮革+", "皮革加工設備", 1), (backend.LifeTaskAdds.Single().Kind, backend.LifeTaskAdds.Single().DisplayName, backend.LifeTaskAdds.Single().Facility, backend.LifeTaskAdds.Single().Count));
         Assert.False(overlay.MenuOpen);
-        // 元件上锁：菜单关闭。
+        // 点“返回”：菜单关闭。
         leather.Dots.Single(x => x.IsEmpty).Command!.Execute(null);
-        overlay.CloseTransient();
+        overlay.CloseMenuCommand.Execute(null);
         Assert.False(overlay.MenuOpen);
 
         // 继续：先在元件内确认整队上限，确认后发出开始；运行中可暂停与停止当前。

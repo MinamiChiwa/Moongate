@@ -343,6 +343,10 @@ public sealed partial class CombatHistoryStore(SqliteStore database, OperationSt
         return new CombatStorageSummary(row.GetInt32(0), new((ulong)row.GetInt64(1)), row.GetInt32(2), new((ulong)row.GetInt64(3)),
             row.GetInt64(0) > limits.MaximumEncounters || row.GetInt64(1) > limits.SoftBytes, 0, new(0));
     });
+    /// <summary>观察级状态投影（统计、效果、质量）以观察编号为资源编号；观察删除后一并删除，投影快照不随观察次数增长。</summary>
+    private static readonly string[] ObservationProjectionTypes = ["combat-summary", "combat-effects", "combat-quality"];
+    private static int RemoveDeletedObservationProjections(DatabaseTransaction tx) =>
+        SqliteStore.RemoveOrphanProjections(tx, ObservationProjectionTypes, "SELECT id FROM combat_observations");
     private CombatStorageSummary Clean(DatabaseTransaction tx, string? reportedPrincipal = null)
     {
         var count = (long)tx.Scalar("SELECT count(*) FROM combat_encounters")!;
@@ -374,6 +378,7 @@ public sealed partial class CombatHistoryStore(SqliteStore database, OperationSt
         }
         if (historyRemoved) AdvanceHistory(tx);
         tx.Execute("DELETE FROM combat_observations WHERE terminal=1 AND id NOT IN (SELECT observation_id FROM combat_encounters) AND id NOT IN (SELECT id FROM combat_observations ORDER BY updated_at DESC LIMIT 1)");
+        RemoveDeletedObservationProjections(tx);
         if (reportedPrincipal is not null)
         {
             count = (long)tx.Scalar("SELECT count(*) FROM combat_encounters WHERE owner=$p", ("$p", reportedPrincipal))!;

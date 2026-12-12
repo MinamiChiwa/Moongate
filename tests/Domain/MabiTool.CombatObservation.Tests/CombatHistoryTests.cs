@@ -282,6 +282,24 @@ public sealed class CombatHistoryTests
         Assert.NotNull(area.History.Encounter(partial.Id, "client-b", false));
     }
     [Fact]
+    public async Task DeletedObservationsTakeTheirStateProjectionsWithThem()
+    {
+        await using var area = new Area(new(MaximumEncounters: 1));
+        var old = await area.Closed(); var latest = await area.Closed();
+        // 第二场结束时清理删掉了第一场及其观察；单元环境没有投影写库，这里补上两个观察的统计、效果与质量投影。
+        await area.Database.WriteAsync(tx =>
+        {
+            foreach (var observation in new[] { old.ObservationId, latest.ObservationId })
+                foreach (var type in new[] { "combat-summary", "combat-effects", "combat-quality" })
+                    tx.Execute("INSERT OR REPLACE INTO core_state_projection(resource_type,resource_id,revision,event_id,payload,event_type) VALUES($type,$id,'1',$event,'{}','combat.summary.changed')",
+                        ("$type", type), ("$id", observation), ("$event", type + "-" + observation));
+            return 0;
+        });
+        await area.History.CleanAsync("client-a", "clean-projections");
+        Assert.Equal(0L, area.Database.ReadScalar("SELECT count(*) FROM core_state_projection WHERE resource_id=$id", ("$id", old.ObservationId)));
+        Assert.Equal(3L, area.Database.ReadScalar("SELECT count(*) FROM core_state_projection WHERE resource_id=$id", ("$id", latest.ObservationId)));
+    }
+    [Fact]
     public async Task CancellationKeepsPartialRatesMarkedIncomplete()
     {
         await using var area = new Area(); var session = await area.Start();

@@ -24,7 +24,13 @@ public sealed partial class OperationStore
         tx.Execute("DELETE FROM core_state_projection WHERE event_type='operation.changed' AND resource_id IN (" + ids + ")", keep);
         tx.Execute("DELETE FROM core_outbox WHERE event_type='operation.changed' AND resource_id IN (" + ids + ")", keep);
         tx.Execute("DELETE FROM core_idempotency WHERE operation_id IN (" + ids + ")", keep);
-        return tx.Execute("DELETE FROM core_operations WHERE id IN (" + ids + ")", keep);
+        var removed = tx.Execute("DELETE FROM core_operations WHERE id IN (" + ids + ")", keep);
+        // 运行状态投影以运行编号为资源编号：不在历史里的运行（含此前裁剪时遗留的）一并删除。
+        SqliteStore.RemoveOrphanProjections(tx, ["fishing-run"], """
+            SELECT json_extract(snapshot,'$.result.id') FROM core_operations
+            WHERE json_extract(snapshot,'$.kind')='life.fishing.run' AND json_extract(snapshot,'$.result.id') IS NOT NULL
+            """);
+        return removed;
     }
 
     public string FishingOperationId(string runId) => store.Read(connection =>

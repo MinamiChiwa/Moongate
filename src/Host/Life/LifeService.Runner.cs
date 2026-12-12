@@ -23,6 +23,10 @@ public sealed partial class LifeService
     // 命令行等待超时后查看游戏里的动作：隔多久查一次（测试可调）、最多等多久。
     internal static TimeSpan GameActionPoll { get; set; } = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan GameActionLimit = TimeSpan.FromMinutes(30);
+    // 领取被游戏以“没有可领的”拒绝、加工队列里却仍列着已完成的加工：游戏内状态还没跟上，隔多久重试（测试可调）、至多重试几次。
+    internal static TimeSpan CollectRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
+    private const int CollectRetries = 3;
+    private static readonly string[] NothingCollectable = ["gameCli.noAltering", "gameCli.noCompletedWork", "gameCli.noCompletedWorkAtFacility", "gameCli.notCompletedYet"];
     private const string RunLimitOwner = "life-run-limit";
     private const ushort SpaceKey = 0x20;
 
@@ -87,6 +91,7 @@ public sealed partial class LifeService
         var renew = Task.Run(() => RenewAsync(run, renewal.Token));
         Halt? halt = null;
         QueueTask? last = null;
+        var collectRefusals = new Dictionary<string, int>(StringComparer.Ordinal);
         try
         {
             while (true)
@@ -169,6 +174,7 @@ public sealed partial class LifeService
                 var finished = false;
                 string? slotFull = null;
                 var confirmRunLimit = false;
+                string? collectRefused = null;
                 lock (gate)
                 {
                     var result = Map(++task.RoundNumber, outcome);
@@ -260,6 +266,15 @@ public sealed partial class LifeService
                                 Changed();
                             }
                         }
+                        // 领取在出发前被游戏以“没有可领的”拒绝（不移动角色、不花费）：循环外重读加工队列再决定完成、重试还是暂停。
+                        else if (task.Kind == "collect" && outcome.Kind == TwCliLifeKind.Rejected && NothingCollectable.Contains(code))
+                        {
+                            collectRefused = code;
+                            task.LastCode = code;
+                            task.State = LifeTaskState.Pending;
+                            run.Current = null;
+                            Changed();
+                        }
                         else halt = new(task, code, outcome.BlockedKind ?? outcome.Message, interrupted || outcome.Kind == TwCliLifeKind.Failed);
                     }
                 }
@@ -271,6 +286,28 @@ public sealed partial class LifeService
                 }
                 if (halt is { Code: "life.fishingStarted" }) { await life.StopActionAsync(lease.Proof, CancellationToken.None).ConfigureAwait(false); break; }
                 if (halt is not null) break;
+                if (collectRefused is not null)
+                {
+                    // 重读后该设施已没有已完成的加工（例如已在游戏里领过）：与轮到时没有可领的相同，记为完成并注明，不暂停。
+                    // 仍列着已完成的加工：领取赶在游戏把这项计入可领之前发出，隔一会儿重试，重试用完仍被拒绝时按游戏的原因暂停。
+                    await ReReadAsync("works", CancellationToken.None).ConfigureAwait(false);
+                    lock (gate)
+                    {
+                        if (worksStatus.State.KnownValue == LifeReadState.Loaded && WorkToCollect(task.Facility!) is null)
+                        {
+                            task.LastCode = "life.nothingToCollect";
+                            task.Done = task.Count;
+                            Finish(task, LifeTaskState.Completed);
+                            lastAction = Describe(task, LifeActionPhase.Completed);
+                            Changed();
+                            continue;
+                        }
+                    }
+                    var refusals = collectRefusals[task.Id] = collectRefusals.GetValueOrDefault(task.Id) + 1;
+                    if (refusals > CollectRetries) { halt = new(task, collectRefused, outcome.Message, false); break; }
+                    await SleepAsync(run, CollectRetryDelay, ct).ConfigureAwait(false);
+                    continue;
+                }
                 if (slotFull is not null)
                 {
                     // 读一次加工队列：拒绝时该设施的项目数就是槽位数。
@@ -458,7 +495,8 @@ public sealed partial class LifeService
     // ───────────────────────── 加工槽位已满时等待 ─────────────────────────
 
     /// <summary>
-    /// 标出等待槽位的加工（设施已知且槽位已满）；自动领取开启时，等待中的设施有已完成的加工就在该任务前插入一项领取（已有待执行的同设施领取时不重复）。
+    /// 标出等待槽位的加工（设施已知且槽位已满）；自动领取开启时，等待中的设施的加工全部完成后在该任务前插入一项领取，一次领走全部
+    /// （已有待执行的同设施领取时不重复）。
     /// 调用方持有 gate。
     /// </summary>
     private void MarkWaiting(Runner run, (OpenEnum<LifeClientState> State, string? Reason, LifeClientTables? Tables) tables)
@@ -471,7 +509,7 @@ public sealed partial class LifeService
             if (task.Kind == "alter" && task.Facility is null && LifeClassifier.Alter(tables.State, tables.Reason, tables.Tables, task.Target).Group is { } place)
             { task.Facility = place; changed = true; }
             var waiting = task.Kind == "alter" && task.Facility is { } facility && Full(facility);
-            if (waiting && run.AutoCollect && WorkToCollect(task.Facility!) is not null &&
+            if (waiting && run.AutoCollect && AllWorksDone(task.Facility!) &&
                 !active.Any(x => x.Kind == "collect" && !x.Immediate && x.Facility == task.Facility && x.State is LifeTaskState.Pending or LifeTaskState.Running))
             {
                 active.Insert(active.IndexOf(task), Create("collect", null, task.Facility, 1, null, immediate: false));

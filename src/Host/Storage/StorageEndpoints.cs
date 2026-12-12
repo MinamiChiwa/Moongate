@@ -1,4 +1,5 @@
 using MabiTool.Contracts;
+using MabiTool.Host.Game;
 using MabiTool.Infrastructure;
 using MabiTool.ModuleSdk;
 
@@ -117,7 +118,7 @@ internal static class StorageEndpoints
     }
 }
 
-internal sealed class StorageRetentionLifetime(StorageControlStore store, ActivityBarrier barrier,
+internal sealed class StorageRetentionLifetime(StorageControlStore store, ActivityBarrier barrier, GameObservationService observation,
     TimeProvider clock, ILogger<StorageRetentionLifetime> logger) : BackgroundService
 {
     public override async Task StartAsync(CancellationToken ct)
@@ -129,7 +130,9 @@ internal sealed class StorageRetentionLifetime(StorageControlStore store, Activi
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5), clock);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
-            if (barrier.Snapshot() is { MaintenanceOwner: not null } or { Activities.Count: > 0 }) continue;
+            // 清理在数据维护中执行，维护会停下常驻抓包（随之结束战斗与库存观测）：常驻抓包运行时本周期不清理，
+            // 等抓包停止后的周期再做；战斗记录在每场结束时已按历史预算自行回收。
+            if (barrier.Snapshot() is { MaintenanceOwner: not null } or { Activities.Count: > 0 } || observation.Resident) continue;
             try
             {
                 if (!await store.CleanupNeededAsync(stoppingToken)) continue;

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 MinamiChiwa（南千和）; MIT.
+using System.Buffers;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -19,6 +20,8 @@ public sealed partial class InventoryHistoryStore : IInventoryReadModel
     private readonly TimeProvider clock;
     private readonly string epoch;
     private readonly SemaphoreSlim mutation = new(1, 1);
+    // 整份库存文档（实机约 5 MiB）的序列化缓冲：只在持有 mutation 时使用，写入返回后才复用；容量保留，每次保存不再新建大数组。
+    private readonly ArrayBufferWriter<byte> document = new();
     private byte[] cursorKey = RandomNumberGenerator.GetBytes(32);
     private InventorySavedState state;
     private InventoryCatalogSnapshot? catalog;
@@ -152,14 +155,19 @@ public sealed partial class InventoryHistoryStore : IInventoryReadModel
     private async Task SaveStateAsync(InventorySavedState previous, InventorySavedState next, InventorySnapshotChanged changed, CancellationToken ct,
         Action<DatabaseTransaction>? extra = null)
     {
-        var json = JsonSerializer.Serialize(next, ContractJson.Options);
-        if (Encoding.UTF8.GetByteCount(json) > 64 * 1024 * 1024) throw new OperationException("resource.capacityExceeded", "库存历史超过 64 MiB");
+        // 整份库存（实机约 5 MiB）每次变化都写（生活自动加工时约每 1–2 秒一次）：序列化进复用的 UTF-8 缓冲，
+        // 直接绑定为文本写入，不经过 UTF-16 字符串、不复制成新数组。存储内容与类型（TEXT）不变。
+        document.ResetWrittenCount();
+        using (var writer = new Utf8JsonWriter(document, new JsonWriterOptions { Encoder = ContractJson.Options.Encoder, Indented = ContractJson.Options.WriteIndented }))
+            JsonSerializer.Serialize(writer, next, ContractJson.Options);
+        if (document.WrittenCount > 64 * 1024 * 1024) throw new OperationException("resource.capacityExceeded", "库存历史超过 64 MiB");
         var eventData=JsonSerializer.SerializeToElement(changed,ContractJson.Options);
         await database.WriteAsync(tx =>
         {
             var revision = tx.Scalar("SELECT revision FROM inventory_state WHERE id=1") as string ?? "0";
             if (revision != previous.Revision.ToString()) throw new OperationException("inventory.planStale", "库存修订已经变化");
-            tx.Execute("INSERT INTO inventory_state VALUES(1,$r,$d) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,document=excluded.document", ("$r", next.Revision.ToString()), ("$d", json));
+            tx.ExecuteDocument("INSERT INTO inventory_state VALUES(1,$r,$d) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,document=excluded.document",
+                "$d", document.WrittenSpan, ("$r", next.Revision.ToString()));
             extra?.Invoke(tx);
             SqliteStore.AppendEvent(tx, new(Guid.NewGuid().ToString("N"), "inventory", "inventory", next.Revision, "inventory.snapshot.changed",
                 eventData)); return true;

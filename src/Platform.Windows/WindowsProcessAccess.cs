@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using System.Text;
 
 namespace MabiTool.Platform.Windows;
 
@@ -23,8 +22,13 @@ public static class WindowsProcessAccess
     {
         using var process = OpenProcess(QueryLimitedInformation, false, processId);
         if (process.IsInvalid) return null;
-        var path = new StringBuilder(32768); var length = path.Capacity;
-        return QueryFullProcessImageName(process, 0, path, ref length) ? path.ToString(0, length) : null;
+        // 常见路径远短于 1024 字符；缓冲不够（ERROR_INSUFFICIENT_BUFFER）时加倍，至多到系统路径上限 32768。
+        for (var capacity = 1024; ; capacity *= 2)
+        {
+            var path = new char[capacity]; var length = capacity;
+            if (QueryFullProcessImageName(process, 0, path, ref length)) return new string(path, 0, length);
+            if (Marshal.GetLastPInvokeError() != 122 || capacity >= 32768) return null;
+        }
     }
 
     /// <summary>高完整性级别（管理员）的 RID。</summary>
@@ -86,7 +90,7 @@ public static class WindowsProcessAccess
     [DllImport("kernel32.dll")] private static extern nint GetCurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool CloseHandle(nint handle);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageName(ProcessHandle process, uint flags, StringBuilder name, ref int length);
+    [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageName(ProcessHandle process, uint flags, [Out] char[] name, ref int length);
     [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool OpenProcessToken(nint process, uint access, out nint token);
     [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetTokenInformation(nint token, int kind, nint buffer, int length, out int returned);
     [DllImport("advapi32.dll")] private static extern nint GetSidSubAuthorityCount(nint sid);

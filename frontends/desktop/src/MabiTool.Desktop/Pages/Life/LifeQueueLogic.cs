@@ -94,11 +94,35 @@ public static class LifeQueueLogic
         return lines;
     }
 
+    /// <summary>
+    /// 确认框顶部醒目的花费提醒：开始或继续时为整队上限，加入任务时为这项并入的花费；有任务的花费没有写在目录里时注明以游戏返回为准，
+    /// 不花费精靈之翼（只有领取）时为空。
+    /// </summary>
+    public static string? StartCostNotice(LifeSnapshot snapshot) =>
+        CostNotice(snapshot, Ceiling(snapshot), Pending(snapshot).Any(task => task.Kind != "collect" && Info(snapshot, task.Kind)?.CostAmount is null));
+
+    /// <inheritdoc cref="StartCostNotice"/>
+    public static string? AddCostNotice(LifeSnapshot snapshot, string kind, int count) =>
+        kind == "collect" ? null
+            : Info(snapshot, kind)?.CostAmount is { } each ? CostNotice(snapshot, AddCalls(kind, count) * (long)each, false) : CostNotice(snapshot, 0, true);
+
+    private static string? CostNotice(LifeSnapshot snapshot, long total, bool unknown)
+    {
+        var currency = Currency(snapshot);
+        if (total > 0)
+            return unknown
+                ? Pick($"将消耗{currency}：至多 {total}，另有任务的花费以游戏返回为准", $"將消耗{currency}：至多 {total}，另有任務的花費以遊戲回傳為準")
+                : Pick($"将消耗{currency}：至多 {total}", $"將消耗{currency}：至多 {total}");
+        return unknown ? Pick($"将消耗{currency}，数量以游戏返回为准", $"將消耗{currency}，數量以遊戲回傳為準") : null;
+    }
+
+    private static int AddCalls(string kind, int count) => kind switch { "collect" => 1, "craft" => CraftCalls(count), "gather" => GatherCalls(count), _ => count };
+
     /// <summary>队列运行中加入任务时的确认文字（这项任务的花费并入已确认的上限）。</summary>
     public static IReadOnlyList<string> AddLines(LifeSnapshot snapshot, string kind, string title, int count)
     {
         var info = Info(snapshot, kind);
-        var calls = kind switch { "collect" => 1, "craft" => CraftCalls(count), "gather" => GatherCalls(count), _ => count };
+        var calls = AddCalls(kind, count);
         var lines = new List<string> { KindName(kind) + "：" + title };
         if (kind == "collect") lines.Add(Pick("领取没有精靈之翼花费。", "領取沒有精靈之翼花費。"));
         else if (kind == "gather" && info?.CostAmount is { } each)

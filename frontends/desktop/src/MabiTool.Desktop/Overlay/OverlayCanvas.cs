@@ -5,7 +5,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Styling;
 using Avalonia.VisualTree;
 using MabiTool.Desktop.Backend;
 using MabiTool.Desktop.Modules;
@@ -14,7 +13,8 @@ namespace MabiTool.Desktop.Overlay;
 
 /// <summary>
 /// 游戏浮窗里按版面摆放元件的画布，每块显示器的浮窗一个。
-/// 每个元件的右上角有一把锁：已上锁的元件只有锁图标与关闭按钮接收鼠标；已解锁的元件可以直接拖动、拖右下角把手改变尺寸、
+/// 每个元件的右上角有一把锁：已上锁的元件只有锁图标、关闭按钮与内容里的操作按钮（标 overlayactions，见 <see cref="HitAreas"/>）接收鼠标；
+/// 已解锁的元件可以直接拖动、拖右下角把手改变尺寸、
 /// 按锁左侧的“－／＋”缩放、按“－／＋”左侧的背景与内容两个不透明度按钮分别调整底板与内容的不透明度，元件内的控件也接收输入。
 /// 锁、关闭按钮、不透明度按钮、“－／＋”与尺寸手柄只在光标位于元件上时显示（<see cref="HoverAt"/>，由浮窗按光标位置调用），
 /// 不论元件是否上锁；隐藏的锁仍在原处接收鼠标，光标移到元件上即显示，可以解锁。
@@ -134,13 +134,6 @@ public sealed class OverlayCanvas : Panel
     public OverlayCanvas()
     {
         ClipToBounds = true;
-        // 共用的按钮行为：元件上锁（游戏浮窗上鼠标穿透）时，内容里标了 overlayactions 的操作区整块隐藏，不显示成可以点的样子。
-        // 内建与扩展元件都按这个类名标出自己的操作按钮行；编辑状态下不上这个类。
-        Styles.Add(new Style(selector => selector.OfType<Border>().Class("overlayframe").Class("locked")
-            .Descendant().Class("overlayactions"))
-        {
-            Setters = { new Setter(IsVisibleProperty, false) }
-        });
         banner = BuildBanner();
     }
 
@@ -351,7 +344,7 @@ public sealed class OverlayCanvas : Panel
     public Size? MinimumSizeOf(string widgetId) => Find(widgetId)?.MinimumSize;
 
     /// <summary>
-    /// 各元件的外框、上锁时仍接收鼠标的矩形（锁图标与它右侧的关闭按钮）、“－／＋”矩形与锁状态；
+    /// 各元件的外框、上锁时仍接收鼠标的矩形（锁图标与它右侧的关闭按钮，以及内容里显示中的操作按钮）、“－／＋”矩形与锁状态；
     /// 因展示主题缺失或在浮窗上关闭而隐藏的元件标为不可见。编辑状态下元件都按解锁计（整块接收鼠标），另加编辑提示条。
     /// </summary>
     public IReadOnlyList<WidgetHitArea> HitAreas
@@ -362,7 +355,8 @@ public sealed class OverlayCanvas : Panel
             var areas = slots
                 .Select(slot => new WidgetHitArea(slot.Frame.Bounds,
                     slot.Close.IsVisible ? slot.Lock.Bounds.Union(slot.Close.Bounds) : slot.Lock.Bounds, slot.Placement.Locked && !editing,
-                    slot.Frame.IsVisible, slot.Zoom.IsVisible ? slot.View is { IsVisible: true } view ? slot.Zoom.Bounds.Union(view.Bounds) : slot.Zoom.Bounds : default))
+                    slot.Frame.IsVisible, slot.Zoom.IsVisible ? slot.View is { IsVisible: true } view ? slot.Zoom.Bounds.Union(view.Bounds) : slot.Zoom.Bounds : default,
+                    slot.Placement.Locked && !editing && slot.Frame.IsVisible ? ActionsOf(slot) : null))
                 .ToList();
             if (banner.IsVisible) areas.Add(new WidgetHitArea(banner.Bounds, default, false, true));
             return areas;
@@ -370,6 +364,37 @@ public sealed class OverlayCanvas : Panel
     }
 
     private Slot? Find(string widgetId) => slots.FirstOrDefault(slot => slot.Placement.WidgetId == widgetId);
+
+    /// <summary>
+    /// 元件内容里标了 overlayactions 的操作区中显示着的各项（按钮行里的按钮、候选与槽位按钮、外框内打开的菜单与确认）在画布上的矩形，
+    /// 按外框与可滚动列表的裁剪截掉看不到的部分；不可见的子树不进入。上锁时这些矩形与锁图标一起接收鼠标，其余内容照常穿透。
+    /// 内建与扩展元件都按这个类名标出自己的操作区。
+    /// </summary>
+    private List<Rect>? ActionsOf(Slot slot)
+    {
+        List<Rect>? rects = null;
+        // 每次排版后都会重算（浮窗倒计时期间约每 200 ms 一次）：没有子项的视觉元素直接跳过，只对有子项的裁剪祖先求变换。
+        void Walk(Visual visual, Rect clip)
+        {
+            var children = visual.GetVisualChildren();
+            if (!visual.IsVisible || children is IReadOnlyCollection<Visual> { Count: 0 }) return;
+            if (visual.ClipToBounds && CanvasRect(visual) is { } own) clip = clip.Intersect(own);
+            if (clip.Width <= 0 || clip.Height <= 0) return;
+            if (visual.Classes.Contains("overlayactions"))
+            {
+                foreach (var child in children)
+                    if (child.IsVisible && CanvasRect(child) is { } rect && rect.Intersect(clip) is { Width: > 0, Height: > 0 } shown)
+                        (rects ??= []).Add(shown);
+                return;
+            }
+            foreach (var child in children) Walk(child, clip);
+        }
+        if (CanvasRect(slot.Skin) is { } frame) Walk(slot.Skin, frame);
+        return rects;
+    }
+
+    private Rect? CanvasRect(Visual visual) =>
+        visual.TransformToVisual(this) is { } transform ? new Rect(visual.Bounds.Size).TransformToAABB(transform) : null;
 
     // 离开视觉树时释放元件（元件模型退订后端），但记住版面来源；重新挂上时重建。
     private (OverlayLayoutStore Store, ModuleCatalog Catalog, IDesktopBackend Backend)? suspended;
@@ -554,6 +579,7 @@ public sealed class OverlayCanvas : Panel
         foreach (var slot in slots)
         {
             slot.Frame.PointerPressed -= OnFramePressed;
+            slot.Frame.RemoveHandler(PointerPressedEvent, OnLockedFramePressed);
             slot.Frame.PointerMoved -= OnPointerMovedWhileDragging;
             slot.Frame.PointerMoved -= OnFrameHover;
             slot.Frame.PointerExited -= OnFrameLeft;
@@ -696,6 +722,7 @@ public sealed class OverlayCanvas : Panel
             // 依赖的展示主题缺失时元件在游戏浮窗里隐藏；状态随后端刷新变化。
             if (model is not null) model.PropertyChanged += (_, _) => UpdateStates();
             frame.PointerPressed += OnFramePressed;
+            frame.AddHandler(PointerPressedEvent, OnLockedFramePressed, RoutingStrategies.Tunnel);
             frame.PointerMoved += OnPointerMovedWhileDragging;
             frame.PointerMoved += OnFrameHover;
             frame.PointerExited += OnFrameLeft;
@@ -875,11 +902,10 @@ public sealed class OverlayCanvas : Panel
             var locked = slot.Placement.Locked;
             var movable = editing || !locked;
             slot.Outline.IsVisible = editing;
-            // 上锁时内容里的操作区（overlayactions）隐藏；编辑状态下不隐藏，但内容整块不接收输入，按哪里都是拖动。
-            slot.Skin.Classes.Set("locked", locked && !editing);
+            // 上锁时外框照常接收指针事件，内容里的操作区（overlayactions）可以点，按下不开始拖动；按钮之外的内容由窗口的穿透切换让鼠标落到下层。
+            // 编辑状态下内容整块不接收输入，按哪里都是拖动。
             if (slot.Skin.Child is { } content) content.IsHitTestVisible = !editing;
             if (!editing) ShowFrameTip(slot.Frame, null);
-            slot.Frame.IsHitTestVisible = movable;
             slot.LockFace.Classes.Set("open", !locked);
             slot.Lock.IsVisible = visible;
             slot.Close.IsVisible = visible;
@@ -1004,6 +1030,18 @@ public sealed class OverlayCanvas : Panel
         if (slots.FirstOrDefault(item => item.Frame == sender) is not { } slot) return;
         if (!IsEditing && (slot.Placement.Locked || InScrollableList(e.Source as Visual, slot.Frame))) return;
         BeginManipulation(slot, false, e, slot.Frame);
+    }
+
+    /// <summary>
+    /// 上锁的元件只有操作区（overlayactions）里的控件接收按下。按钮之外的内容平时由窗口穿透让鼠标落到下层；
+    /// 光标刚从按钮移开、穿透还没切换（33 ms 取样）时按下的，同样不交给内容里的其他控件或收藏排序。
+    /// </summary>
+    private void OnLockedFramePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (IsEditing || sender is not Visual frame || slots.FirstOrDefault(item => item.Frame == frame) is not { Placement.Locked: true }) return;
+        for (var visual = e.Source as Visual; visual is not null && visual != frame; visual = visual.GetVisualParent())
+            if (visual.Classes.Contains("overlayactions")) return;
+        e.Handled = true;
     }
 
     /// <summary>

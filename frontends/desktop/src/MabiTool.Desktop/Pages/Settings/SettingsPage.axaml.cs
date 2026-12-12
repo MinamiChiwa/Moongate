@@ -5,8 +5,14 @@ using Avalonia.Interactivity;
 
 namespace MabiTool.Desktop.Pages.Settings;
 
-public sealed partial class SettingsPage : UserControl
+public sealed partial class SettingsPage : UserControl, MabiTool.Desktop.Infrastructure.IReleasablePageView
 {
+    /// <summary>外框保留模型、释放界面前：解除本界面对模型的订阅与交给模型的回调。</summary>
+    public void ReleaseView()
+    {
+        if (DataContext is SettingsPageModel model && model.OpenStorageFolder?.Target == this) model.OpenStorageFolder = null;
+    }
+
     private TopLevel? host;
 
     public SettingsPage() => InitializeComponent();

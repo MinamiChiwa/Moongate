@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Data.Sqlite;
+using SQLitePCL;
 
 namespace MabiTool.Infrastructure;
 
@@ -94,6 +95,38 @@ public sealed class DatabaseTransaction
         finally { if (Timing is { } timing) timing.SqlExecuteTicks += Stopwatch.GetTimestamp() - executionStarted; }
         Check();
         return result is DBNull ? null : result;
+    }
+
+    /// <summary>
+    /// 执行一条整份写入大文档的语句：<paramref name="document"/> 是 UTF-8 文本，直接从给定内存绑定为 TEXT（由 SQLite 复制），
+    /// 不先复制成托管数组；其余参数为文本。每次变化都整份写入的大文档用它，调用方可复用同一块缓冲，不在大对象堆上留下短命数组。
+    /// </summary>
+    public int ExecuteDocument(string sql, string documentName, ReadOnlySpan<byte> document, params (string Name, string Value)[] parameters)
+    {
+        Check();
+        var preparationStarted = Timing is null ? 0 : Stopwatch.GetTimestamp();
+        var db = connection.Handle ?? throw new InvalidOperationException("数据库连接没有打开");
+        var rc = raw.sqlite3_prepare_v2(db, sql, out var statement);
+        using (statement)
+        {
+            if (rc != raw.SQLITE_OK) SqliteException.ThrowExceptionForRC(rc, db);
+            Bind(statement, documentName, raw.sqlite3_bind_text(statement, Index(statement, documentName), document), db);
+            foreach (var (name, value) in parameters) Bind(statement, name, raw.sqlite3_bind_text(statement, Index(statement, name), value), db);
+            var executionStarted = Stopwatch.GetTimestamp();
+            if (Timing is { } prepared) { prepared.SqlPrepareTicks += executionStarted - preparationStarted; prepared.SqlCommands++; }
+            try { rc = raw.sqlite3_step(statement); }
+            finally { if (Timing is { } timing) timing.SqlExecuteTicks += Stopwatch.GetTimestamp() - executionStarted; }
+            if (rc != raw.SQLITE_DONE) SqliteException.ThrowExceptionForRC(rc, db);
+        }
+        Check();
+        return raw.sqlite3_changes(db);
+
+        static int Index(sqlite3_stmt statement, string name) =>
+            raw.sqlite3_bind_parameter_index(statement, name) is > 0 and var index ? index : throw new ArgumentException($"语句没有参数 {name}", nameof(name));
+        static void Bind(sqlite3_stmt statement, string name, int result, sqlite3 db)
+        {
+            if (result != raw.SQLITE_OK) SqliteException.ThrowExceptionForRC(result, db);
+        }
     }
 
     internal void End() => active = false;

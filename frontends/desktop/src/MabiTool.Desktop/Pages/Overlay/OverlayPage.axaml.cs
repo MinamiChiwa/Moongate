@@ -8,8 +8,15 @@ using MabiTool.Desktop.Overlay;
 
 namespace MabiTool.Desktop.Pages.Overlay;
 
-public sealed partial class OverlayPage : UserControl
+public sealed partial class OverlayPage : UserControl, MabiTool.Desktop.Infrastructure.IReleasablePageView
 {
+    /// <summary>外框保留模型、释放界面前：解除本界面对模型的订阅与交给模型的回调。</summary>
+    public void ReleaseView()
+    {
+        if (watched is not null) watched.PropertyChanged -= OnModelChanged;
+        watched = null;
+    }
+
     private OverlayPageModel? watched;
     private Screens? screens;
     // 选色浮层在第一次点色块时才建立，放在页面根容器里。

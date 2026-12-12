@@ -5,8 +5,17 @@ using MabiTool.Desktop.Localization;
 
 namespace MabiTool.Desktop.Pages.Modules;
 
-public sealed partial class ModulesPage : UserControl
+public sealed partial class ModulesPage : UserControl, MabiTool.Desktop.Infrastructure.IReleasablePageView
 {
+    /// <summary>外框保留模型、释放界面前：解除本界面对模型的订阅与交给模型的回调。</summary>
+    public void ReleaseView()
+    {
+        if (DataContext is not ModulesPageModel model) return;
+        if (model.PickFolder?.Target == this) model.PickFolder = null;
+        if (model.PickPackage?.Target == this) model.PickPackage = null;
+        if (model.OpenFolder?.Target == this) model.OpenFolder = null;
+    }
+
     public ModulesPage() => InitializeComponent();
 
     // 素材包目录与扩展包文件用系统的选择框选取；扩展文件夹用系统文件管理器打开。

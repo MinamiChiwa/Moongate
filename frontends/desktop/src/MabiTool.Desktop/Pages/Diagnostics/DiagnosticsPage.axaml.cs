@@ -10,8 +10,20 @@ using MabiTool.Desktop.Infrastructure;
 
 namespace MabiTool.Desktop.Pages.Diagnostics;
 
-public sealed partial class DiagnosticsPage : UserControl
+public sealed partial class DiagnosticsPage : UserControl, MabiTool.Desktop.Infrastructure.IReleasablePageView
 {
+    /// <summary>外框保留模型、释放界面前：解除本界面对模型的订阅与交给模型的回调。</summary>
+    public void ReleaseView()
+    {
+        if (watched is { } model)
+        {
+            if (model.Runtime.ClipboardWriter?.Target == this) model.Runtime.ClipboardWriter = null;
+            if (model.Export.FileSaver?.Target == this) model.Export.FileSaver = null;
+            if (model.Startup.FileSaver?.Target == this) model.Startup.FileSaver = null;
+        }
+        Detach();
+    }
+
     private DiagnosticsPageModel? watched;
 
     public DiagnosticsPage()

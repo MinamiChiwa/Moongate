@@ -134,6 +134,19 @@ public sealed class GameConnectorServiceTests
     }
 
     [Fact]
+    public async Task UnreadablePreferencesMakeTheConnectorUnavailableAndTheNextRefreshRecovers()
+    {
+        using var rig = new Rig();
+        using (File.Open(Path.Combine(rig.Prefs, "BaseMMPlayerPrefs.txt"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var locked = await rig.Service.RefreshAsync(true);
+            Assert.Equal((GameConnectorStatus.Unavailable, "gameCli.preferencesUnreadable"), (locked.Status.KnownValue, locked.Reason));
+        }
+        var released = await rig.Service.RefreshAsync(true);
+        Assert.Equal((GameConnectorStatus.Disabled, "gameCli.disabled"), (released.Status.KnownValue, released.Reason));
+    }
+
+    [Fact]
     public async Task ConnectedStateAndCapabilitiesFollowStatusAndTheCatalogAndExpiryIsReported()
     {
         using var rig = new Rig();

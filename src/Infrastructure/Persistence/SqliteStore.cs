@@ -481,6 +481,14 @@ public sealed partial class SqliteStore : IAsyncDisposable
 
     public static bool AppendEvent(DatabaseTransaction tx, StateEvent state) => AppendPreparedEvent(tx, PrepareEvent(state));
 
+    /// <summary>
+    /// 删除 <paramref name="resourceTypes"/> 里资源编号已不在 <paramref name="existingIds"/>（只返回非空编号一列的查询）结果中的状态投影。
+    /// 模块删除资源本体时用它回收投影：投影快照与无游标订阅有资源数预算，已删除资源的投影留着会让订阅超出预算而失败。
+    /// </summary>
+    public static int RemoveOrphanProjections(DatabaseTransaction tx, IReadOnlyList<string> resourceTypes, string existingIds) =>
+        tx.Execute("DELETE FROM core_state_projection WHERE resource_type IN (SELECT value FROM json_each($types)) AND resource_id NOT IN (" + existingIds + ")",
+            ("$types", JsonSerializer.Serialize(resourceTypes)));
+
     internal static bool AppendPreparedEvent(DatabaseTransaction tx, PreparedStateEvent encoded)
     {
         var state = encoded.State; var payload = encoded.Payload; var content = encoded.Content;

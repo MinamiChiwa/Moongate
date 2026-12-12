@@ -68,7 +68,7 @@ docs/                   用户与开发文档
 
 | 工具 | 版本 | 用途 |
 |---|---|---|
-| .NET SDK | `global.json` 固定的 10.0.404 | 构建全部 .NET 项目 |
+| .NET SDK | `global.json` 固定的 10.0.405 | 构建全部 .NET 项目 |
 | PowerShell | 7 | 构建与打包脚本 |
 | Python | 3.12 | 染色引擎、仓库脚本与 Python 测试 |
 | Node.js | 24 | TypeScript 契约测试与前端示例 |
@@ -179,7 +179,7 @@ pwsh -NoProfile -File .\scripts\build\publish-backend.ps1 -Version 0.1.0 -Channe
 
 `-Channel` 省略时为 `preview`（预览渠道）：包名、`Moongate.exe` 的产品版本与前端版本都带 `-preview`，设置页版本后标注“预览版”；预览渠道的应用内更新会同时收到预发布与正式发行，正式渠道只收到正式发行。
 
-- 需要与 `-RuntimeVersion`（默认 10.0.15）一致的本机 .NET 与 ASP.NET Core 运行时，打包时复制进包内。
+- 需要与 `-RuntimeVersion`（默认 10.0.16）一致的本机 .NET 与 ASP.NET Core 运行时，打包时复制进包内。
 - 先在 `artifacts/packages/<ReleaseId>/` 生成目录包，再由 `scripts/build/package-archive.ps1` 打成 `artifacts/packages/Moongate-v<版本>-Windows-x64.zip` 与同名 `.sha256`（preview 渠道为 `Moongate-v<版本>-preview-Windows-x64.zip`）。
 - ZIP 解压后是单个 `Moongate` 文件夹：`Moongate.exe`（入口，源码在 `src/PortableLauncher`）、`components\`（各组件与随包运行时）、`licenses\`（第三方声明与 SPDX 清单）；首次运行生成 `userdata\`，保存全部数据、设置与版面。`components\core\launch-backend.cmd -Wait` 只启动后端并显示输出，用于排查启动失败。
 - `components\release.json` 是发行身份：版本、渠道、检查更新的仓库、入口与各组件的树哈希；宿主据此得知自己的版本，应用内更新用它核对下载包。

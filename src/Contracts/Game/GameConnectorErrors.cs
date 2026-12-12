@@ -10,6 +10,7 @@ public static class GameConnectorErrors
         new("gameCli.noBackup", 409, false), new("gameCli.alreadyEnabled", 409, false), new("gameCli.notEnabled", 409, false),
         new("gameCli.riskNotAcknowledged", 409, false), new("gameCli.preferencesMissing", 422, false),
         new("gameCli.preferencesInvalid", 422, false), new("gameCli.preferencesChanged", 409, true),
+        new("gameCli.preferencesUnreadable", 503, true),
         new("gameCli.verifyFailed", 503, false), new("gameCli.writeFailed", 503, true),
         new("room.instrumentNotOwned", 409, false), new("room.instrumentAmbiguous", 409, false), new("room.instrumentChangeFailed", 409, false)
     ]);

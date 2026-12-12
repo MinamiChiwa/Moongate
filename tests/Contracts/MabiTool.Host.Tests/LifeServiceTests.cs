@@ -697,6 +697,58 @@ public sealed class LifeServiceTests
     }
 
     [Fact]
+    public async Task ACollectTheGameRefusesIsRetriedWhileTheWorkIsListedAndCompletedOnceItIsGone()
+    {
+        // 领取被游戏以 no_completed_work 拒绝、重读后仍列着已完成的加工：隔一会儿重发，成功后队列空闲，不暂停。
+        // 被拒绝后重读的加工队列里已没有该设施已完成的加工：记为完成并注明，不再重发。
+        var delay = LifeService.CollectRetryDelay;
+        LifeService.CollectRetryDelay = TimeSpan.FromMilliseconds(20);
+        try
+        {
+            const string refused = "{\"status\":\"rejected\",\"body\":{\"error\":\"no_completed_work\",\"message\":\"m\"}}";
+            using var rig = new Rig([.. Reads, .. Executes]) { Tables = FixtureTables() };
+            rig.Cli.Defaults["get_altering_works"] = Works;
+            await rig.Life.RefreshAsync(new("works"));
+            await rig.AddAsync("collect", null, facility: "皮革加工設備");
+            Enqueue(rig, "complete_altering_work", refused, "{\"collected\":1,\"rewards\":[],\"criticalRewards\":[],\"message\":\"ok\"}");
+            await rig.RunQueueAsync(0);
+            var retried = (await rig.IdleAsync()).Tasks!;
+            Assert.Equal((LifeQueueState.Idle, (string?)null), (retried.State.KnownValue, retried.PauseCode));
+            Assert.Equal(["complete_altering_work", "complete_altering_work"], rig.Cli.Executed.Select(x => x.Command));
+            Assert.Equal((LifeTaskState.Completed, (string?)null), (retried.Tasks.Single().State.KnownValue, retried.Tasks.Single().LastCode));
+
+            // 加工队列里仍记着金屬加工設備的成品，游戏里却已领走。
+            rig.Cli.Defaults["get_altering_works"] = "{\"completedCount\":0,\"works\":[]}";
+            await rig.AddAsync("collect", null, facility: "金屬加工設備");
+            Enqueue(rig, "complete_altering_work", refused);
+            await rig.RunQueueAsync(0);
+            var gone = (await rig.IdleAsync()).Tasks!;
+            Assert.Equal((LifeQueueState.Idle, (string?)null), (gone.State.KnownValue, gone.PauseCode));
+            Assert.Equal(3, rig.Cli.Executed.Length);
+            var metal = gone.Tasks.Single(x => x.Facility == "金屬加工設備");
+            Assert.Equal((LifeTaskState.Completed, "life.nothingToCollect"), (metal.State.KnownValue, metal.LastCode));
+        }
+        finally { LifeService.CollectRetryDelay = delay; }
+    }
+
+    [Fact]
+    public async Task ACollectUsesACompletedNameWithNoUnfinishedWorkOfTheSameName()
+    {
+        // 皮革+ 另有一项仍在加工：发出皮革+ 会被游戏以 not_completed_yet 拒绝，领取改用同设施已完成的皮革。
+        using var rig = new Rig([.. Reads, .. Executes]) { Tables = FixtureTables() };
+        rig.Cli.Defaults["get_altering_works"] = "{\"completedCount\":2,\"works\":[" +
+            "{\"DisplayName\":\"皮革+\",\"FacilityName\":\"皮革加工設備\",\"State\":\"Completed\",\"IsCompleted\":true,\"RemainingSeconds\":0}," +
+            "{\"DisplayName\":\"皮革+\",\"FacilityName\":\"皮革加工設備\",\"State\":\"InProgress\",\"IsCompleted\":false,\"RemainingSeconds\":60}," +
+            "{\"DisplayName\":\"皮革\",\"FacilityName\":\"皮革加工設備\",\"State\":\"Completed\",\"IsCompleted\":true,\"RemainingSeconds\":0}]}";
+        await rig.Life.RefreshAsync(new("works"));
+        await rig.AddAsync("collect", null, facility: "皮革加工設備");
+        Enqueue(rig, "complete_altering_work", "{\"collected\":2,\"rewards\":[],\"criticalRewards\":[],\"message\":\"ok\"}");
+        await rig.RunQueueAsync(0);
+        await rig.IdleAsync();
+        Assert.Equal("{\"displayName\":\"皮革\"}", rig.Cli.Executed.Single().Body);
+    }
+
+    [Fact]
     public async Task GatheringCountsItemsGainedBeforeARejectionAndPausesWhenACallGainsNothing()
     {
         // 超重拒绝时已采到的 4 个计入已采集数量，队列暂停；继续后一次“完成”却获得 0 个，不再继续调用，以 life.noProgress 暂停。
@@ -934,21 +986,22 @@ public sealed class LifeServiceTests
     private const string MedicineInProgress = "{\"DisplayName\":\"壯壯蘑菇粉末\",\"FacilityName\":\"藥品加工設備\",\"State\":\"InProgress\",\"IsCompleted\":false,\"RemainingSeconds\":600}";
 
     [Fact]
-    public async Task AFullFacilityWaitsWhileLaterTasksRunCollectsWhenAWorkIsDoneAndReleasesTheLockWhileOnlyWaiting()
+    public async Task AFullFacilityWaitsWhileLaterTasksRunCollectsWhenAllWorksAreDoneAndReleasesTheLockWhileOnlyWaiting()
     {
         using var rig = new Rig { Tables = FixtureTables() };
         await rig.ReadyAsync();
         rig.Cli.Defaults["get_alterable_items"] = "{\"items\":[{\"DisplayName\":\"壯壯蘑菇粉末\",\"Alterable\":true,\"ProducedPerWork\":5}]}";
         await rig.AddAsync("alter", "壯壯蘑菇粉末", 3);
         await rig.AddAsync("gather", "原木", 10);
-        // 第 2 项被 queue_full 拒绝时设施有 2 项（1 项已完成）：记下槽位数 2，插入领取；领取后排第 2 项，再次排满后先做采集，最后只剩等待。
+        // 第 2 项被 queue_full 拒绝时设施的 2 项都已完成：记下槽位数 2，插入领取一次领走；领取后排第 2 项，再次排满后先做采集，最后只剩等待。
+        // 等待时设施里 1 项已完成、1 项加工中：不领取，等全部完成。
+        const string medicineDone = "{\"DisplayName\":\"壯壯蘑菇粉末\",\"FacilityName\":\"藥品加工設備\",\"State\":\"Completed\",\"IsCompleted\":true,\"RemainingSeconds\":0}";
         Enqueue(rig, "execute_altering", Queued, "{\"status\":\"rejected\",\"body\":{\"error\":\"queue_full\",\"message\":\"m\"}}", Queued);
         Enqueue(rig, "get_altering_works",
             "{\"completedCount\":0,\"works\":[" + MedicineInProgress + "]}",
-            "{\"completedCount\":1,\"works\":[{\"DisplayName\":\"壯壯蘑菇粉末\",\"FacilityName\":\"藥品加工設備\",\"State\":\"Completed\",\"IsCompleted\":true,\"RemainingSeconds\":0}," + MedicineInProgress + "]}",
-            "{\"completedCount\":0,\"works\":[" + MedicineInProgress + "]}");
-        rig.Cli.Defaults["get_altering_works"] = "{\"completedCount\":0,\"works\":[" + MedicineInProgress + "," +
-            "{\"DisplayName\":\"壯壯蘑菇粉末\",\"FacilityName\":\"藥品加工設備\",\"State\":\"NotStarted\",\"IsCompleted\":false,\"RemainingSeconds\":600}]}";
+            "{\"completedCount\":2,\"works\":[" + medicineDone + "," + medicineDone + "]}",
+            "{\"completedCount\":0,\"works\":[]}");
+        rig.Cli.Defaults["get_altering_works"] = "{\"completedCount\":1,\"works\":[" + medicineDone + "," + MedicineInProgress + "]}";
         Enqueue(rig, "complete_altering_work", "{\"collected\":1,\"rewards\":[],\"criticalRewards\":[],\"message\":\"ok\"}");
         Enqueue(rig, "execute_gathering", Completed);
         await rig.RunQueueAsync(20);

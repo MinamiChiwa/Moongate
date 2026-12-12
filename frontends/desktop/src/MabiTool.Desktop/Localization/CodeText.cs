@@ -601,6 +601,7 @@ public static class CodeText
         ("gameCli.riskNotAcknowledged", "需要先确认风险", "需要先確認風險"),
         ("gameCli.preferencesMissing", "未找到台服设置，请先正常启动台服一次", "未找到台服設定，請先正常啟動台服一次"),
         ("gameCli.preferencesInvalid", "台服设置格式与已核对的版本不一致", "台服設定格式與已核對的版本不一致"),
+        ("gameCli.preferencesUnreadable", "读不到台服设置文件，稍后自动重试", "讀不到台服設定檔，稍後自動重試"),
         ("gameCli.preferencesChanged", "设置文件在写入前发生变化，请重试", "設定檔在寫入前發生變化，請重試"),
         ("gameCli.verifyFailed", "写入后校验失败", "寫入後校驗失敗"),
         ("gameCli.writeFailed", "写入失败", "寫入失敗"),

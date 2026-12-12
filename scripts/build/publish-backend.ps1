@@ -8,7 +8,7 @@
     [ValidateSet('stable', 'preview')]
     [string]$Channel = 'preview',
     [string]$OutputDirectory,
-    [string]$RuntimeVersion = '10.0.15',
+    [string]$RuntimeVersion = '10.0.16',
     [switch]$IncludeObservation,
     [switch]$IncludeColor,
     [string]$PythonExecutable = 'python',

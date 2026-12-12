@@ -13,7 +13,7 @@ DPS 统计 · 副本房间计时 · 背包与保管箱 · 生活自动化 · 乐
 [![技术栈](https://img.shields.io/badge/.NET%2010-Avalonia%2012-1971c2)](docs/development.md)
 [![许可](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-MIT-2f9e44)](LICENSE)
 
-**简体中文** · [繁體中文](README.zh-TW.md) · [下载](https://github.com/MinamiChiwa/Moongate/releases/latest) · [使用说明](docs/user-guide.md) · [更新说明](docs/release-notes-0.2.4.md) · [开发文档](docs/development.md)
+**简体中文** · [繁體中文](README.zh-TW.md) · [下载](https://github.com/MinamiChiwa/Moongate/releases/latest) · [使用说明](docs/user-guide.md) · [更新说明](docs/release-notes-0.2.5.md) · [开发文档](docs/development.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-dps-dark.webp">
@@ -23,7 +23,7 @@ DPS 统计 · 副本房间计时 · 背包与保管箱 · 生活自动化 · 乐
 
 </div>
 
-**Moongate 0.2.4（测试版）**把战斗统计、背包与保管箱、角色信息、交易所查价、生活（采集、加工、制作与专心钓鱼）、乐谱库与多人合奏、染色和游戏浮窗放进同一个 Windows 程序。它读取本机的游戏网络数据来识别角色、伤害、背包和演奏状态；开启“CLI 工具”后，还经游戏自带的命令行工具读取角色、乐谱与交易所价格，并在游戏内演奏乐谱、执行生活任务；在你开启相应功能时，它代替你向游戏窗口发送按键或点击（合奏开奏、染色寻色、专心钓鱼）。完整清单与已知问题见[更新说明](docs/release-notes-0.2.4.md)，问题与建议欢迎提交到 [Issues](https://github.com/MinamiChiwa/Moongate/issues)。
+**Moongate 0.2.5（测试版）**把战斗统计、背包与保管箱、角色信息、交易所查价、生活（采集、加工、制作与专心钓鱼）、乐谱库与多人合奏、染色和游戏浮窗放进同一个 Windows 程序。它读取本机的游戏网络数据来识别角色、伤害、背包和演奏状态；开启“CLI 工具”后，还经游戏自带的命令行工具读取角色、乐谱与交易所价格，并在游戏内演奏乐谱、执行生活任务；在你开启相应功能时，它代替你向游戏窗口发送按键或点击（合奏开奏、染色寻色、专心钓鱼）。完整清单与已知问题见[更新说明](docs/release-notes-0.2.5.md)，问题与建议欢迎提交到 [Issues](https://github.com/MinamiChiwa/Moongate/issues)。
 
 > [!WARNING]
 > **使用风险**：Moongate 是非官方爱好者工具，与 NEXON、devCAT 及《瑪奇 Mobile》台服营运方无关。它读取游戏网络数据，并能对游戏窗口发送输入；这些行为可能不符合游戏服务条款。启用“CLI 工具”时，Moongate 会修改台服客户端的设置、把游戏命令行工具复制到台服游戏目录，开启台服没有公开提供的 AI 连接器；之后游戏内演奏、合奏换乐器与开奏、生活队列（采集、加工、制作与领取，会自动移动角色，采集、加工、制作每次消耗精靈之翼）都由工具代替你在游戏内执行。第三方扩展在你授予“向游戏发送输入”后也能以前台或后台方式（不前置游戏窗口、不移动鼠标）自动操作游戏，后台输入同样属于自动操作游戏。是否使用由你自行判断，账号因此受到的任何处置由使用者自行承担。
@@ -60,7 +60,7 @@ DPS 统计 · 副本房间计时 · 背包与保管箱 · 生活自动化 · 乐
 
 ## 🚀 快速开始
 
-1. 在 [GitHub Releases](https://github.com/MinamiChiwa/Moongate/releases/latest) 的 Assets 里下载 **`Moongate-v0.2.4-Windows-x64.zip`**（约 171 MB）；连不上 GitHub 时用[更新说明](docs/release-notes-0.2.4.md)里的国内下载链接。
+1. 在 [GitHub Releases](https://github.com/MinamiChiwa/Moongate/releases/latest) 的 Assets 里下载 **`Moongate-v0.2.5-Windows-x64.zip`**（约 176 MB）；连不上 GitHub 时用[更新说明](docs/release-notes-0.2.5.md)里的国内下载链接。
 2. 把压缩包**完整解压**到一个有写入权限的文件夹，例如 `D:\Moongate`；不要放在 `C:\Program Files`、OneDrive 同步目录或网络磁盘里。
 3. 双击 **`Moongate.exe`**，第一次启动会自动完成初始化。
 4. 从 Nexon Launcher 启动游戏并进入角色，在 Moongate 左上角点游戏窗口卡片，选择《瑪奇 Mobile》窗口，抓包随即开始。
