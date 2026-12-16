@@ -58,6 +58,9 @@ public sealed class CombatNameCatalog(GameControlContext controls, TimeProvider 
     public string? EffectPolarity(uint sheetId) =>
         Current(out _) is { EffectPolarities: { } polarities } && polarities.TryGetValue(sheetId, out var polarity) ? polarity : null;
 
+    public int? EffectMaxStacks(uint sheetId) =>
+        Current(out _) is { EffectMaxStacks: { } all } && all.TryGetValue(sheetId, out var max) ? max : null;
+
     /// <summary>效果归类：随层数放大的效果（StackingType=EffectStacking）把各项数值乘以层数，其余按表值；层数未知按 1 层。</summary>
     public CombatEffectTraits? EffectTraits(uint sheetId, int? stacks)
     {

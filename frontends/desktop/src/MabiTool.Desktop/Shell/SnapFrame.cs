@@ -19,6 +19,8 @@ namespace MabiTool.Desktop.Shell;
 /// 无坐标的 <c>BeginResizeDrag</c>）；在 <c>WM_ENTERSIZEMOVE</c>／<c>WM_SIZING</c>／<c>WM_MOVING</c>／
 /// <c>WM_EXITSIZEMOVE</c> 与 <c>WM_WINDOWPOSCHANGING</c> 中拦截 Avalonia 布局回流对 <c>SetWindowPlacement</c> 的误改
 /// （包括 <c>WS_THICKFRAME</c> 无边框窗口被按系统边框厚度外扩导致的尺寸跳动、拖动左/左上/左下角时位置漂移或纵向抖动）。
+/// 拖动或缩放中跨到缩放比例不同的显示器时，<c>WM_DPICHANGED</c> 的建议矩形成为新的期望矩形，
+/// Avalonia 按它调整窗口的那次变更放行，否则窗口会停在两块显示器的分界处。
 /// </para>
 /// <para>
 /// 最大化按钮标记为 <see cref="WindowDecorationsElementRole.MaximizeButton"/>，并开启
@@ -39,6 +41,7 @@ public static class SnapFrame
     private const uint WmMoving = 0x0216;
     private const uint WmEnterSizeMove = 0x0231;
     private const uint WmExitSizeMove = 0x0232;
+    private const uint WmDpiChanged = 0x02E0;
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoActivate = 0x0010;
@@ -61,6 +64,7 @@ public static class SnapFrame
         public bool InSizeMove;
         public SizeMoveMode Mode;
         public PixelRect ExpectedRect;
+        public bool DpiResize;
     }
 
     public static void Attach(Window window, Control? maximizeButton = null)
@@ -147,10 +151,11 @@ public static class SnapFrame
     /// <summary>
     /// 判断 <c>WM_WINDOWPOSCHANGING</c> 是否应清除移动与尺寸标志：
     /// 拖动调整尺寸或移动窗口期间拦住布局回流的 <c>SetWindowPlacement</c>；静止时拦住 Avalonia 对无边框 <c>WS_THICKFRAME</c> 窗口的虚增外框尺寸回写。
+    /// <paramref name="dpiResize"/> 表示拖动中刚跨到缩放比例不同的显示器，<paramref name="expectedRect"/> 是系统建议矩形，与它一致的变更放行。
     /// </summary>
     public static bool ShouldSuppressWindowPosChange(bool inSizeMove, bool isSizing, bool isMoving,
         PixelRect expectedRect, PixelRect currentWindowRect, PixelSize phantomFrame,
-        int wpX, int wpY, int wpCx, int wpCy, uint wpFlags)
+        int wpX, int wpY, int wpCx, int wpCy, uint wpFlags, bool dpiResize = false)
     {
         if ((wpFlags & (SwpNoMove | SwpNoSize)) == (SwpNoMove | SwpNoSize)) return false;
 
@@ -159,7 +164,7 @@ public static class SnapFrame
         var nextW = (wpFlags & SwpNoSize) != 0 ? currentWindowRect.Width : wpCx;
         var nextH = (wpFlags & SwpNoSize) != 0 ? currentWindowRect.Height : wpCy;
 
-        if (inSizeMove && isSizing)
+        if (inSizeMove && (isSizing || dpiResize))
             return nextX != expectedRect.X || nextY != expectedRect.Y || nextW != expectedRect.Width || nextH != expectedRect.Height;
 
         if (inSizeMove && isMoving)
@@ -204,16 +209,29 @@ public static class SnapFrame
             case WmEnterSizeMove:
                 state.InSizeMove = true;
                 state.Mode = SizeMoveMode.None;
+                state.DpiResize = false;
                 return IntPtr.Zero;
             case WmExitSizeMove:
                 state.InSizeMove = false;
                 state.Mode = SizeMoveMode.None;
+                state.DpiResize = false;
+                return IntPtr.Zero;
+            case WmDpiChanged:
+                // 拖动中跨到缩放比例不同的显示器：系统给出按新比例换算的建议矩形，Avalonia 随后按它调整窗口，
+                // 拖动循环也按这个尺寸继续移动；直到下一次 WM_MOVING／WM_SIZING 都以它为期望矩形。
+                if (state.InSizeMove && lParam != IntPtr.Zero)
+                {
+                    var r = Marshal.PtrToStructure<Rect32>(lParam);
+                    state.ExpectedRect = new PixelRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+                    state.DpiResize = true;
+                }
                 return IntPtr.Zero;
             case WmSizing:
                 if (lParam != IntPtr.Zero)
                 {
                     var r = Marshal.PtrToStructure<Rect32>(lParam);
                     state.Mode = SizeMoveMode.Sizing;
+                    state.DpiResize = false;
                     state.ExpectedRect = new PixelRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
                 }
                 return IntPtr.Zero;
@@ -222,6 +240,7 @@ public static class SnapFrame
                 {
                     var r = Marshal.PtrToStructure<Rect32>(lParam);
                     state.Mode = SizeMoveMode.Moving;
+                    state.DpiResize = false;
                     state.ExpectedRect = new PixelRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
                 }
                 return IntPtr.Zero;
@@ -233,7 +252,7 @@ public static class SnapFrame
                 var current = new PixelRect(wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top);
                 var phantom = PhantomFrameSize(hwnd);
                 if (ShouldSuppressWindowPosChange(state.InSizeMove, state.Mode == SizeMoveMode.Sizing, state.Mode == SizeMoveMode.Moving,
-                        state.ExpectedRect, current, phantom, wp.x, wp.y, wp.cx, wp.cy, wp.flags))
+                        state.ExpectedRect, current, phantom, wp.x, wp.y, wp.cx, wp.cy, wp.flags, state.DpiResize))
                 {
                     wp.flags |= SwpNoMove | SwpNoSize;
                     Marshal.StructureToPtr(wp, lParam, false);

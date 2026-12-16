@@ -47,6 +47,27 @@ public sealed class CombatEffectListTests
     }
 
     [AvaloniaFact]
+    public void StackLimitFromBackendShowsLayersOfLimitAndFullPerInstance()
+    {
+        CombatEffectView View(ulong effect, ulong instance, int? stacks, int? max) => new(new(Local, new(effect), new(instance), Local, Now, null,
+            EffectDurationKind.Finite, stacks, null, EffectPresence.Observed, ObservationQuality.Confirmed, new(1)), 30_000, Now, false, false, null, "buff",
+            MaxStacks: max);
+        var effects = new CombatEntityEffects("self", "owner", "obs", new(1), new(Local, true, [], Now, ObservationQuality.Confirmed),
+            [View(1, 1, 40, 40), View(1, 2, null, 40), View(2, 3, 12, 9999), View(3, 4, 20, 40), View(3, 5, 30, 40), View(4, 6, null, 40), View(5, 7, 3, null)]);
+        var status = new CombatObservationStatus("obs", "owner", "game", "observing", new("tw", "1", "TW", "b"), Local, new("game"), new(1), Now,
+            Now, 0, ObservationQuality.Confirmed, [], new(0));
+        var data = CombatMapper.Map(new(true, true, new CombatWorkspace(status, null, [], effects, new(1)), [], null, null, [], EffectsAt: Ms(1000)));
+        string Shown(string id) => data.SelfEffects.Single(row => row.EffectId == id) is var row
+            ? $"{EffectLine.Describe(row, Ms(1000)).Stacks}|{row.StackLimit}|{row.StackFull}" : "";
+        // 任一实例达到上限即满层，层数未知的实例不参与；上限 999 及以上或没有上限时照旧“×N”，不判满层。
+        Assert.Equal("满 40|40|True", Shown("1"));
+        Assert.Equal("×12||False", Shown("2"));
+        Assert.Equal("30/40|40|False", Shown("3"));
+        Assert.Equal("|40|False", Shown("4"));
+        Assert.Equal("×3||False", Shown("5"));
+    }
+
+    [AvaloniaFact]
     public void BonusRowsKeepThirteenCategoriesInPlaceAndSumEachAttribute()
     {
         static EffectRow Classified(string id, EffectPolarity polarity, EffectTraits? traits, double? remaining = null) =>
@@ -273,6 +294,27 @@ public sealed class CombatEffectListTests
         Assert.Equal((7, 80d), (panel.HiddenCount, panel.DesiredSize.Height));
         panel.Measure(new Avalonia.Size(200, 400));
         Assert.Equal((0, 200d), (panel.HiddenCount, panel.DesiredSize.Height));
+    }
+
+    [AvaloniaFact]
+    public void OverlayListCountsFavoriteRowsAtTheirDoubleHeight()
+    {
+        var panel = new EffectOverflowPanel();
+        for (var i = 0; i < 7; i++)
+            panel.Children.Add(new EffectLine { Compact = true, Overlay = true, Row = Row(i.ToString(), 10_000, Ms(0)) with { Favorite = i < 2 } });
+        // 两行收藏各 40、五行普通各 20：120 高放下两行收藏与一行普通，第二行普通的位置为“+4”。
+        panel.Measure(new Avalonia.Size(200, 120));
+        Assert.Equal((4, 120d), (panel.HiddenCount, panel.DesiredSize.Height));
+        panel.Measure(new Avalonia.Size(200, 400));
+        Assert.Equal((0, 180d), (panel.HiddenCount, panel.DesiredSize.Height));
+
+        // 收藏浮窗：自身与目标的项各 40，“+N”20；100 高放下两项与“+2”。
+        var board = new MabiTool.Desktop.Overlay.FavoriteBoardView { Items = [.. Enumerable.Range(0, 4).Select(i =>
+            new MabiTool.Desktop.Overlay.FavoriteItem($"self:{i}", MabiTool.Desktop.Overlay.FavoriteItemKind.Self, $"效果{i}", "自身", EffectPolarity.Positive, null, false))] };
+        board.Measure(new Avalonia.Size(200, 100));
+        Assert.Equal((2, 100d), (board.HiddenCount, board.DesiredSize.Height));
+        board.Measure(new Avalonia.Size(200, 400));
+        Assert.Equal((0, 160d), (board.HiddenCount, board.DesiredSize.Height));
     }
 
     [AvaloniaFact]

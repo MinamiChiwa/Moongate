@@ -14,6 +14,8 @@ namespace MabiTool.Desktop.Pages.Combat;
 /// 效果列表的一行，自绘：极性色标、收藏星标、名称与其后的数值（不需条件的修改项，次要色）、层数与右对齐的剩余时间；
 /// 行背景按“剩余 ÷ 总时长”填充，作为倒计时进度。没有触发的收藏（<see cref="EffectRow.Dormant"/>）名称为淡色、剩余写“未触发”、没有进度。
 /// 倒计时节拍（<see cref="EffectTicker"/>）上只重绘这一行，不重新测量、不触发列表重排；悬停文字在提示打开时才生成。点按星标收藏或取消。
+/// 收藏的效果行高为两倍（字号、星标与色标随之放大）；有效上限时层数写“N/上限”，满层换成“满 上限”徽标，
+/// 收藏且满层时进度为满层绿、加 2 px 描边、名称加粗，进度随 <see cref="EffectBreath"/> 呼吸。
 /// </summary>
 public sealed class EffectLine : Control
 {
@@ -26,6 +28,8 @@ public sealed class EffectLine : Control
     internal static readonly Color OverlayTrackColor = Color.Parse("#E6141826");
     internal static readonly Color OverlayPositiveColor = Color.Parse("#2563EB"), OverlayNegativeColor = Color.Parse("#DC2626"),
         OverlayOtherColor = Color.Parse("#6B7280"), OverlayWarningColor = Color.Parse("#B45309");
+    // 浮窗的满层绿与描边（浮窗配色可改）；满层徽标为白底深绿字（对比 7.7），不随配色变化。
+    internal static readonly Color OverlayFullColor = Color.Parse("#10B981"), OverlayFullEdgeColor = Color.Parse("#6EE7B7");
     // 静态字段按书写顺序初始化：这些颜色要在下面的属性缺省值之前。
 
     public static readonly StyledProperty<EffectRow?> RowProperty = AvaloniaProperty.Register<EffectLine, EffectRow?>(nameof(Row));
@@ -41,6 +45,8 @@ public sealed class EffectLine : Control
     public static readonly StyledProperty<IBrush> OverlayTextProperty = AvaloniaProperty.Register<EffectLine, IBrush>(nameof(OverlayText), Brushes.White);
     public static readonly StyledProperty<IBrush> OverlayMutedProperty = AvaloniaProperty.Register<EffectLine, IBrush>(nameof(OverlayMuted), new ImmutableSolidColorBrush(Color.Parse("#E5E9F2")));
     public static readonly StyledProperty<IBrush> OverlayTrackBrushProperty = AvaloniaProperty.Register<EffectLine, IBrush>(nameof(OverlayTrackBrush), new ImmutableSolidColorBrush(OverlayTrackColor));
+    public static readonly StyledProperty<IBrush> OverlayFullProperty = AvaloniaProperty.Register<EffectLine, IBrush>(nameof(OverlayFull), new ImmutableSolidColorBrush(OverlayFullColor));
+    public static readonly StyledProperty<IBrush> OverlayFullEdgeProperty = AvaloniaProperty.Register<EffectLine, IBrush>(nameof(OverlayFullEdge), new ImmutableSolidColorBrush(OverlayFullEdgeColor));
 
     private static readonly IBrush PositiveTint = new SolidColorBrush(Color.Parse("#402F6FD6"));
     private static readonly IBrush NegativeTint = new SolidColorBrush(Color.Parse("#40D2393B"));
@@ -49,10 +55,14 @@ public sealed class EffectLine : Control
     private static readonly IBrush Track = new SolidColorBrush(Color.Parse("#14808080"));
     private static readonly IBrush OverlayShadow = new SolidColorBrush(Color.Parse("#E6000000"));
     private static readonly IBrush StarBrush = new SolidColorBrush(Color.Parse("#D99A00"));
+    // 主窗口满层色的后备（正常取主题令牌 StackFullBrush、StackFullFillBrush）。
+    private static readonly IBrush FullFallback = new SolidColorBrush(Color.Parse("#0B6B55")), FullFillFallback = new SolidColorBrush(Color.Parse("#8C10B981"));
+    internal static readonly IBrush OverlayBadgeBrush = Brushes.White, OverlayBadgeTextBrush = new ImmutableSolidColorBrush(Color.Parse("#065F46"));
     private static readonly Geometry Pentagon = Geometry.Parse("M5,0 L10,3 L9,11 L1,11 L0,3 Z");
 
     static EffectLine() => AffectsRender<EffectLine>(RowProperty, CompactProperty, OverlayProperty, OverlayPositiveProperty, OverlayNegativeProperty,
-        OverlayOtherProperty, OverlayWarningProperty, OverlayTextProperty, OverlayMutedProperty, OverlayTrackBrushProperty);
+        OverlayOtherProperty, OverlayWarningProperty, OverlayTextProperty, OverlayMutedProperty, OverlayTrackBrushProperty, OverlayFullProperty,
+        OverlayFullEdgeProperty);
 
     public EffectRow? Row { get => GetValue(RowProperty); set => SetValue(RowProperty, value); }
     public bool Compact { get => GetValue(CompactProperty); set => SetValue(CompactProperty, value); }
@@ -66,6 +76,9 @@ public sealed class EffectLine : Control
     public IBrush OverlayMuted { get => GetValue(OverlayMutedProperty); set => SetValue(OverlayMutedProperty, value); }
     /// <summary>浮窗条目的轨道：缺省为原配色，浮窗元件以样式取浮窗配色“效果条目”组的条目轨道。</summary>
     public IBrush OverlayTrackBrush { get => GetValue(OverlayTrackBrushProperty); set => SetValue(OverlayTrackBrushProperty, value); }
+    /// <summary>浮窗上收藏且满层的行的进度填充与描边（浮窗配色“效果条目”组的满层底、满层描边）。</summary>
+    public IBrush OverlayFull { get => GetValue(OverlayFullProperty); set => SetValue(OverlayFullProperty, value); }
+    public IBrush OverlayFullEdge { get => GetValue(OverlayFullEdgeProperty); set => SetValue(OverlayFullEdgeProperty, value); }
 
     /// <summary>这一行的填充色：浮窗用浮窗配色的不透明极性色，主窗口用低饱和半透明色；少于 5 秒为警示色。</summary>
     private IBrush FillOf(EffectRow row, bool warning) => Overlay
@@ -84,6 +97,10 @@ public sealed class EffectLine : Control
     private string inline = string.Empty;
     private string? measuredName;
     private double nameNatural = -1, inlineNatural = -1;
+    // 层数文字的自然宽度：文字或字号变化时重测。
+    private string? measuredStacks;
+    private double stacksSize, stacksNatural;
+    private bool attached, breathing;
 
     public EffectLine() => ToolTip.AddToolTipOpeningHandler(this, (_, _) => { if (Row is { } row) ToolTip.SetTip(this, Tip(row)); });
 
@@ -97,9 +114,14 @@ public sealed class EffectLine : Control
             else if (ToolTip.GetIsOpen(this)) ToolTip.SetTip(this, Tip(row));
             else if (ToolTip.GetTip(this) is null) ToolTip.SetTip(this, row.Hint);
             var next = Row is { Dormant: false } shown ? CombatEffectCategories.Inline(shown.Traits) : string.Empty;
-            if (next != inline || Row?.Name != measuredName) nameNatural = inlineNatural = -1;
+            var (before, after) = change.GetOldAndNewValue<EffectRow?>();
+            // 收藏与否决定行高与字号，收藏满层决定名称字重：变化时重测。
+            var restyled = before?.Favorite != after?.Favorite || before?.FavoriteFull != after?.FavoriteFull;
+            if (next != inline || Row?.Name != measuredName || restyled) nameNatural = inlineNatural = -1;
+            if (before?.Favorite != after?.Favorite) InvalidateMeasure();
             inline = next;
             measuredName = Row?.Name;
+            Breathe();
         }
         if (change.Property == CompactProperty) { nameNatural = inlineNatural = -1; InvalidateMeasure(); }
         if (change.Property == OverlayProperty) nameNatural = inlineNatural = -1;
@@ -116,20 +138,46 @@ public sealed class EffectLine : Control
         return string.Join("\n", lines);
     }
 
+    /// <summary>一行的高度：收藏的效果（生效与未触发的占位行）为普通行的两倍。</summary>
+    public static double HeightOf(EffectRow? row, bool compact) => (compact ? CompactHeight : RowHeight) * (row?.Favorite == true ? 2 : 1);
+
     protected override Size MeasureOverride(Size availableSize) =>
-        new(double.IsInfinity(availableSize.Width) ? 220 : availableSize.Width, Compact ? CompactHeight : RowHeight);
+        new(double.IsInfinity(availableSize.Width) ? 220 : availableSize.Width, HeightOf(Row, Compact));
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
         EffectTicker.Tick += OnTick;
+        attached = true;
+        Breathe();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         EffectTicker.Tick -= OnTick;
+        attached = false;
+        Breathe();
         base.OnDetachedFromVisualTree(e);
     }
+
+    // 只有显示中的收藏满层行订阅呼吸节拍；行不再满层或离开界面时退订，没有订阅者时节拍停止。
+    private void Breathe()
+    {
+        var want = attached && Row is { FavoriteFull: true };
+        if (want == breathing) return;
+        breathing = want;
+        if (want) EffectBreath.Tick += OnBreath;
+        else EffectBreath.Tick -= OnBreath;
+    }
+
+    private void OnBreath(object? sender, EventArgs e) => InvalidateVisual();
+
+    /// <summary>
+    /// 这一行的横向位置：色标中心、星标左缘与宽度、名称左缘、剩余时间宽度与色标缩放。收藏行高为两倍，
+    /// 字号主窗口 12→16、浮窗 11→15，色标放大 1.4 倍（中心不动，与素材包图标对齐），星标与名称随之右移。
+    /// </summary>
+    private static (double StarLeft, double StarWidth, double NameLeft, double TimeWidth, double Scale) Spans(bool big) =>
+        big ? (22, 22, 48, 60, 1.4) : (StarLeft, StarWidth, NameLeft, TimeWidth, 1);
 
     private void OnTick(object? sender, EventArgs e)
     {
@@ -143,7 +191,8 @@ public sealed class EffectLine : Control
     {
         base.OnPointerPressed(e);
         var x = e.GetPosition(this).X;
-        if (Row?.EffectId is { Length: > 0 } id && x >= StarLeft - 2 && x <= StarLeft + StarWidth + 2)
+        var (starLeft, starWidth, _, _, _) = Spans(Row?.Favorite == true);
+        if (Row?.EffectId is { Length: > 0 } id && x >= starLeft - 2 && x <= starLeft + starWidth + 2)
         {
             CombatEffectFavorites.Toggle(id);
             e.Handled = true;
@@ -158,8 +207,7 @@ public sealed class EffectLine : Control
         var text = row.Infinite ? UiText.Pick("持续", "持續")
             : remaining is { } ms ? string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, Math.Ceiling(ms / 1000)):0}s")
             : UiText.Pick("未知", "未知");
-        return (row.Name, row.Stacks is { } stacks and > 1 ? $"×{stacks}" : string.Empty, text,
-            CombatEffectOrder.Progress(row, now), remaining is < WarningMs);
+        return (row.Name, row.StackText, text, CombatEffectOrder.Progress(row, now), remaining is < WarningMs);
     }
 
     public override void Render(DrawingContext context)
@@ -167,40 +215,66 @@ public sealed class EffectLine : Control
         if (Row is not { } row) return;
         var bounds = new Rect(Bounds.Size).Deflate(new Thickness(0, 1));
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
-        var (name, stacks, remaining, progress, warning) = Describe(row, Clock());
-        var tint = FillOf(row, warning);
+        var now = Clock();
+        var (name, stacks, remaining, progress, warning) = Describe(row, now);
+        var big = row.Favorite;
+        var full = row.FavoriteFull;
+        var (starLeft, starWidth, nameLeft, timeWidth, scale) = Spans(big);
+        var tint = full ? Overlay ? OverlayFull : Brush("StackFullFillBrush", FullFillFallback) : FillOf(row, warning);
         const double radius = 4;
-        // 底色：常驻为淡色整行，有进度时为轨道加按比例填充，未知只有轨道。
+        // 底色：常驻为淡色整行，有进度时为轨道加按比例填充，未知只有轨道。收藏且满层时填充为满层绿并呼吸。
         context.DrawRectangle(Overlay ? OverlayTrackBrush : Track, null, bounds, radius, radius);
-        if (row.Infinite) context.DrawRectangle(new SolidColorBrush(tint is ISolidColorBrush solid ? solid.Color : Colors.Gray, 0.45), null, bounds, radius, radius);
-        else if (progress is { } ratio and > 0) context.DrawRectangle(tint, null, bounds.WithWidth(bounds.Width * ratio), radius, radius);
+        using (context.PushOpacity(full ? EffectBreath.Opacity(now) : 1))
+        {
+            if (row.Infinite) context.DrawRectangle(new SolidColorBrush(tint is ISolidColorBrush solid ? solid.Color : Colors.Gray, 0.45), null, bounds, radius, radius);
+            else if (progress is { } ratio and > 0) context.DrawRectangle(tint, null, bounds.WithWidth(bounds.Width * ratio), radius, radius);
+        }
+        if (full)
+            context.DrawRectangle(null, new Pen(Overlay ? OverlayFullEdge : Brush("StackFullBrush", FullFallback), 2), bounds.Deflate(1), radius - 1, radius - 1);
 
         var middle = bounds.Y + bounds.Height / 2;
         // 没有触发的收藏：色标淡化，名称与“未触发”为次要色。
         using (context.PushOpacity(row.Dormant ? 0.45 : 1))
         using (context.PushTransform(Matrix.CreateTranslation(-5, -5.5) *
                    (row.Polarity == EffectPolarity.Negative ? Matrix.CreateRotation(Math.PI) : Matrix.Identity) *
-                   Matrix.CreateTranslation(10, middle)))
+                   Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(10, middle)))
             context.DrawGeometry(row.Fill, null, Pentagon);
 
         var ink = Overlay ? OverlayText : Brush("InkBrush", Brushes.Black);
         var muted = Overlay ? OverlayMuted : Brush("MutedBrush", Brushes.Gray);
         var shadow = Overlay ? OverlayShadow : null;
-        var size = Compact ? 11 : 12;
+        double size = Compact ? big ? 15 : 11 : big ? 16 : 12;
         var family = TextElement.GetFontFamily(this);
-        var nameWeight = Overlay ? FontWeight.SemiBold : FontWeight.Normal;
+        var nameWeight = full ? FontWeight.Bold : Overlay ? FontWeight.SemiBold : FontWeight.Normal;
         if (row.Favorite || IsPointerOver)
-            Draw(context, row.Favorite ? "★" : "☆", StarLeft, middle, StarWidth, row.Favorite ? StarBrush : muted, size + 1, family, FontWeight.Normal, shadow: shadow);
+            Draw(context, row.Favorite ? "★" : "☆", starLeft, middle, starWidth, row.Favorite ? StarBrush : muted, size + 1, family, FontWeight.Normal, shadow: shadow);
         var right = bounds.Right - 6;
         // 浮窗的警示由填充色表达，文字保持条目文字色。
         var timeBrush = row.Dormant ? muted : warning && !Overlay ? Brush("UnknownBrush", Brushes.DarkOrange) : ink;
-        // 剩余时间占固定宽度、右对齐，数字变化不挤动名称；层数紧挨其左。
-        Draw(context, remaining, right - TimeWidth, middle, TimeWidth, timeBrush, size, family, row.Dormant ? FontWeight.Normal : FontWeight.Bold, TextAlignment.Right, shadow);
-        if (stacks.Length > 0) Draw(context, stacks, right - TimeWidth - 34, middle, 30, muted, size, family, FontWeight.Normal, TextAlignment.Right, shadow);
-        var available = Math.Max(0, right - TimeWidth - (stacks.Length > 0 ? 40 : 6) - NameLeft);
+        // 剩余时间占固定宽度、右对齐，数字变化不挤动名称；层数紧挨其左，满层时为实心徽标。
+        Draw(context, remaining, right - timeWidth, middle, timeWidth, timeBrush, size, family, row.Dormant ? FontWeight.Normal : FontWeight.Bold, TextAlignment.Right, shadow);
+        var stacksWidth = 0d;
+        if (stacks.Length > 0)
+        {
+            var badge = row.StackFull;
+            if (stacks != measuredStacks || size != stacksSize)
+                (measuredStacks, stacksSize, stacksNatural) = (stacks, size, Natural(stacks, size, family, badge ? FontWeight.Bold : FontWeight.Normal));
+            stacksWidth = stacksNatural + (badge ? 10 : 0);
+            var stacksRight = right - timeWidth - 4;
+            if (badge)
+            {
+                var height = Math.Round(size + 6);
+                var pill = new Rect(stacksRight - stacksWidth, middle - height / 2, stacksWidth, height);
+                context.DrawRectangle(Overlay ? OverlayBadgeBrush : Brush("StackFullBrush", FullFallback), null, pill, 3, 3);
+                Draw(context, stacks, pill.X, middle, pill.Width, Overlay ? OverlayBadgeTextBrush : Brush("OnStackFullBrush", Brushes.White), size, family,
+                    FontWeight.Bold, TextAlignment.Center);
+            }
+            else Draw(context, stacks, stacksRight - stacksWidth, middle, stacksWidth, muted, size, family, FontWeight.Normal, TextAlignment.Right, shadow);
+        }
+        var available = Math.Max(0, right - timeWidth - (stacksWidth > 0 ? stacksWidth + 10 : 6) - nameLeft);
         var (nameWidth, inlineWidth) = Split(available, name, size, family, nameWeight);
-        Draw(context, name, NameLeft, middle, nameWidth, row.Dormant ? muted : ink, size, family, nameWeight, shadow: shadow);
-        if (inlineWidth > 0) Draw(context, inline, NameLeft + nameWidth + ValueGap, middle, inlineWidth, muted, size, family, FontWeight.Normal, shadow: shadow);
+        Draw(context, name, nameLeft, middle, nameWidth, row.Dormant ? muted : ink, size, family, nameWeight, shadow: shadow);
+        if (inlineWidth > 0) Draw(context, inline, nameLeft + nameWidth + ValueGap, middle, inlineWidth, muted, size, family, FontWeight.Normal, shadow: shadow);
     }
 
     // 名称与其后数值的宽度：都放得下时各取所需；放不下时名称至少保留一半（名称本身更短时取名称宽度），数值占其余并省略；数值不足 24 时不画。

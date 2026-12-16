@@ -147,7 +147,7 @@ public sealed class CombatNameCatalogTests
         return row.ToArray();
     }
     /// <summary>Buff 第 1–22 列：12 个文本偏移（名称、AffectType），IconHidden 等 3 字节，ConflictGroupId，StackingType，BuffTags，其后到效果引用。</summary>
-    private static byte[] BuffTraitRow(Sheets sheets, string name, string affect, bool hidden, string stacking, string[] tags, double interval, uint[] effects)
+    private static byte[] BuffTraitRow(Sheets sheets, string name, string affect, bool hidden, string stacking, string[] tags, double interval, uint[] effects, byte maxStacks = 1)
     {
         var row = new List<byte>();
         Var(row, 0); Var(row, sheets.Text(name)); for (var i = 0; i < 4; i++) Var(row, 0);
@@ -155,7 +155,7 @@ public sealed class CombatNameCatalogTests
         row.AddRange([(byte)(hidden ? 1 : 0), 1, 0]); row.AddRange(BitConverter.GetBytes(0u));
         Var(row, sheets.Text(stacking)); Var(row, (uint)tags.Length);
         foreach (var tag in tags) Var(row, sheets.Text(tag));
-        row.Add(0); row.Add(0); row.AddRange(BitConverter.GetBytes(10.0)); row.Add(0); row.AddRange(BitConverter.GetBytes(interval));
+        row.Add(maxStacks); row.Add(0); row.AddRange(BitConverter.GetBytes(10.0)); row.Add(0); row.AddRange(BitConverter.GetBytes(interval));
         Var(row, (uint)effects.Length);
         foreach (var effect in effects) row.AddRange(BitConverter.GetBytes(effect));
         row.Add(0);
@@ -175,7 +175,7 @@ public sealed class CombatNameCatalogTests
             MagicRow(sheets, "ModifyParameter", ["CriticalRate", "0.2"], condition: "HasSkill"),
             MagicRow(sheets, "DoNothing", ["DoNothing"])]);
         sheets.Table("Buff", [1, 2, 3, 4, 5, 6, 7], [
-            BuffTraitRow(sheets, "魔力激流", "Buff", false, "EffectStacking", [], -1, [11]),
+            BuffTraitRow(sheets, "魔力激流", "Buff", false, "EffectStacking", [], -1, [11], maxStacks: 40),
             BuffTraitRow(sheets, "宣判", "Debuff", false, "None", [], -1, [12]),
             BuffTraitRow(sheets, "灼傷", "Debuff", false, "None", ["Elemental_Fire"], 1, []),
             BuffTraitRow(sheets, "束縛", "Debuff", false, "None", [], -1, [13]),
@@ -213,6 +213,9 @@ public sealed class CombatNameCatalogTests
         var moved = new Dictionary<string, IReadOnlyList<string>>(fields) { ["MagicEffect"] = ["Id", "GroupName", "Activation"] };
         var withoutTraits = ClientCombatNameCatalog.Decode(meta, text, data, moved, "fixture");
         Assert.Empty(withoutTraits.EffectTraits!);
+        // 最大层数取 Buff 表 MaxStackCount 原值，不依赖 MagicEffect 表。
+        Assert.Equal((40, 1), (names.EffectMaxStacks![1], names.EffectMaxStacks[2]));
+        Assert.Equal(40, withoutTraits.EffectMaxStacks![1]);
         Assert.Empty(withoutTraits.Unsupported);
         Assert.Equal(("宣判", "debuff"), (withoutTraits.Effects[2], withoutTraits.EffectPolarities![2]));
     }

@@ -115,7 +115,7 @@ public enum FavoriteItemKind { Self, Target, Badge }
 /// </summary>
 public sealed record FavoriteItem(string Key, FavoriteItemKind Kind, string Name, string Tag, EffectPolarity Polarity, EffectRow? Row, bool Predicted)
 {
-    /// <summary>此刻绘制的内容：名称、标记、层数、剩余文字、附注（推算、冷却）、进度（0–1，没有时为空）、是否警示、是否变暗、是否闪烁中、极性与觉醒项触发时刻。</summary>
+    /// <summary>此刻绘制的内容：名称、标记、层数（“N/上限”“满 上限”或“×N”）、剩余文字、附注（推算、冷却）、进度（0–1，没有时为空）、是否警示、是否变暗、极性、是否常驻、觉醒项触发时刻与是否满层。</summary>
     public FavoriteLook Describe(long now)
     {
         if (Kind == FavoriteItemKind.Badge)
@@ -135,17 +135,18 @@ public sealed record FavoriteItem(string Key, FavoriteItemKind Kind, string Name
         var remaining = CombatEffectOrder.Remaining(row, now);
         if (remaining is <= 0) return new(Name, Tag, string.Empty, string.Empty, string.Empty, null, false, true, Polarity, false, 0);
         var text = row.Infinite ? UiText.Pick("持续", "持續") : remaining is { } ms ? Seconds(ms) : UiText.Pick("未知", "未知");
-        return new(Name, Tag, row.Stacks is { } stacks and > 1 ? $"×{stacks}" : string.Empty, text,
+        return new(Name, Tag, row.StackText, text,
             Predicted ? UiText.Pick("推算", "推算") : string.Empty, CombatEffectOrder.Progress(row, now), remaining is < EffectLine.WarningMs, false,
-            Polarity, row.Infinite, 0);
+            Polarity, row.Infinite, 0, row.StackFull);
     }
 
     private static string Seconds(double? ms) => ms is { } value
         ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Max(0, Math.Ceiling(value / 1000)):0}s") : string.Empty;
 }
 
+/// <param name="Full">满层：层数位置为“满 上限”徽标，收藏浮窗里整项变绿、描边并呼吸。</param>
 public readonly record struct FavoriteLook(string Name, string Tag, string Stacks, string Remaining, string Note, double? Progress, bool Warning,
-    bool Dim, EffectPolarity Polarity, bool Infinite, long TriggerTick);
+    bool Dim, EffectPolarity Polarity, bool Infinite, long TriggerTick, bool Full = false);
 
 /// <summary>觉醒项的阶段：未觉醒、觉醒中、冷却中。</summary>
 public enum AwakeningPhase { Idle, Active, Cooldown }

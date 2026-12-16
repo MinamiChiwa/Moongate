@@ -1161,7 +1161,8 @@ public static partial class CombatMapper
     private static long EffectsAt(CombatBackendState state) => state.EffectsAt != 0 ? state.EffectsAt : System.Diagnostics.Stopwatch.GetTimestamp();
 
     /// <summary>
-    /// 实体效果的条目：同一效果编号的实例合成一行，层数为各实例层数之和（实例没有层数时按 1 层），剩余时间取最短的有限实例，
+    /// 实体效果的条目：同一效果编号的实例合成一行，层数与满层按 <see cref="EffectStacks.Merge"/>（有效上限时取最大的单实例层数，
+    /// 否则为各实例层数之和，实例没有层数时按 1 层），剩余时间取最短的有限实例，
     /// 全部常驻时标为常驻；后端预计到期或已移除的实例不列。顺序与总时长由 <see cref="CombatEffectOrder"/> 在适配层统一给出。
     /// </summary>
     private static IReadOnlyList<EffectRow> Effects(CombatEntityEffects? effects, IReadOnlyList<CombatEntity> entities,
@@ -1177,9 +1178,11 @@ public static partial class CombatMapper
             var finite = views.Where(view => view.Instance.DurationKind.KnownValue != EffectDurationKind.Infinite && view.RemainingMs is not null)
                 .Select(view => Math.Max(0, view.RemainingMs!.Value)).ToList();
             var infinite = views.All(view => view.Instance.DurationKind.KnownValue == EffectDurationKind.Infinite);
-            int? stacks = views.Count == 1 ? instance.Stacks : views.Sum(view => view.Instance.Stacks is { } count and > 0 ? count : 1);
+            int? total = views.Count == 1 ? instance.Stacks : views.Sum(view => view.Instance.Stacks is { } count and > 0 ? count : 1);
+            var (stacks, limit, full) = EffectStacks.Merge(views.Select(view => view.Instance.Stacks).ToList(),
+                views.Select(view => view.MaxStacks).FirstOrDefault(value => value is not null));
             var meta = new List<string>();
-            if (stacks is { } layers) meta.Add(Pick($"{layers} 层", $"{layers} 層"));
+            if (total is { } layers) meta.Add(limit is { } cap ? Pick($"{layers} 层（上限 {cap}）", $"{layers} 層（上限 {cap}）") : Pick($"{layers} 层", $"{layers} 層"));
             if (views.Count > 1) meta.Add(Pick($"{views.Count} 个实例", $"{views.Count} 個實例"));
             meta.Add(instance.CasterKey is not { } caster
                 ? Pick("施放者未知", "施放者未知")
@@ -1204,7 +1207,7 @@ public static partial class CombatMapper
             {
                 Awakening = views.Select(view => view.Awakening).FirstOrDefault(value => value is not null),
                 AppliedAt = views.Max(view => view.Instance.AppliedAt), SeenAt = views.Max(view => view.LastObservedAt),
-                Traits = Traits(views)
+                Traits = Traits(views), StackLimit = limit, StackFull = full
             };
         }).ToList();
     }

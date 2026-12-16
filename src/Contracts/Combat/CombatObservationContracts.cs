@@ -303,13 +303,15 @@ public sealed record CombatSegment(int Ordinal, string StartReason,
 /// 实体的一个当前效果。Polarity 为客户端 Buff 表 AffectType 给出的极性：buff（增益）、debuff（减益）、none（表里标为无）；
 /// 名称表未读取、表里没有该效果或列结构不符时为空，前端单列为“未分类”，不推测。
 /// Awakening 为 Season01 符文觉醒相关效果的标记（badge、badge-cooldown、class、class-cooldown），按 Buff Id 判定；其他效果为空。
+/// MaxStacks 为客户端 Buff 表 MaxStackCount 原值（999 及以上为计数类），名称表未读取或表里没有该效果时为空。
 /// </summary>
 public sealed record CombatEffectView(EffectInstance Instance, double? RemainingMs,
     DateTimeOffset LastObservedAt, bool Aggregated, bool Stale,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? ResolvedName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Polarity = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Awakening = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatEffectTraits? Traits = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatEffectTraits? Traits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? MaxStacks = null);
 /// <summary>
 /// 效果的归类，取自客户端 Buff 表的效果引用（ContinuousMagicEffectIds）、IconHidden、BuffTags、Interval 与 MagicEffect 表的动作。
 /// Hidden 为游戏不显示图标的效果（界面不计入分类）；Categories 为 <see cref="CombatEffectCategory.Order"/> 中的类别，按该顺序排列，

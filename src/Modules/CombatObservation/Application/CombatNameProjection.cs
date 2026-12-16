@@ -14,6 +14,8 @@ public interface ICombatNameResolver
     string? EffectAwakening(uint sheetId) => CombatAwakening.Builtin.GetValueOrDefault(sheetId);
     /// <summary>效果归类（客户端 Buff 表效果引用与 MagicEffect 表），数值按 <paramref name="stacks"/> 层换算；名称表未读取、表里没有该效果或列结构不符时为空。</summary>
     CombatEffectTraits? EffectTraits(uint sheetId, int? stacks) => null;
+    /// <summary>效果的最大层数（客户端 Buff 表 MaxStackCount 原值）；名称表未读取、表里没有该效果或列结构不符时为空。</summary>
+    int? EffectMaxStacks(uint sheetId) => null;
 }
 
 /// <summary>
@@ -67,7 +69,8 @@ public static partial class CombatNameProjection
             ResolvedName = Effect(view.Instance.EffectId, names),
             Polarity = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectPolarity((uint)view.Instance.EffectId.Value) : null,
             Awakening = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectAwakening((uint)view.Instance.EffectId.Value) : null,
-            Traits = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectTraits((uint)view.Instance.EffectId.Value, view.Instance.Stacks) : null
+            Traits = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectTraits((uint)view.Instance.EffectId.Value, view.Instance.Stacks) : null,
+            MaxStacks = view.Instance.EffectId.Value is > 0 and <= uint.MaxValue ? names.EffectMaxStacks((uint)view.Instance.EffectId.Value) : null
         }).ToArray()
     };
     public static CombatTimelinePage Project(CombatTimelinePage value, ICombatNameResolver names) =>
