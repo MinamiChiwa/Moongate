@@ -13,6 +13,36 @@ JP_BUILD='214a60312b572a5ca55514f8a4ed51459559c97d2527028afb596aadf7b428a4'
 JP_METADATA='ff5bd8ef32c53d05322e2f961b3e05667c7350bcbf7bd7a466d83468123666bb'
 UNITY_BUILD='e969642866c2195f16a0bd0e52ff8ffe87cad5b213fda9a62ca1564970e2fa26'
 
+
+@dataclass(frozen=True)
+class NativeOffsets:
+    """读取代码使用的 UnityPlayer 原生对象偏移，读取与定位共用这一份。
+
+    未登记的 UnityPlayer 须由 Unity 自己的 icall 实现证实这些偏移（见 unity_layout），
+    窗口句柄没有公开取值函数，由运行时核对兜底。视口位置随引擎版本移动，
+    不在这里固定，见 UnityLayout.viewport_offset。
+    """
+    managed_native:int=0x10
+    screen_hwnd:int=0xe0
+    screen_width:int=0xfc
+    screen_height:int=0x108
+    rect:int=0xb8
+    anchor_min:int=0xc8
+    anchor_max:int=0xd0
+    anchored_position:int=0xd8
+    size_delta:int=0xe0
+    pivot:int=0xe8
+    rect_refresh:int=0xf1
+    transform_parent:int=0x90
+    transform_access:int=0x38
+    hierarchy_local_trs:int=0x18
+    trs_stride:int=48
+
+NATIVE_OFFSETS=NativeOffsets()
+# rect 起依次是 rect(4f)、anchorMin、anchorMax、anchoredPosition、sizeDelta、pivot(各 2f)，读取代码整块读 14 个浮点数。
+assert [NATIVE_OFFSETS.anchor_min,NATIVE_OFFSETS.anchor_max,NATIVE_OFFSETS.anchored_position,
+        NATIVE_OFFSETS.size_delta,NATIVE_OFFSETS.pivot]==[NATIVE_OFFSETS.rect+16+8*i for i in range(5)]
+
 @dataclass(frozen=True)
 class UnityLayout:
     layout_id:str
