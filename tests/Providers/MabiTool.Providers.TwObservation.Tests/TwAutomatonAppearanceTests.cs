@@ -94,7 +94,7 @@ public sealed class TwAutomatonAppearanceTests
     internal static byte[] Prefix(int type = 3, ulong entity = 1, uint sheet = 0x11223344,
         string text = "", byte boss = 0, float offset = 0, int? countOverride = null, int? stringBytesOverride = null,
         float breakPoint = 0, long breakPointMax = 0, long healthMax = 0, bool encrypted = false, byte[]? payload = null, byte[]? iv = null,
-        ulong owner = 0)
+        ulong owner = 0, JsonElement? types = null)
     {
         using var schema = JsonDocument.Parse(typeof(TwAutomatonAppearance).Assembly.GetManifestResourceStream("MabiTool.Tw20261110AutomatonSchema")!);
         using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream, Encoding.Unicode, true);
@@ -126,7 +126,7 @@ public sealed class TwAutomatonAppearanceTests
                 var wanted = type switch { 4 => ".PetSheetId", 1 => ".NPCSheetId", 6 => ".GimmickActorSheetId", _ => ".MonsterSheetId" };
                 writer.Write(name.EndsWith(wanted, StringComparison.Ordinal) ? sheet : 0); return;
             }
-            var record = schema.RootElement.GetProperty(name);
+            var record = (types ?? schema.RootElement).GetProperty(name);
             if (record.GetProperty("parent").GetString() == "System.Enum") { Write(record.GetProperty("fields")[0].GetProperty("type").GetString()!); return; }
             Write(record.GetProperty("parent").GetString()!);
             foreach (var item in record.GetProperty("fields").EnumerateArray()) Write(item.GetProperty("type").GetString()!, item.GetProperty("name").GetString()!);

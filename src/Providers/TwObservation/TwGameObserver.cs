@@ -1,4 +1,6 @@
 // 来源：MinamiChiwa/MabiSync，固定提交 2cb69b5ddec8de4fe9d20ec98bbb410ac015e671；按协议表支持当前台服构建，去掉加入顺序核对。
+using MabiTool.Providers.TwObservation.Combat;
+
 namespace MabiTool.Providers.TwObservation;
 
 /// <summary>
@@ -35,6 +37,8 @@ public sealed class TwGameObserver
         Current = new(_generation, ++_sequence, null, null, IdentityPending);
     }
     public TwMusicProtocolMap Protocols => map;
+    /// <summary>当前构建的变长消息解码字段表（进图快照与角色出现）；为空时用内置基线。参考构建不使用。</summary>
+    public TwWireSchemas? WireSchemas { get; init; }
     /// <summary>当前持有的角色、合奏与演奏条目数，供资源测试核对上限。</summary>
     public (int Actors, int Concerts, int Plays, int Members) Usage => (_actors.Count, _concerts.Count, _playing.Count, _members.Length);
     private const string IdentityPending = "等待识别本机角色，请切换一次地图或重新登录角色。";
@@ -124,10 +128,10 @@ public sealed class TwGameObserver
         if (!Observes(code)) return;
         if (code == map.Entering)
         {
-            ResetMap("游戏正在切换地图，等待重新识别角色。", map == TwMusicProtocolMap.Tw20261110 ? TwChannelMusicSnapshot.ReadChannel(bytes) : null);
+            ResetMap("游戏正在切换地图，等待重新识别角色。", map == TwMusicProtocolMap.Tw20261110 ? TwChannelMusicSnapshot.ReadChannel(bytes, WireSchemas) : null);
             if (_music && map == TwMusicProtocolMap.Tw20261110)
             {
-                try { TwChannelMusicSnapshot.Read(bytes, concertReader => AcceptConcert(concertReader, receivedLocalMs, false)); }
+                try { TwChannelMusicSnapshot.Read(bytes, concertReader => AcceptConcert(concertReader, receivedLocalMs, false), WireSchemas); }
                 catch (InvalidDataException) { ClearMusic(); throw; }
                 Publish();
             }
@@ -137,7 +141,7 @@ public sealed class TwGameObserver
         if (code == map.Appearing)
         {
             if (map == TwMusicProtocolMap.Reference) AcceptIdentity(TwGameProtocol.DecodeCharacter(bytes));
-            else { var appearance = TwCharacterMusicAppearance.Decode(bytes); AcceptIdentity(appearance.Identity, appearance.Instrument); }
+            else { var appearance = TwCharacterMusicAppearance.Decode(bytes, WireSchemas); AcceptIdentity(appearance.Identity, appearance.Instrument); }
             return;
         }
         if (code == map.Personal)

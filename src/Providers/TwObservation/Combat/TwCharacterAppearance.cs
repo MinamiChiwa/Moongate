@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Globalization;
-using System.Text.Json;
 
 namespace MabiTool.Providers.TwObservation.Combat;
 
@@ -10,8 +9,6 @@ public sealed record TwCharacterIdentity(ulong EntityId, ulong CharacterId);
 public static class TwCharacterAppearance
 {
     private const string RootType = "Shared.Protocols.Replications.GroupReplicatedDatas.CharacterPublicReplicatedData";
-    private static readonly JsonDocument Schema = JsonDocument.Parse(typeof(TwCharacterAppearance).Assembly
-        .GetManifestResourceStream("MabiTool.Tw20261110CharacterSchema")!);
 
     public static ulong DecodePersonalId(ReadOnlySpan<byte> body)
     {
@@ -21,12 +18,13 @@ public static class TwCharacterAppearance
         return id != 0 ? id : throw new InvalidDataException("Missing personal identity");
     }
 
-    public static TwCharacterIdentity Decode(ReadOnlySpan<byte> body)
+    /// <param name="schemas">解码字段表（<see cref="TwWireSchemas.Character"/> 视图）；为空时用内置基线。</param>
+    public static TwCharacterIdentity Decode(ReadOnlySpan<byte> body, TwWireSchemas? schemas = null)
     {
         if (body.Length > TwGameProtocol.MaximumBody) throw new InvalidDataException("Character prefix exceeds budget");
         try
         {
-            var reader = new TwGameProtocol.WireReader(body.ToArray(), Schema.RootElement);
+            var reader = new TwGameProtocol.WireReader(body.ToArray(), (schemas ?? TwWireSchemas.Baseline)[TwWireSchemas.Character]);
             var value = (Dictionary<string, object?>)reader.Value(RootType)!;
             var entity = Convert.ToUInt64(value["Id"], CultureInfo.InvariantCulture);
             var identity = (Dictionary<string, object?>)value["CharacterIdentity"]!;

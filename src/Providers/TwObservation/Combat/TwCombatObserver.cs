@@ -72,6 +72,8 @@ public sealed partial class TwCombatObserver
     }
 
     public UInt64String Generation => new(generation);
+    /// <summary>变长消息（角色、自动体与 NPC 出现）的解码字段表；为空时用内置基线。</summary>
+    public TwWireSchemas? WireSchemas { get; init; }
     public CombatEntityObservation? LocalEntity => localEntity is { } id ? entities.GetValueOrDefault(id) : null;
     /// <summary>本机实体已确认时，本连接个人数据给出的本机角色 ID；否则为空。</summary>
     public ulong? LocalCharacterId => localEntity is null ? null : characterId;
@@ -309,7 +311,7 @@ public sealed partial class TwCombatObserver
     private void OnCharacterAppeared(ReadOnlySpan<byte> body, byte encoding)
     {
         TwCombatWire.RequireCompressedPrefix(body, encoding);
-        var character = TwCharacterAppearance.Decode(body);
+        var character = TwCharacterAppearance.Decode(body, WireSchemas);
         if (characterId is not null) { Bind(character); return; }
         if (unboundCharacters.Remove(character.EntityId, out var replaced)) unboundBytes -= replaced.Bytes;
         while (unboundCharacters.Count >= MaximumAppearances || unboundBytes + body.Length > MaximumAppearanceBytes)
@@ -349,7 +351,7 @@ public sealed partial class TwCombatObserver
     private void OnAutomatonAppeared(ReadOnlySpan<byte> body, byte encoding)
     {
         TwCombatWire.RequireCompressed(encoding);
-        var automaton = TwAutomatonAppearance.Decode(body);
+        var automaton = TwAutomatonAppearance.Decode(body, WireSchemas);
         memo.Remove(automaton.EntityId);
         if (!automaton.IsMonster && automaton.OwnerPlayerId is not (0 or ulong.MaxValue) && automaton.OwnerPlayerId != automaton.EntityId)
             owners[automaton.EntityId] = automaton.OwnerPlayerId;

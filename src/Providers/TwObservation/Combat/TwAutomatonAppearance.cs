@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Globalization;
-using System.Text.Json;
 
 namespace MabiTool.Providers.TwObservation.Combat;
 
@@ -30,15 +29,14 @@ public sealed record TwAutomatonIdentity(ulong EntityId, bool IsMonster, string?
 public static class TwAutomatonAppearance
 {
     private const string RootType = "Shared.Protocols.Replications.GroupReplicatedDatas.AutomatonPublicReplicatedData";
-    private static readonly JsonDocument Schema = JsonDocument.Parse(typeof(TwAutomatonAppearance).Assembly
-        .GetManifestResourceStream("MabiTool.Tw20261110AutomatonSchema")!);
 
-    public static TwAutomatonIdentity Decode(ReadOnlySpan<byte> body)
+    /// <param name="schemas">解码字段表（<see cref="TwWireSchemas.Automaton"/> 视图）；为空时用内置基线。</param>
+    public static TwAutomatonIdentity Decode(ReadOnlySpan<byte> body, TwWireSchemas? schemas = null)
     {
         if (body.Length > TwGameProtocol.MaximumBody) throw new InvalidDataException("Automaton prefix exceeds budget");
         try
         {
-            var reader = new TwGameProtocol.WireReader(body.ToArray(), Schema.RootElement);
+            var reader = new TwGameProtocol.WireReader(body.ToArray(), (schemas ?? TwWireSchemas.Baseline)[TwWireSchemas.Automaton]);
             var value = (Dictionary<string, object?>)reader.Value(RootType)!;
             var id = Convert.ToUInt64(value["Id"], CultureInfo.InvariantCulture);
             var identity = (Dictionary<string, object?>)value["AutomatonIdentity"]!;

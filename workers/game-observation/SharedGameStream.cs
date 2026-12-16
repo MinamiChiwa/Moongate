@@ -76,7 +76,9 @@ public sealed class SharedGameStream : IDisposable
         identityEnabled = build?.Identity.Enabled ?? true; musicEnabled = build?.Music.Enabled ?? true; combatEnabled = build?.Combat.Enabled ?? true;
         healthEnabled = build?.Health.Enabled ?? true; dungeonEnabled = build?.Dungeon.Enabled ?? true;
         translation = build?.ProtocolTranslation ?? TwProtocolTranslation.None;
-        Music = new(layout == CombatProtocolLayout.MusicOnly ? TwMusicProtocolMap.Reference : TwMusicProtocolMap.Tw20261110);
+        // 未登记构建的变长消息按核对时生成的字段表解码（见 TwWireSchemas）；已登记构建为空，用内置基线。
+        schemas = build?.Schemas;
+        Music = new(layout == CombatProtocolLayout.MusicOnly ? TwMusicProtocolMap.Reference : TwMusicProtocolMap.Tw20261110) { WireSchemas = schemas };
         inventorySelected = inventoryPrimary ?? (_ => true);
         // 共用流按当前兴趣分发：战斗 profile 只列出战斗协议号，库存协议号来自运行时客户端布局，
         // 因此候选集取全部已知协议号，由下方兴趣判定决定是否展开和分发。
@@ -182,7 +184,7 @@ public sealed class SharedGameStream : IDisposable
                             if (localDamage?.Invoke(this, local, now, false) == true) promotePending = true;
                         }
                     }
-                }, NextGeneration);
+                }, NextGeneration) { WireSchemas = schemas };
                 carrySeeded = false; carriedRevision = ulong.MaxValue;
                 SeedCombatIdentity();
             }
@@ -305,6 +307,7 @@ public sealed class SharedGameStream : IDisposable
     private bool ObserveMusic(int code) => identityEnabled && Music.Observes(code);
     /// <summary>未登记构建的协议号换算（见 <see cref="TwProtocolTranslation"/>）；已登记构建与编号未变时原样返回。</summary>
     private readonly TwProtocolTranslation translation;
+    private readonly TwWireSchemas? schemas;
     private int Baseline(int code) => translation.ToBaseline(code);
     /// <summary>
     /// 战斗解析尚无本机实体而共享身份已确认时，以该身份补足战斗起点：兴趣晚于登录或切图建立时不必等待下一次切图。
