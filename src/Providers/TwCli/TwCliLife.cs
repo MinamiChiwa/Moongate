@@ -44,6 +44,29 @@ public static class TwCliLifeParser
         return items is null ? null : new(root.TryGetProperty("craftingUnlocked", out var unlocked) && unlocked.ValueKind is JsonValueKind.True or JsonValueKind.False ? unlocked.GetBoolean() : null, items);
     }
 
+    /// <summary>
+    /// <c>get_items</c> 的响应（数组，或带 <c>items</c> 的对象）里显示名与 <paramref name="name"/> 完全相同的各行数量之和（背包与仓库合计）；
+    /// 没有这样的行时为 0，响应不是列表或某一行缺少数量时为空。
+    /// </summary>
+    public static long? ItemCount(JsonElement? body, string name)
+    {
+        var list = body switch
+        {
+            { ValueKind: JsonValueKind.Array } array => array,
+            { ValueKind: JsonValueKind.Object } root when root.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array => items,
+            _ => (JsonElement?)null
+        };
+        if (list is not { } rows) return null;
+        long total = 0;
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object || !string.Equals(Text(row, "DisplayName"), name, StringComparison.Ordinal)) continue;
+            if (Whole(row, "Count") is not { } count) return null;
+            total += count;
+        }
+        return total;
+    }
+
     private static IReadOnlyList<T>? Items<T>(JsonElement? body, Func<JsonElement, T?> read, string property = "items") where T : class
     {
         if (body is not { ValueKind: JsonValueKind.Object } root || !root.TryGetProperty(property, out var list) || list.ValueKind != JsonValueKind.Array) return null;

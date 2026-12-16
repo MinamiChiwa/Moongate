@@ -217,8 +217,10 @@ public sealed class LifeOverlayData : ObservableObject, IDisposable
         if (countdown.AnyDue) UpdateTick();
     }
 
+    // 排队项按设施串行推算已经开始（前一项本地到点）时按加工中写剩余，游戏里的状态等下一次读取更新。
     private string WorkTip(string facility, string name, int ordinal, LifeDotState state) =>
-        LifeText.WorkTip(name, state, state == LifeDotState.Done ? null : countdown.Remaining(facility, name, ordinal));
+        LifeText.WorkTip(name, state == LifeDotState.Scheduled && countdown.Started(facility, name, ordinal) ? LifeDotState.Working : state,
+            state == LifeDotState.Done ? null : countdown.Remaining(facility, name, ordinal));
 
     private void BuildFacilities()
     {
@@ -231,8 +233,8 @@ public sealed class LifeOverlayData : ObservableObject, IDisposable
                 rows[name] = row = new LifeOverlayFacility { Name = name, CollectCommand = new RelayCommand(_ => Collect(name)) };
             var works = current?.Queue?.Works.Where(x => x.Facility == name).ToList() ?? [];
             var full = current?.Facilities?.FirstOrDefault(x => x.Name == name)?.QueueFull == true;
-            var scheduled = Math.Min(4, LifeQueueLogic.Pending(current).Where(x => x.Kind == "alter" && x.Facility == name).Sum(LifeQueueLogic.RemainingCalls));
-            var signature = string.Concat(works.Select(x => x.Completed == true ? 'D' : x.State == "NotStarted" ? 'S' : 'W')) + new string('Q', scheduled) + (full ? "" : "+");
+            // 圆点只对应游戏里的加工项目与一个空槽；总队列里尚未排入游戏的项数写在副标题。
+            var signature = string.Concat(works.Select(x => x.Completed == true ? 'D' : x.State == "NotStarted" ? 'S' : 'W')) + (full ? "" : "+");
             if (signature != row.Signature)
             {
                 row.Signature = signature;
@@ -246,7 +248,6 @@ public sealed class LifeOverlayData : ObservableObject, IDisposable
                     var state = work.Completed == true ? LifeDotState.Done : work.State == "NotStarted" ? LifeDotState.Scheduled : LifeDotState.Working;
                     dots.Add(new LifeSlotDot { State = state, Command = state == LifeDotState.Done ? collect : null, Work = (name, work.Name, ordinal) });
                 }
-                for (var i = 0; i < scheduled; i++) dots.Add(new LifeSlotDot { State = LifeDotState.Scheduled, Tip = Pick("总队列里待执行", "總佇列裡待執行") });
                 if (!full) dots.Add(new LifeSlotDot { State = LifeDotState.Empty, Command = new RelayCommand(_ => OpenMenu(name)), Tip = Pick("空槽：点按安排加工", "空槽：點按安排加工") });
                 row.Dots = dots;
             }
@@ -258,15 +259,17 @@ public sealed class LifeOverlayData : ObservableObject, IDisposable
         if (!result.SequenceEqual(facilities)) facilities = result;
     }
 
-    // 紧凑的副标题：待领取数、加工中一项的剩余；有排队项目时另写全部完成还需。
+    // 紧凑的副标题：待领取数、加工中一项的剩余；有排队项目时另写全部完成还需；总队列里尚未排入游戏的项数写在最后。
     private string Subtitle(string facility)
     {
+        var pending = LifeQueueLogic.Pending(snapshot).Where(x => x.Kind == "alter" && x.Facility == facility).Sum(LifeQueueLogic.RemainingCalls);
         var done = snapshot?.Queue?.Works.Count(x => x.Facility == facility && x.Completed == true) ?? 0;
         var line = countdown.Facility(facility);
         var parts = new List<string>();
         if (done > 0) parts.Add(Pick($"{done} 待领取", $"{done} 待領取"));
         if (line.Current is { } current) parts.Add(current <= 0 ? Pick("即将完成", "即將完成") : LifeText.Duration(current));
         if (line.Queued > 0 && line.Total is { } total) parts.Add(Pick("全部 ", "全部 ") + LifeText.Duration(total));
+        if (pending > 0) parts.Add(Pick($"另有 {pending} 待排入", $"另有 {pending} 待排入"));
         return string.Join(" · ", parts);
     }
 

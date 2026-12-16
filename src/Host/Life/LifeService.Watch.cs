@@ -5,8 +5,9 @@ namespace MabiTool.Host.Life;
 
 /// <summary>
 /// 常驻读取，与“生活”页是否打开无关：CLI 工具连接后（或绑定的游戏会话变化后）读一次全部四块（加工队列、加工配方、制作、采集）；
-/// 加工中项目的剩余时间到点时重读加工队列，至多每 10 秒一次；读取失败的块（游戏刚启动、目录加载中等）按 15 秒起、每次加倍、至多 5 分钟的间隔自动重读，
-/// 读到后不再重读。不按固定间隔轮询命令行；队列执行中（执行器在任务之间自己重读）或其他功能占用游戏活动时不读。
+/// 加工中项目的剩余时间到点时重读加工队列，至多每 10 秒一次；游戏里有加工项目时，距上次读到加工队列满 3 分钟也重读一次，
+/// 以跟上用户在游戏里手动领取、排队或取消（没有加工项目时不定时读）；读取失败的块（游戏刚启动、目录加载中等）按 15 秒起、每次加倍、
+/// 至多 5 分钟的间隔自动重读，读到后不再重读。队列执行中（执行器在任务之间自己重读）或其他功能占用游戏活动时不读。
 /// </summary>
 public sealed partial class LifeService
 {
@@ -19,6 +20,9 @@ public sealed partial class LifeService
 
     /// <summary>读取失败后第一次自动重读的等待，之后每次加倍、至多 5 分钟；测试可调短。</summary>
     internal TimeSpan ReadRetryDelay { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>游戏里有加工项目时定时重读加工队列的间隔（从上次读到算起）；测试可调短。</summary>
+    internal TimeSpan WorksRefreshInterval { get; set; } = TimeSpan.FromMinutes(3);
     private Task? watch;
     private string? watchedSession;
     private DateTimeOffset lastWatchRead;
@@ -59,7 +63,7 @@ public sealed partial class LifeService
         {
             string[] failed;
             lock (gate) failed = [.. ResidentSections.Where(section => readRetries.TryGetValue(section, out var retry) && retry.Due <= now)];
-            var works = WorksDue() && now - lastWatchRead >= WatchGap && !failed.Contains("works");
+            var works = ((WorksDue() && now - lastWatchRead >= WatchGap) || WorksRefreshAt() <= now) && !failed.Contains("works");
             if (failed.Length == 0 && !works) return [];
             sections = works ? [.. failed, "works"] : failed;
         }
@@ -71,12 +75,21 @@ public sealed partial class LifeService
         return sections;
     }
 
-    /// <summary>下一次检查前的等待：加工中项目最早到点的时刻加 1 秒余量（至少 1 秒）；没有加工中的项目时 30 秒。</summary>
+    /// <summary>游戏里有加工项目时下一次定时重读的时刻；没有项目或还没读到时为最大值。</summary>
+    private DateTimeOffset WorksRefreshAt()
+    {
+        lock (gate)
+            return queue is { Works.Count: > 0 } && worksStatus.ReadAt is { } readAt ? readAt + WorksRefreshInterval : DateTimeOffset.MaxValue;
+    }
+
+    /// <summary>下一次检查前的等待：加工中项目最早到点的时刻加 1 秒余量（至少 1 秒）、定时重读与失败重读的时刻，取最早；都没有时 30 秒。</summary>
     private TimeSpan WatchDelay()
     {
+        var refresh = WorksRefreshAt();
         lock (gate)
         {
             var retry = readRetries.Count == 0 ? DateTimeOffset.MaxValue : readRetries.Values.Min(value => value.Due);
+            if (refresh < retry) retry = refresh;
             var due = queue is null || worksStatus.ReadAt is not { } readAt ? DateTimeOffset.MaxValue
                 : queue.Works.Where(work => work.Completed != true && work.State != "NotStarted" && work.RemainingSeconds is not null)
                     .Select(work => readAt + TimeSpan.FromSeconds(Math.Max(0, work.RemainingSeconds!.Value))).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();

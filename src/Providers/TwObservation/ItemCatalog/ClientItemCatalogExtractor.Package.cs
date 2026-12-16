@@ -18,7 +18,8 @@ internal sealed class ClientResourcePackage
     private const int MaxPackedResourceBytes = 64 * 1024 * 1024;
     private const uint MaxDecodedResourceBytes = 100_000_000;
     private const uint MaxIndexEntries = 2_000_000;
-    private const uint MaxDependencyGroups = 100_000;
+    // 依赖组随游戏更新增长（2026-12-16 更新后 AssetPackages 超过 10 万组）；与资源条目同一预算，内存由索引文件大小上限约束。
+    private const uint MaxDependencyGroups = MaxIndexEntries;
     private const uint MaxHashEntries = 2_000_000;
     private const uint MaxBuckets = 2_000_000;
     private const int MaxIndexTableBytes = 16 * 1024 * 1024;

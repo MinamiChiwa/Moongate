@@ -14,9 +14,9 @@ namespace MabiTool.Host.Life;
 public sealed partial class LifeService
 {
     private static readonly TimeSpan RenewInterval = TimeSpan.FromSeconds(10);
-    // 等待加工完成：没有加工中的项目时隔多久重读；到点后再等的余量；两次重读的最短与最长间隔；活动锁被占用时隔多久再试。
+    // 等待加工完成：没有加工中的项目时隔多久重读；到点后再等的余量；两次重读的最短间隔（最长间隔为 WorksRefreshInterval）；活动锁被占用时隔多久再试。
     private static readonly TimeSpan WaitPoll = TimeSpan.FromMinutes(2), WaitMargin = TimeSpan.FromSeconds(2),
-        WaitMinimum = TimeSpan.FromSeconds(10), WaitMaximum = TimeSpan.FromMinutes(10), OccupiedRetry = TimeSpan.FromSeconds(15);
+        WaitMinimum = TimeSpan.FromSeconds(10), OccupiedRetry = TimeSpan.FromSeconds(15);
     // 每小时确认框的自动确认：被拒绝后停顿再按空格，按完再等一会儿重发；确认后这段时间内再被同一原因拒绝即判定确认没有生效。
     private static readonly TimeSpan RunLimitPause = TimeSpan.FromSeconds(2), RunLimitSettle = TimeSpan.FromMilliseconds(1500),
         RunLimitRepeat = TimeSpan.FromMinutes(2), RunLimitLease = TimeSpan.FromSeconds(30);
@@ -27,6 +27,8 @@ public sealed partial class LifeService
     internal static TimeSpan CollectRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
     private const int CollectRetries = 3;
     private static readonly string[] NothingCollectable = ["gameCli.noAltering", "gameCli.noCompletedWork", "gameCli.noCompletedWorkAtFacility", "gameCli.notCompletedYet"];
+    // 加工或制作的材料不足（游戏在执行前拒绝）。
+    private const string MaterialShortage = "gameCli.notEnoughIngredient";
     private const string RunLimitOwner = "life-run-limit";
     private const ushort SpaceKey = 0x20;
 
@@ -50,6 +52,8 @@ public sealed partial class LifeService
         public LifeQueueWait? Wait;
         public bool WakeRequested;
         public TaskCompletionSource? WakeSignal;
+        /// <summary>本次运行中因材料不足跳过的任务（gate 保护）：留在队列里，本次不再执行，做完其余任务后暂停在第一项上。</summary>
+        public HashSet<string> Skipped { get; } = new(StringComparer.Ordinal);
         /// <summary>立即执行结束后恢复的队列状态。</summary>
         public (LifeQueueState State, string? Code, string? Detail, string? TaskId, int? Approved, string? Currency)? Restore;
         public Task? Task;
@@ -75,7 +79,12 @@ public sealed partial class LifeService
                 created.Restore = (queueState, pauseCode, pauseDetail, pauseTaskId, approvedCost, costCurrency);
                 active.Insert(0, only);
             }
-            else { queueState = LifeQueueState.Running; pauseCode = pauseDetail = pauseTaskId = null; }
+            else
+            {
+                queueState = LifeQueueState.Running; pauseCode = pauseDetail = pauseTaskId = null;
+                // 上次因材料不足跳过的任务这次重新尝试：清除原因，页面不再写“已跳过”。
+                foreach (var task in active.Where(x => !x.Immediate && x.LastCode == MaterialShortage)) task.LastCode = task.LastDetail = null;
+            }
             approvedCost = approved; estimatedSpent = 0; costCurrency = currency;
             runner = created;
             Changed();
@@ -108,8 +117,8 @@ public sealed partial class LifeService
                     else
                     {
                         MarkWaiting(run, tables);
-                        task = active.FirstOrDefault(x => !x.Immediate && !x.WaitingSlot && x.State is LifeTaskState.Pending or LifeTaskState.Running);
-                        waitAll = task is null && active.Any(x => !x.Immediate && x.WaitingSlot);
+                        task = active.FirstOrDefault(x => Runnable(run, x) && !x.WaitingSlot);
+                        waitAll = task is null && active.Any(x => Runnable(run, x) && x.WaitingSlot);
                     }
                 }
                 if (waitAll)
@@ -120,7 +129,13 @@ public sealed partial class LifeService
                 }
                 lock (gate)
                 {
-                    if (task is null) break;
+                    if (task is null)
+                    {
+                        // 其余任务都做完了，只剩本次因材料不足跳过的：暂停在第一项上并写明原因，补足材料后继续会重新尝试。
+                        if (active.FirstOrDefault(x => run.Skipped.Contains(x.Id) && x.State is LifeTaskState.Pending or LifeTaskState.Running) is { } skipped)
+                            halt = new(skipped, skipped.LastCode ?? MaterialShortage, skipped.LastDetail, false);
+                        break;
+                    }
                     var unitCost = UnitCost(catalog, task.Kind);
                     unit = unitCost?.Amount ?? 0;
                     task.CostText = unitCost?.Text ?? task.CostText;
@@ -162,16 +177,13 @@ public sealed partial class LifeService
                         continue;
                     }
                 }
+                // 采集前读一次该物品的持有总数：命令行等待超时时据此核对实际获得的数量（读不到时为空）。
+                var held = task.Kind == "gather" ? await life.ItemCountAsync(task.Target, ct).ConfigureAwait(false) : null;
                 var outcome = await ExecuteRoundAsync(task, workName, batch, lease.Proof, ct).ConfigureAwait(false);
-                // 命令行在它的时限内没等到采集结束（采集一轮几分钟也正常，动作仍在游戏里进行）：不暂停，等游戏里这次采集结束，
-                // 按这一次的目标数量计入后继续；查不到游戏里的动作状态时照常按超时暂停。
                 if (task.Kind == "gather" && outcome.Kind != TwCliLifeKind.Interrupted && Code(outcome) == "gameCli.timeout")
-                {
-                    lock (gate) { task.LastCode = "life.waitingGameAction"; Changed(); }
-                    if (await WaitForGameActionAsync(ct).ConfigureAwait(false))
-                        outcome = new(TwCliLifeKind.Completed, "gameCli.timeoutRecovered", outcome.Message, Target: GatherPerCall, Cost: outcome.Cost);
-                }
+                    outcome = await RecoverGatherTimeoutAsync(task, outcome, held, ct).ConfigureAwait(false);
                 var finished = false;
+                var shortage = false;
                 string? slotFull = null;
                 var confirmRunLimit = false;
                 string? collectRefused = null;
@@ -191,7 +203,9 @@ public sealed partial class LifeService
                     // 制作次数超过游戏给出的单次上限：在执行前拒绝、不扣费，这项改按 maxCount 分批，紧接着重发。
                     var smallerBatch = task.Kind == "craft" && outcome.Kind == TwCliLifeKind.Rejected && Code(outcome) == "gameCli.invalidCount"
                         && outcome.MaxCount is { } allowed && allowed >= 1 && allowed < batch;
-                    if (!outcome.NotSent && !queueFull && !runLimit && !smallerBatch) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
+                    // 材料不足：游戏在排队或制作前拒绝、不扣费；按队列执行时这一项本次先跳过（留在队列里），继续后面的任务，不暂停整队。
+                    shortage = !run.Immediate && task.Kind is "alter" or "craft" && outcome.Kind == TwCliLifeKind.Rejected && Code(outcome) == MaterialShortage;
+                    if (!outcome.NotSent && !queueFull && !runLimit && !smallerBatch && !shortage) estimatedSpent = (int)Math.Min(int.MaxValue, estimatedSpent + unit);
                     var success = outcome.Kind switch
                     {
                         TwCliLifeKind.Completed => task.Kind is "gather" or "craft",
@@ -218,6 +232,15 @@ public sealed partial class LifeService
                         run.Current = null;
                         if (task.Done >= task.Count) { Finish(task, LifeTaskState.Completed); finished = true; lastAction = Describe(task, LifeActionPhase.Completed); }
                         else task.State = LifeTaskState.Pending;
+                        Changed();
+                    }
+                    else if (shortage)
+                    {
+                        run.Skipped.Add(task.Id);
+                        task.LastCode = MaterialShortage;
+                        task.LastDetail = outcome.BlockedKind ?? outcome.Message;
+                        task.State = LifeTaskState.Pending;
+                        run.Current = null;
                         Changed();
                     }
                     else if (smallerBatch)
@@ -318,7 +341,8 @@ public sealed partial class LifeService
                         revision = checked(revision + 1);
                     }
                 }
-                else if (finished) await ReReadAsync(task.Kind, CancellationToken.None).ConfigureAwait(false);
+                // 跳过材料不足的一项后重读配方，页面据此写出缺少的材料。
+                else if (finished || shortage) await ReReadAsync(task.Kind, CancellationToken.None).ConfigureAwait(false);
                 // 加工排了一项：读加工队列，项目数随之更新，槽位数已知时据此判断下一项是否要等。
                 else if (task.Kind == "alter") await ReReadAsync("works", CancellationToken.None).ConfigureAwait(false);
                 else if (WorksDue()) await ReReadAsync("works", CancellationToken.None).ConfigureAwait(false);
@@ -416,6 +440,25 @@ public sealed partial class LifeService
         return null;
     }
 
+    /// <summary>
+    /// 采集被以超时返回时的处理，不暂停整队：
+    /// 游戏报告超时并带获得数量（动作已停下）时按这个数量计入；
+    /// 命令行在它的时限内没等到采集结束（低概率的采集物一轮要很久，动作仍在游戏里进行）时，等游戏里这次采集结束，
+    /// 按持有总数实际增加的数量计入（同一采集点的其他掉落不算），读不到持有数量时按这次的目标数量计入。
+    /// 查不到游戏里的动作状态时返回原结果，照常按超时暂停。
+    /// </summary>
+    private async Task<TwCliLifeOutcome> RecoverGatherTimeoutAsync(QueueTask task, TwCliLifeOutcome outcome, long? held, CancellationToken ct)
+    {
+        if (outcome.Gained is { } reported)
+            return new(TwCliLifeKind.Completed, "gameCli.timeoutRecovered", outcome.Message, Gained: reported, Target: outcome.Target, Cost: outcome.Cost);
+        lock (gate) { task.LastCode = "life.waitingGameAction"; Changed(); }
+        if (!await WaitForGameActionAsync(ct).ConfigureAwait(false)) return outcome;
+        var now = held is null ? null : await life.ItemCountAsync(task.Target, ct).ConfigureAwait(false);
+        return now is { } after && held is { } before
+            ? new(TwCliLifeKind.Completed, "gameCli.timeoutRecovered", outcome.Message, Gained: Math.Max(0, after - before), Target: GatherPerCall, Cost: outcome.Cost)
+            : new(TwCliLifeKind.Completed, "gameCli.timeoutAssumed", outcome.Message, Target: GatherPerCall, Cost: outcome.Cost);
+    }
+
     /// <summary>每隔一会儿读游戏里的动作状态，直到没有进行中的动作（真）；读不到状态或超过时限为假。</summary>
     private async Task<bool> WaitForGameActionAsync(CancellationToken ct)
     {
@@ -504,7 +547,7 @@ public sealed partial class LifeService
         var changed = false;
         var full = new Dictionary<string, bool>(StringComparer.Ordinal);
         bool Full(string facility) => full.TryGetValue(facility, out var value) ? value : full[facility] = FullSource(facility, RecipesFull(facility, tables)) is not null;
-        foreach (var task in active.Where(x => !x.Immediate && x.State is LifeTaskState.Pending or LifeTaskState.Running).ToArray())
+        foreach (var task in active.Where(x => Runnable(run, x)).ToArray())
         {
             if (task.Kind == "alter" && task.Facility is null && LifeClassifier.Alter(tables.State, tables.Reason, tables.Tables, task.Target).Group is { } place)
             { task.Facility = place; changed = true; }
@@ -539,14 +582,14 @@ public sealed partial class LifeService
                 string[] facilities;
                 lock (gate)
                 {
-                    var pending = active.Where(x => !x.Immediate && x.State is LifeTaskState.Pending or LifeTaskState.Running).ToArray();
+                    var pending = active.Where(x => Runnable(run, x)).ToArray();
                     if (pending.Length == 0) { SetWait(run, null); return null; }
                     first = pending[0];
                     if (run.PauseRequested) { SetWait(run, null); return new(first, "life.pausedByUser", null, false); }
                     MarkWaiting(run, tables);
-                    ready = active.Any(x => !x.Immediate && !x.WaitingSlot && x.State is LifeTaskState.Pending or LifeTaskState.Running);
-                    facilities = [.. active.Where(x => x.WaitingSlot).Select(x => x.Facility!).Distinct(StringComparer.Ordinal)];
-                    if (!ready) SetWait(run, new("life.waitingSlot", null, NextWorksCheck(facilities), facilities));
+                    ready = active.Any(x => Runnable(run, x) && !x.WaitingSlot);
+                    facilities = [.. active.Where(x => Runnable(run, x) && x.WaitingSlot).Select(x => x.Facility!).Distinct(StringComparer.Ordinal)];
+                    if (!ready) SetWait(run, new("life.waitingSlot", null, NextWorksCheck(), facilities));
                 }
                 if (ready)
                 {
@@ -599,21 +642,29 @@ public sealed partial class LifeService
         revision = checked(revision + 1);
     }
 
-    /// <summary>下一次重读加工队列的时刻：等待设施里加工中项目最早到点之后再等 2 秒；没有加工中项目时约 2 分钟。调用方持有 gate。</summary>
-    private DateTimeOffset NextWorksCheck(IReadOnlyCollection<string> facilities)
+    /// <summary>
+    /// 下一次重读加工队列的时刻：任一设施里加工中项目最早到点之后再等 2 秒（等待设施以外的设施完成时同样及时读到，页面倒计时随之更新）；
+    /// 没有加工中项目时约 2 分钟；至多间隔 <see cref="WorksRefreshInterval"/>，跟上用户在游戏里的手动领取或排队（等待期间常驻读取不进行）。
+    /// 调用方持有 gate。
+    /// </summary>
+    private DateTimeOffset NextWorksCheck()
     {
         var now = clock.GetUtcNow();
         TimeSpan? soonest = null;
         if (queue is not null && worksStatus.ReadAt is { } readAt)
             foreach (var work in queue.Works)
-                if (facilities.Contains(work.Facility, StringComparer.Ordinal) && work.Completed != true && work.State != "NotStarted" && work.RemainingSeconds is { } seconds)
+                if (work.Completed != true && work.State != "NotStarted" && work.RemainingSeconds is { } seconds)
                 {
                     var due = readAt + TimeSpan.FromSeconds(seconds) + WaitMargin - now;
                     if (soonest is null || due < soonest) soonest = due;
                 }
         var wait = soonest ?? WaitPoll;
-        return now + (wait < WaitMinimum ? WaitMinimum : wait > WaitMaximum ? WaitMaximum : wait);
+        return now + (wait < WaitMinimum ? WaitMinimum : wait > WorksRefreshInterval ? WorksRefreshInterval : wait);
     }
+
+    // 调用方持有 gate：按队列执行时这一项可以执行或等待（待执行或执行中，不是立即执行的单项，也没有在本次运行中因材料不足跳过）。
+    private static bool Runnable(Runner run, QueueTask task) =>
+        !task.Immediate && !run.Skipped.Contains(task.Id) && task.State is LifeTaskState.Pending or LifeTaskState.Running;
 
     // 等到时间到、被唤醒（队列编辑、暂停）或取消（停止当前、紧急停止）。唤醒信号的后续在线程池上运行，不在唤醒方持有 gate 时执行。
     private async Task SleepAsync(Runner run, TimeSpan delay, CancellationToken ct)

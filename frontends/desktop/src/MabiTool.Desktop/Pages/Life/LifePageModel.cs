@@ -20,7 +20,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
 {
     public const string Surface = "life";
     // 数量上限：加工的项数、制作次数、采集的目标数量（与后端相同，几乎不设限，实际执行以确认的花费为限）。
-    private const int MaximumRounds = 99_999, MaximumCraftCount = 99_999, MaximumGatherCount = 99_999, ExtraScheduledDots = 6;
+    private const int MaximumRounds = 99_999, MaximumCraftCount = 99_999, MaximumGatherCount = 99_999;
     // 采集分组的展开状态：本次运行内保持，默认折叠。
     private static readonly HashSet<string> expandedSkills = new(StringComparer.Ordinal);
     /// <summary>测试用：清掉本次运行里记下的展开状态。</summary>
@@ -702,17 +702,16 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
                 facilityTiles[name] = tile = new LifeFacilityTile { Name = name, CollectCommand = new RelayCommand(_ => Collect(name)) };
             var works = current?.Queue?.Works.Where(x => x.Facility == name).ToList() ?? [];
             var full = current?.Facilities?.FirstOrDefault(x => x.Name == name)?.QueueFull == true;
-            var scheduled = LifeQueueLogic.Pending(current).Where(x => x.Kind == "alter" && x.Facility == name).Sum(LifeQueueLogic.RemainingCalls);
             tile.Completed = works.Count(x => x.Completed == true);
             tile.CanCollect = CanCollect;
             tile.CanArrange = CanQueue && !full;
             var capacity = current?.Facilities?.FirstOrDefault(x => x.Name == name)?.SlotCapacity;
             tile.FullNote = !full ? string.Empty
                 : capacity is { } slots ? Pick($"槽位已满（共 {slots} 格）", $"槽位已滿（共 {slots} 格）") : Pick("槽位已满", "槽位已滿");
+            // 圆点只对应游戏里的加工项目与一个空槽；总队列里尚未排入游戏的项数写在副标题，不画成槽位。
             var states = works.Select(x => x.Completed == true ? 'D' : x.State == "NotStarted" ? 'S' : 'W').ToList();
-            var extra = Math.Min(scheduled, ExtraScheduledDots);
-            var signature = new string([.. states]) + new string('Q', extra) + (full ? string.Empty : "+") + "|" + scheduled + "|" + (tile.CanArrange ? 1 : 0);
-            if (!tile.SetDots(signature, () => Dots(name, works, extra, scheduled, full, tile.CanArrange)))
+            var signature = new string([.. states]) + (full ? string.Empty : "+") + "|" + (tile.CanArrange ? 1 : 0);
+            if (!tile.SetDots(signature, () => Dots(name, works, full, tile.CanArrange)))
                 foreach (var dot in tile.Dots) if (dot.Work is { } work) dot.Tip = WorkTip(work.Facility, work.Name, work.Ordinal, dot.State);
             tile.Subtitle = FacilitySubtitle(name);
             desired.Add(tile);
@@ -720,7 +719,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         LifeSync.Sync(Facilities, desired);
     }
 
-    private IReadOnlyList<LifeSlotDot> Dots(string facility, IReadOnlyList<LifeAlterWork> works, int extra, int scheduled, bool full, bool canArrange)
+    private IReadOnlyList<LifeSlotDot> Dots(string facility, IReadOnlyList<LifeAlterWork> works, bool full, bool canArrange)
     {
         var dots = new List<LifeSlotDot>();
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -736,8 +735,6 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
                 Tip = WorkTip(facility, work.Name, ordinal, state)
             });
         }
-        for (var i = 0; i < extra; i++)
-            dots.Add(new LifeSlotDot { State = LifeDotState.Scheduled, Tip = Pick($"总队列里还有 {scheduled} 项该设施的加工待执行", $"總佇列裡還有 {scheduled} 項該設施的加工待執行") });
         if (!full)
             dots.Add(new LifeSlotDot
             {
@@ -747,13 +744,22 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         return dots;
     }
 
+    // 排队项按设施串行推算已经开始（前一项本地到点）时按加工中写剩余，游戏里的状态等下一次读取更新。
     private string WorkTip(string facility, string name, int ordinal, LifeDotState state) =>
-        LifeText.WorkTip(name, state, state == LifeDotState.Done ? null : countdown.Remaining(facility, name, ordinal));
+        LifeText.WorkTip(name, state == LifeDotState.Scheduled && countdown.Started(facility, name, ordinal) ? LifeDotState.Working : state,
+            state == LifeDotState.Done ? null : countdown.Remaining(facility, name, ordinal));
 
-    // 设施块副标题：待领取数、加工中一项的剩余、全部完成还需（设施内逐项加工，有排队项目时才另写全部完成）。
+    // 设施块副标题：待领取数、加工中一项的剩余、全部完成还需（设施内逐项加工，有排队项目时才另写全部完成），
+    // 最后写总队列里该设施尚未排入游戏的项数（这些不占游戏里的槽位，不画成圆点）。
     private string FacilitySubtitle(string facility)
     {
-        if (snapshot?.Works.State.KnownValue != LifeReadState.Loaded) return Pick("加工队列未读取", "加工佇列未讀取");
+        var pending = LifeQueueLogic.Pending(snapshot).Where(x => x.Kind == "alter" && x.Facility == facility).Sum(LifeQueueLogic.RemainingCalls);
+        var waiting = pending > 0 ? Pick($"总队列另有 {pending} 项待排入", $"總佇列另有 {pending} 項待排入") : null;
+        if (snapshot?.Works.State.KnownValue != LifeReadState.Loaded)
+        {
+            var unread = Pick("加工队列未读取", "加工佇列未讀取");
+            return waiting is null ? unread : unread + " · " + waiting;
+        }
         var parts = new List<string>();
         var done = snapshot.Queue?.Works.Count(x => x.Facility == facility && x.Completed == true) ?? 0;
         if (done > 0) parts.Add(Pick($"{done} 项待领取", $"{done} 項待領取"));
@@ -764,6 +770,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
                 : Pick($"{line.Working} 项进行中", $"{line.Working} 項進行中"));
         if (line.Queued > 0)
             parts.Add(line.Total is { } total ? Pick("全部完成 ", "全部完成 ") + LifeText.Duration(total) : Pick($"{line.Queued} 项排队中", $"{line.Queued} 項排隊中"));
+        if (waiting is not null) parts.Add(waiting);
         return parts.Count == 0 ? Pick("空闲", "空閒") : string.Join(" · ", parts);
     }
 
@@ -893,6 +900,8 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         row.StateText = current ? Pick("执行中", "執行中")
             : row.IsPausedHere ? Pick("暂停在这一项", "暫停在這一項")
             : task.WaitingSlot ? Pick("等待槽位", "等待槽位")
+            // 材料不足的加工或制作：本次运行先跳过，做完其余任务后暂停在这一项。
+            : waiting && queue.State.KnownValue == LifeQueueState.Running && task.LastCode == "gameCli.notEnoughIngredient" ? Pick("已跳过", "已跳過")
             : state switch
             {
                 LifeTaskState.Completed => Pick("已完成", "已完成"),
@@ -923,7 +932,8 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
         // 领取轮到时没有已完成的加工：记为完成，写明原因。
         if (task.LastCode == "life.nothingToCollect") return LifeText.Reason(task.LastCode);
         if (task.Results.LastOrDefault() is not { } last) return string.Empty;
-        var got = last.Code == "gameCli.timeoutRecovered" ? LifeText.Reason(last.Code) : last.Outcome.KnownValue switch
+        // 采集等待超时后计入：读到实际数量时写获得数并注明，读不到时写明按目标计入。
+        var got = last.Code == "gameCli.timeoutAssumed" ? LifeText.Reason(last.Code) : last.Outcome.KnownValue switch
         {
             LifeRoundOutcome.Completed => last.Gained is { } gained ? task.Kind == "gather" ? Pick($"获得 {gained} 个", $"獲得 {gained} 個") : Pick($"获得 {gained}", $"獲得 {gained}")
                 : last.CraftCount is { } crafted ? Pick($"完成 {crafted} 次制作", $"完成 {crafted} 次製作") : Pick("已完成", "已完成"),
@@ -931,6 +941,7 @@ public sealed class LifePageModel : ObservableObject, IDisposable, IPageLifecycl
             LifeRoundOutcome.Collected => Pick($"领取 {LifeText.Number(last.Collected)} 项", $"領取 {LifeText.Number(last.Collected)} 項"),
             _ => string.Empty
         };
+        if (last.Code == "gameCli.timeoutRecovered") got += Pick("（", "（") + LifeText.Reason(last.Code) + Pick("）", "）");
         var rewards = last.Rewards.Count == 0 ? string.Empty : "：" + LifeText.Rewards(last.Rewards);
         var cost = last.Spent is { } spent ? Pick($" · 花费 {spent}，剩余 {LifeText.Number(last.Left)} {last.CostCurrency}", $" · 花費 {spent}，剩餘 {LifeText.Number(last.Left)} {last.CostCurrency}")
             : last.Cost is { Length: > 0 } raw ? Pick(" · 花费：", " · 花費：") + raw : string.Empty;
