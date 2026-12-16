@@ -19,7 +19,7 @@ from .managed_layout_contract import CONTRACT_ID, LAYOUTS
 
 PALETTE = 'MM.Client.Presentation.UI.Instances.StageScene.Dyeing.DyeingPaletteInstanceImpl'
 INPUT = 'MM.Client.Framework.InputSystem.MMInputSystem'
-DISCOVERY_VERSION = 2
+DISCOVERY_VERSION = 3
 _AUTHORITY = object()
 _cache = OrderedDict()
 _lock = Lock()
@@ -35,8 +35,22 @@ def matches_fingerprints(adapter, hashes):
             and adapter.unity_layout.sha256 == hashes.get('unityplayer'))
 
 
+EXACT_PARENTS = frozenset({None, 'System.ValueType', 'System.Enum'})
+
+
+def layout_compatible(expected, actual):
+    """Same parent and every reviewed field; value types and interfaces exactly."""
+    parent, fields = expected
+    if actual[0] != parent:
+        return False
+    if parent in EXACT_PARENTS:
+        return list(actual[1]) == list(fields)
+    present = set(actual[1])
+    return all(field in present for field in fields)
+
+
 def validate_layout(build):
-    """Require unique definitions, including parents and every field's type."""
+    """Require unique definitions whose reviewed fields keep name, offset and type."""
     found = {}
     for index, (definition, name) in enumerate(build.types):
         if index % 1024 == 0:
@@ -47,7 +61,7 @@ def validate_layout(build):
             raise ValueError('Ambiguous metadata class: ' + name)
         actual = (build.type_name(definition[4]),
                   [(f['name'], f['offset'], f['type_name']) for f in build.field_offsets(index)])
-        if actual != LAYOUTS[name]:
+        if not layout_compatible(LAYOUTS[name], actual):
             raise ValueError('Unsupported managed metadata layout: ' + name)
         found[name] = (index, definition)
     missing = LAYOUTS.keys() - found.keys()
@@ -94,7 +108,7 @@ def _class_slot(build, entry):
 
 
 def resolve_unity_layout(files, hashes, check=lambda: None):
-    """Registered UnityPlayer layout, or one located from the file's static features."""
+    """Registered UnityPlayer layout, or one proven from the file's own Unity icall implementations."""
     known = unity_layout_for(hashes.get('unityplayer'))
     if known is not None:
         return known

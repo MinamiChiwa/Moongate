@@ -609,13 +609,13 @@
           "path": "work/studio/native_live/adaptive_build.py",
           "sha256": "5933b54cfba299ca69dbefd455aa4c6cee67765666f61faae5d7b464fef1e479",
           "localPath": "workers/color-engine/mabitool_color/_vendor/native_live/adaptive_build.py",
-          "adaptation": "保留原基线；同步原仓库提交 3c2942e（PR #18）的 v2 地址发现修复，按目标类有效 64 位读取引用判定唯一槽位，排除无关标记、窄字段和写入指令；UnityPlayer 未登记时改用同引擎版本的静态定位布局；本局放行的截图核验允许色码文字未读出的卡按色块与游戏色码核验（至少另有一卡文字一致）"
+          "adaptation": "保留原基线；同步原仓库提交 3c2942e（PR #18）的 v2 地址发现修复，按目标类有效 64 位读取引用判定唯一槽位，排除无关标记、窄字段和写入指令；UnityPlayer 未登记时改用由 Unity icall 实现证实读取偏移的静态定位布局（不按引擎版本号拦截）；托管布局核对改为引用类型按已用字段子集、值类型完全一致；本局放行的截图核验允许色码文字未读出的卡按色块与游戏色码核验（至少另有一卡文字一致）"
         },
         {
           "path": "work/studio/native_live/build_adapters.py",
           "sha256": "b3ea25b01489b21231cd4209a1988288ec6e6f50dcf7dd7db6ae37a60495006a",
           "localPath": "workers/color-engine/mabitool_color/_vendor/native_live/build_adapters.py",
-          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；Unity 布局增加诊断鼠标缓存偏移与本进程静态定位登记；算法保持来源实现"
+          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；Unity 布局增加诊断鼠标缓存偏移与本进程静态定位登记；读取所用的引擎原生偏移集中为 NATIVE_OFFSETS；算法保持来源实现"
         },
         {
           "path": "work/studio/native_live/build_layout.py",
@@ -687,7 +687,7 @@
           "path": "work/studio/native_live/managed_layout_contract.py",
           "sha256": "5863165df74e6ebfabe1d2fa6ab55ab9b67e51f647eba95fd8584ffd061b7b1f",
           "localPath": "workers/color-engine/mabitool_color/_vendor/native_live/managed_layout_contract.py",
-          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；算法保持来源实现"
+          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；移除读取代码未使用的 UnityEngine.InputSystem.InputManager，加入读取代码依赖的 UnityEngine.Object.m_CachedPtr；算法保持来源实现"
         },
         {
           "path": "work/studio/native_live/map_unity_window.py",
@@ -741,13 +741,13 @@
           "path": "work/studio/native_live/read_native_rect.py",
           "sha256": "02d0791900da35c21289b0b81ad42abec0cf835bb92f964f531c0dc87f3f4a96",
           "localPath": "workers/color-engine/mabitool_color/_vendor/native_live/read_native_rect.py",
-          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；接受登记或同引擎版本定位的 UnityPlayer；算法保持来源实现"
+          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；接受登记或经 icall 证实偏移的定位 UnityPlayer；原生偏移取自 NATIVE_OFFSETS；算法保持来源实现"
         },
         {
           "path": "work/studio/native_live/read_native_transform.py",
           "sha256": "2636a5001e4268900a68b710d2b01dc061835ff80111eb7fc4a5758f6884ef50",
           "localPath": "workers/color-engine/mabitool_color/_vendor/native_live/read_native_transform.py",
-          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；接受登记或同引擎版本定位的 UnityPlayer；算法保持来源实现"
+          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；接受登记或经 icall 证实偏移的定位 UnityPlayer；原生偏移取自 NATIVE_OFFSETS；算法保持来源实现"
         },
         {
           "path": "work/studio/native_live/read_toucharea_geometry.py",
@@ -765,7 +765,7 @@
           "path": "work/studio/native_live/read_unity_screen.py",
           "sha256": "a9b3fb4aab4f81886d9f0afc9b1a60e9ab9889ce7514caeae7580a3594c0f3eb",
           "localPath": "workers/color-engine/mabitool_color/_vendor/native_live/read_unity_screen.py",
-          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；Screen 全局偏移取自 Unity 布局并读出视口；算法保持来源实现"
+          "adaptation": "本地模块导入改为 mabitool_color._vendor 命名空间；Screen 全局偏移取自 Unity 布局并读出视口；原生偏移取自 NATIVE_OFFSETS；算法保持来源实现"
         },
         {
           "path": "work/studio/native_live/refinement.py",
