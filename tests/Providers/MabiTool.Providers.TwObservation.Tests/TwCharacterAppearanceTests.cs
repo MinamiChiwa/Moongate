@@ -69,7 +69,7 @@ public sealed class TwCharacterAppearanceTests
     }
 
     internal static byte[] Prefix(ulong entity = 0x100000001, ulong character = 0x200000002,
-        string text = "", int? countOverride = null, byte boolOverride = 0, int? stringBytesOverride = null)
+        string text = "", int? countOverride = null, byte boolOverride = 0, int? stringBytesOverride = null, JsonElement? types = null)
     {
         using var schema = JsonDocument.Parse(typeof(TwCharacterAppearance).Assembly.GetManifestResourceStream("MabiTool.Tw20261110CharacterSchema")!);
         using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream, Encoding.Unicode, true);
@@ -94,8 +94,13 @@ public sealed class TwCharacterAppearanceTests
             }
             if (name.EndsWith("[]", StringComparison.Ordinal)) { writer.Write(countOverride ?? 0); return; }
             if (name.Contains('<', StringComparison.Ordinal))
-            { if (name.Contains("Nullable`1", StringComparison.Ordinal)) writer.Write((byte)1); else writer.Write(countOverride ?? 0); return; }
-            var record = schema.RootElement.GetProperty(name);
+            {
+                // Nullable：int64 以标志 0 表示空，枚举以标志 1 表示空，两者都不再跟值。
+                if (name.Contains("Nullable`1", StringComparison.Ordinal)) writer.Write(name.EndsWith("<int64>", StringComparison.Ordinal) ? (byte)0 : (byte)1);
+                else writer.Write(countOverride ?? 0);
+                return;
+            }
+            var record = (types ?? schema.RootElement).GetProperty(name);
             if (record.GetProperty("parent").GetString() == "System.Enum") { Write(record.GetProperty("fields")[0].GetProperty("type").GetString()!); return; }
             Write(record.GetProperty("parent").GetString()!);
             foreach (var item in record.GetProperty("fields").EnumerateArray()) Write(item.GetProperty("type").GetString()!, item.GetProperty("name").GetString()!);

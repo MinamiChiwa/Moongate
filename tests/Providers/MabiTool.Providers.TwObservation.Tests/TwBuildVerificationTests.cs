@@ -96,8 +96,79 @@ public sealed class TwBuildVerificationTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
+    /// <summary>
+    /// 台服 2026-12-16：角色与自动体出现经过的 ActorDisplayReplicatedData 中间插入 MoveAnimSpeed，频道全局数据末尾增加字段。
+    /// 按客户端生成解码字段表后全部能力启用，结论带字段表；所需字段改名则身份停用，其余随之停用。
+    /// </summary>
+    [Fact]
+    public void InsertedVariableLengthFieldsKeepCapabilitiesWithClientTables()
+    {
+        const string actorDisplay = "Shared.Protocols.Replications.ReplicatedDatas.ActorDisplayReplicatedData";
+        var verdict = TwBuildVerification.Verify(Build, Facts(baseline =>
+        {
+            var fields = (JsonArray)baseline["types"]![actorDisplay]!["fields"]!;
+            fields.Insert(fields.Select((field, at) => (field, at)).Single(item => item.field!["name"]!.GetValue<string>() == "Scale").at + 1,
+                new JsonObject { ["name"] = "MoveAnimSpeed", ["type"] = "float32" });
+            ((JsonArray)baseline["types"]!["Shared.Protocols.Replications.GroupReplicatedDatas.ChannelGlobalReplicatedData"]!["fields"]!)
+                .Add(new JsonObject { ["name"] = "ChannelTimeScale", ["type"] = "float32" });
+        }));
+        Assert.Equal((true, true, true, true, true), (verdict.Identity.Enabled, verdict.Music.Enabled, verdict.Combat.Enabled, verdict.Health.Enabled, verdict.Dungeon.Enabled));
+        Assert.False(verdict.WireSchemas.IsBaseline);
+        Assert.Contains(verdict.WireSchemas[TwWireSchemas.Character].GetProperty(actorDisplay).GetProperty("fields").EnumerateArray(),
+            field => field.GetProperty("name").GetString() == "MoveAnimSpeed");
+
+        var renamed = TwBuildVerification.Verify(Build, Facts(baseline =>
+            ((JsonArray)baseline["types"]![actorDisplay]!["fields"]!).Single(field => field!["name"]!.GetValue<string>() == "Scale")!["name"] = "DisplayScale"));
+        Assert.Equal(new TwCapabilityCheck(false, TwBuildVerification.LayoutChanged), renamed.Identity);
+        Assert.Equal((false, false), (renamed.Music.Enabled, renamed.Combat.Enabled));
+
+        // 只有频道快照无法解码时，身份所需视图不可用，同样停用。
+        var channel = TwBuildVerification.Verify(Build, Facts(baseline =>
+            ((JsonArray)baseline["types"]!["Shared.Protocols.Replications.GroupReplicatedDatas.ChannelGlobalReplicatedData"]!["fields"]!)
+                .Add(new JsonObject { ["name"] = "ChannelTimeScale", ["type"] = "System.Collections.Generic.Queue`1<int32>" })));
+        Assert.Equal(new TwCapabilityCheck(false, TwBuildVerification.LayoutChanged), channel.Identity);
+    }
+
+    [Fact]
+    public void CachedVerdictCarriesTheClientTablesAndIsIgnoredWithoutThem()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mabitool-build-verdict-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var hashes = new TwClientHashes(new string('a', 64), new string('b', 64), new string('c', 64));
+            var verdict = TwBuildVerification.Verify(Build, Facts(_ => { }));
+            TwBuildVerdictCache.Write(root, hashes, verdict);
+            var cached = TwBuildVerdictCache.Read(root, hashes)!;
+            Assert.True(cached.Combat.Enabled); Assert.False(cached.WireSchemas.IsBaseline);
+            foreach (var view in TwWireSchemas.Names)
+                Assert.True(JsonNode.DeepEquals(JsonNode.Parse(verdict.WireSchemas[view].GetRawText()), JsonNode.Parse(cached.WireSchemas[view].GetRawText())), view);
+
+            // 规则版本 5 的旧缓存（没有字段表）不使用。
+            var file = Directory.GetFiles(root, "tw-*.json").Single();
+            var current = File.ReadAllText(file);
+            var entry = JsonNode.Parse(current)!.AsObject();
+            entry["rulesVersion"] = 5;
+            File.WriteAllText(file, entry.ToJsonString());
+            Assert.Null(TwBuildVerdictCache.Read(root, hashes));
+
+            // 已启用能力的字段表缺失或被改坏：不使用缓存（重新读取客户端），不回退到内置基线。
+            entry = JsonNode.Parse(current)!.AsObject();
+            entry["schemas"]!.AsObject().Remove(TwWireSchemas.ChannelMusic);
+            File.WriteAllText(file, entry.ToJsonString());
+            Assert.Null(TwBuildVerdictCache.Read(root, hashes));
+            entry.Remove("schemas");
+            File.WriteAllText(file, entry.ToJsonString());
+            Assert.Null(TwBuildVerdictCache.Read(root, hashes));
+
+            // 失败结论没有启用的能力，不需要字段表。
+            TwBuildVerdictCache.Write(root, hashes, TwBuildVerdict.Failed(Build, TwBuildVerification.VerifyFailed));
+            Assert.False(TwBuildVerdictCache.Read(root, hashes)!.CaptureUsable);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     /// <summary>以登记基线与前缀 schema 资源构造客户端事实，修改后交给核对。</summary>
-    private static ClientBuildFacts Facts(Action<JsonObject> change)
+    internal static ClientBuildFacts Facts(Action<JsonObject> change)
     {
         var assembly = typeof(TwBuildVerification).Assembly;
         JsonObject Resource(string name) => JsonNode.Parse(assembly.GetManifestResourceStream(name)!)!.AsObject();

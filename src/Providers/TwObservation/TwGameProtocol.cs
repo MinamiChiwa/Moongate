@@ -134,7 +134,54 @@ public static class TwGameProtocol
             foreach (var field in record.GetProperty("fields").EnumerateArray()) value[field.GetProperty("name").GetString()!] = Value(field.GetProperty("type").GetString()!, depth + 1);
             return value;
         }
-        private static string[] Arguments(string value)
+        /// <summary>
+        /// 字段表 <paramref name="types"/> 中的 <paramref name="name"/> 能否由 <see cref="Value"/> 读取：原生与特例类型、数组、
+        /// 已核实编码的 Nullable（int64 与枚举）、List／HashSet／Dictionary／KeyValuePair／ValueTuple、枚举的 value__、
+        /// 字段表中登记的记录类型（父类与全部字段）。分支与 <see cref="Value"/> 一一对应，修改其一须同步另一处。
+        /// 递归类型按"正在核对即视为可读"处理，结论是全部可达类型的合取。
+        /// </summary>
+        public static bool CanDecode(string name, JsonElement types) => CanDecode(name, types, new HashSet<string>(StringComparer.Ordinal), 0);
+        private static bool CanDecode(string name, JsonElement types, HashSet<string> visited, int depth)
+        {
+            if (depth > 48) return false;
+            switch (name)
+            {
+                case "int8": case "uint8": case "int16": case "uint16": case "char": case "int32": case "uint32": case "int64": case "uint64":
+                case "Shared.ChannelObjects.ChannelObjectId": case "float32": case "float64": case "bool": case "string":
+                case "object": case "System.Object": case "System.ValueType": case "System.Enum":
+                case "Shared.Symbols.ActorModelId": case "Shared.Symbols.ModelPartId": case "Shared.Symbols.MountPartId":
+                case "Silvervine.ManualMemory.UniqueString": case "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime":
+                    return true;
+            }
+            if (name.EndsWith("[]", StringComparison.Ordinal)) return CanDecode(name[..^2], types, visited, depth + 1);
+            var opening = name.IndexOf('<');
+            if (opening >= 0 && name.EndsWith('>'))
+            {
+                var prefix = name[..opening]; var args = Arguments(name[(opening + 1)..^1]);
+                if (prefix.EndsWith("Nullable`1", StringComparison.Ordinal) && args.Length == 1)
+                    return args[0] == "int64" || types.TryGetProperty(args[0], out var item) && item.GetProperty("parent").GetString() == "System.Enum" &&
+                        CanDecode(args[0], types, visited, depth + 1);
+                if (args.Length == 1 && (prefix.EndsWith("List`1", StringComparison.Ordinal) || prefix.EndsWith("HashSet`1", StringComparison.Ordinal)))
+                    return CanDecode(args[0], types, visited, depth + 1);
+                if (args.Length == 2 && (prefix.EndsWith("Dictionary`2", StringComparison.Ordinal) || prefix.EndsWith("KeyValuePair`2", StringComparison.Ordinal) ||
+                    prefix.EndsWith("ValueTuple`2", StringComparison.Ordinal)))
+                    return args.All(arg => CanDecode(arg, types, visited, depth + 1));
+                return false;
+            }
+            if (!types.TryGetProperty(name, out var record)) return false;
+            if (!visited.Add(name)) return true;
+            var parent = record.GetProperty("parent").GetString();
+            var fields = record.GetProperty("fields").EnumerateArray().ToArray();
+            if (parent == "System.Enum")
+                return fields.FirstOrDefault(f => f.GetProperty("name").GetString() == "value__") is { ValueKind: JsonValueKind.Object } value &&
+                    CanDecode(value.GetProperty("type").GetString()!, types, visited, depth + 1);
+            // 父类须读出字段字典：基础对象类型或非枚举的记录类型。
+            var parentReadable = parent is "object" or "System.Object" or "System.ValueType" ||
+                parent is not null && types.TryGetProperty(parent, out var parentRecord) && parentRecord.GetProperty("parent").GetString() != "System.Enum" &&
+                CanDecode(parent, types, visited, depth + 1);
+            return parentReadable && fields.All(field => field.GetProperty("type").GetString() is { } type && CanDecode(type, types, visited, depth + 1));
+        }
+        internal static string[] Arguments(string value)
         {
             List<string> result = []; int depth = 0, start = 0;
             for (var i = 0; i < value.Length; i++)

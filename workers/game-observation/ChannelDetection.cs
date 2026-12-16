@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 using MabiTool.Contracts;
 using MabiTool.Providers.TwObservation;
+using MabiTool.Providers.TwObservation.Combat;
 
 namespace MabiTool.Observation.Worker;
 
@@ -80,12 +81,14 @@ internal static partial class CaptureChannels
 
     /// <summary>
     /// 全部设备同时短时按游戏进程本地端口监听下行包（规则同常驻捕获的过滤），每 500 ms 报告进度。预算：时长 5–60 秒、至多 16 张设备、
-    /// 累计 200,000 个包；每个句柄 1 MiB 内核缓冲；结束、取消或失败时关闭全部句柄。负载按游戏帧头特征计分帧包数。
+    /// 累计 200,000 个包；每个句柄 1 MiB 内核缓冲；结束、取消或失败时关闭全部句柄。负载按游戏帧头特征计分帧包数，
+    /// 协议号集合为内置登记集合并上当前客户端核对读出的协议号（见 <see cref="SignatureProtocolsAsync"/>）。
     /// </summary>
     public static async Task<ChannelDetectionProgress> DetectAsync(SelectedGameProcess game, IReadOnlyList<CaptureDevice> devices,
         int durationMs, Func<ChannelDetectionProgress, Task> progress, CancellationToken token)
     {
         durationMs = Math.Clamp(durationMs, ChannelTrafficDetector.MinimumDurationMs, ChannelTrafficDetector.MaximumDurationMs);
+        var signature = await SignatureProtocolsAsync(game.ImagePath, ObservationCache.Directory("game-access", "client-builds"), token).ConfigureAwait(false);
         var candidates = devices.Take(ChannelTrafficDetector.MaximumChannels).ToArray();
         var detector = new ChannelTrafficDetector(candidates.Select(value => (NpcapObservationSource.ChannelId(value.Name), value.Description)).ToArray());
         var handles = new nint[candidates.Length]; var links = new int[candidates.Length];
@@ -123,7 +126,7 @@ internal static partial class CaptureChannels
                         var packet = GamePacket.Read(links[index], raw);
                         if (packet is null || !current.Contains(packet.DestinationPort)) { detector.Record(index, 0); continue; }
                         detector.Record(index, packet.Payload.Length,
-                            packet.Payload.Length > 0 && GameFrameSignature.Matches(packet.Payload, GameFrameSignature.RegisteredProtocols));
+                            packet.Payload.Length > 0 && GameFrameSignature.Matches(packet.Payload, signature));
                     }
                 }
                 var now = timer.Elapsed.TotalMilliseconds;
@@ -152,6 +155,19 @@ internal static partial class CaptureChannels
         }
         finally { for (var index = 0; index < handles.Length; index++) Close(handles, index); }
     }
+    /// <summary>
+    /// 帧头特征的协议号集合：内置登记集合并上当前客户端的运行时协议号（与捕获同一核对与缓存），使游戏更新后换了编号的协议也能计分。
+    /// 核对读不到客户端或失败时只用内置集合；取消照常抛出。
+    /// </summary>
+    internal static async Task<IReadOnlySet<int>> SignatureProtocolsAsync(string imagePath, string? cacheDirectory, CancellationToken token)
+    {
+        TwBuildVerdict? build;
+        try { build = await TwBuildVerification.EvaluateAsync(imagePath, cacheDirectory, token).ConfigureAwait(false); }
+        catch (Exception error) when (error is not OperationCanceledException) { return GameFrameSignature.RegisteredProtocols; }
+        return Merge(GameFrameSignature.RegisteredProtocols, build?.KnownProtocols);
+    }
+    internal static IReadOnlySet<int> Merge(IReadOnlySet<int> registered, IReadOnlySet<int>? runtime) =>
+        runtime is not { Count: > 0 } ? registered : registered.Concat(runtime).Where(code => code != 0).ToHashSet();
     private static bool Apply(nint handle, string expression)
     {
         if (pcap_compile(handle, out var compiled, expression, 1, uint.MaxValue) != 0) return false;

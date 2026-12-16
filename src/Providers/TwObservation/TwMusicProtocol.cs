@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using MabiTool.Providers.TwObservation.Combat;
 
 namespace MabiTool.Providers.TwObservation;
 
@@ -26,24 +27,30 @@ public sealed record TwMusicProtocolMap(int Entering, int Appearing, int Persona
 internal static class TwChannelMusicSnapshot
 {
     private const string RootType = "Shared.Protocols.Replications.GroupReplicatedDatas.ChannelGlobalReplicatedData";
-    private static readonly JsonDocument Schema = JsonDocument.Parse(typeof(TwChannelMusicSnapshot).Assembly
-        .GetManifestResourceStream("MabiTool.Tw20261110ChannelMusicSchema")!);
+    private static JsonElement Schema(TwWireSchemas? schemas) => (schemas ?? TwWireSchemas.Baseline)[TwWireSchemas.ChannelMusic];
 
     /// <summary>
     /// 读取首字段 ChannelIdentity（ChannelId：Int32 表 ID、Int64 实例编号、Int16 游戏服务器 ID），不依赖音乐兴趣。
     /// 负载不足或表 ID 为零时返回 null，不拒绝整帧。
     /// </summary>
-    public static GameChannel? ReadChannel(ReadOnlySpan<byte> body)
+    /// <param name="schemas">解码字段表（<see cref="TwWireSchemas.ChannelMusic"/> 视图）；为空时用内置基线。</param>
+    public static GameChannel? ReadChannel(ReadOnlySpan<byte> body, TwWireSchemas? schemas = null)
     {
         if (body.Length > TwGameProtocol.MaximumBody) return null;
         try
         {
-            var reader = new TwGameProtocol.WireReader(body.ToArray(), Schema.RootElement);
-            var root = Schema.RootElement.GetProperty(RootType);
+            var types = Schema(schemas);
+            var reader = new TwGameProtocol.WireReader(body.ToArray(), types);
+            var root = types.GetProperty(RootType);
             reader.Value(root.GetProperty("parent").GetString()!);
-            var first = root.GetProperty("fields")[0];
-            if (first.GetProperty("name").GetString() != "ChannelIdentity") return null;
-            var identity = (Dictionary<string, object?>)reader.Value(first.GetProperty("type").GetString()!)!;
+            // 按字段表顺序读到 ChannelIdentity 为止：前面新增的字段照常跳过；没有该字段时频道未知。
+            Dictionary<string, object?>? identity = null;
+            foreach (var field in root.GetProperty("fields").EnumerateArray())
+            {
+                var value = reader.Value(field.GetProperty("type").GetString()!);
+                if (field.GetProperty("name").GetString() == "ChannelIdentity") { identity = (Dictionary<string, object?>)value!; break; }
+            }
+            if (identity is null) return null;
             var channel = (Dictionary<string, object?>)identity["ChannelId"]!;
             var sheet = (int)((Dictionary<string, object?>)channel["sheetId"]!)["Id"]!;
             var server = (short)((Dictionary<string, object?>)channel["serviceGameServerId"]!)["int16Value"]!;
@@ -52,13 +59,15 @@ internal static class TwChannelMusicSnapshot
         catch (InvalidDataException) { return null; }
     }
 
-    public static void Read(ReadOnlySpan<byte> body, Action<TwGameProtocol.WireReader> acceptConcert)
+    /// <param name="schemas">解码字段表（<see cref="TwWireSchemas.ChannelMusic"/> 视图）；为空时用内置基线。</param>
+    public static void Read(ReadOnlySpan<byte> body, Action<TwGameProtocol.WireReader> acceptConcert, TwWireSchemas? schemas = null)
     {
         if (body.Length > TwGameProtocol.MaximumBody) throw new InvalidDataException("Channel snapshot exceeds budget");
         try
         {
-            var reader = new TwGameProtocol.WireReader(body.ToArray(), Schema.RootElement);
-            var root = Schema.RootElement.GetProperty(RootType);
+            var types = Schema(schemas);
+            var reader = new TwGameProtocol.WireReader(body.ToArray(), types);
+            var root = types.GetProperty(RootType);
             reader.Value(root.GetProperty("parent").GetString()!);
             foreach (var field in root.GetProperty("fields").EnumerateArray())
             {
@@ -81,24 +90,14 @@ internal static class TwChannelMusicSnapshot
 public static class TwCharacterMusicAppearance
 {
     private const string RootType = "Shared.Protocols.Replications.GroupReplicatedDatas.CharacterPublicReplicatedData";
-    private static readonly JsonDocument Schema = Merge("MabiTool.Tw20261110CharacterSchema", "MabiTool.Tw20261110CharacterMusicSchema");
 
-    private static JsonDocument Merge(string prefix, string overlay)
-    {
-        using var first = JsonDocument.Parse(typeof(TwCharacterMusicAppearance).Assembly.GetManifestResourceStream(prefix)!);
-        using var second = JsonDocument.Parse(typeof(TwCharacterMusicAppearance).Assembly.GetManifestResourceStream(overlay)!);
-        var merged = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        foreach (var item in first.RootElement.EnumerateObject()) merged[item.Name] = item.Value.Clone();
-        foreach (var item in second.RootElement.EnumerateObject()) merged[item.Name] = item.Value.Clone();
-        return JsonSerializer.SerializeToDocument(merged);
-    }
-
-    public static CharacterAppearance Decode(ReadOnlySpan<byte> body)
+    /// <param name="schemas">解码字段表（<see cref="TwWireSchemas.CharacterMusic"/> 视图）；为空时用内置基线。</param>
+    public static CharacterAppearance Decode(ReadOnlySpan<byte> body, TwWireSchemas? schemas = null)
     {
         if (body.Length > TwGameProtocol.MaximumBody) throw new InvalidDataException("Character appearance exceeds budget");
         try
         {
-            var reader = new TwGameProtocol.WireReader(body.ToArray(), Schema.RootElement);
+            var reader = new TwGameProtocol.WireReader(body.ToArray(), (schemas ?? TwWireSchemas.Baseline)[TwWireSchemas.CharacterMusic]);
             var value = (Dictionary<string, object?>)reader.Value(RootType)!;
             var entity = Convert.ToUInt64(value["Id"], CultureInfo.InvariantCulture);
             var identity = (Dictionary<string, object?>)value["CharacterIdentity"]!;

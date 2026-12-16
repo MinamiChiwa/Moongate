@@ -141,6 +141,47 @@ public sealed class CurrentCombatStreamTests
         Assert.Null(Identity(renumbered, Tw20261110CombatProtocol.AppearingCharacter));
     }
 
+    /// <summary>
+    /// 未登记构建的变长消息加了字段（此处在最前的基础记录插入 int32，正文前多 4 字节）：结论带按客户端生成的字段表，
+    /// 共享流按它解码，识别出与基线正文相同的角色；不带字段表时按内置基线读取会错位。
+    /// </summary>
+    [Fact]
+    public void VerdictWireSchemasDecodeAnInsertedFieldIntoTheSameIdentity()
+    {
+        var profile = new ObservationCombatProfile(Tw20261110CombatProtocol.Profile,
+            new("tw-combat-test", "1", "TW", "synthetic-current-layout"), Simulation: true);
+        // 由内置视图拼出客户端类型表（同一类型取字段较多的一份），在 BasePublicReplicatedData 开头插入字段后生成字段表。
+        var types = new System.Text.Json.Nodes.JsonObject();
+        foreach (var view in TwWireSchemas.Names)
+            foreach (var type in TwWireSchemas.Baseline[view].EnumerateObject())
+                if (types[type.Name] is not { } existing || existing["fields"]!.AsArray().Count < type.Value.GetProperty("fields").GetArrayLength())
+                    types[type.Name] = System.Text.Json.Nodes.JsonNode.Parse(type.Value.GetRawText());
+        ((System.Text.Json.Nodes.JsonArray)types["Shared.Protocols.Replications.GroupReplicatedDatas.BasePublicReplicatedData"]!["fields"]!)
+            .Insert(0, new System.Text.Json.Nodes.JsonObject { ["name"] = "Leading", ["type"] = "int32" });
+        var (schemas, failures) = TwWireSchemas.FromFacts(JsonSerializer.SerializeToElement(new System.Text.Json.Nodes.JsonObject { ["types"] = types }));
+        Assert.Empty(failures);
+        var adapted = new TwBuildVerdict(TwClientFingerprint.AdaptiveBuild(new string('a', 64), new string('b', 64)), false, null,
+            TwCapabilityCheck.Ok, TwCapabilityCheck.Ok, TwCapabilityCheck.Ok, Tw20261110CombatProtocol.StreamProfile.KnownProtocols, Schemas: schemas);
+        using var fixture = JsonDocument.Parse(typeof(CurrentCombatStreamTests).Assembly.GetManifestResourceStream("MabiTool.CurrentCombatIdentity")!);
+        var personal = Frame(20590, Convert.FromBase64String(fixture.RootElement.GetProperty("personalBodyBase64").GetString()!), true);
+        var character = Convert.FromBase64String(fixture.RootElement.GetProperty("characterBodyBase64").GetString()!);
+        var at = new DateTimeOffset(2026, 12, 16, 0, 0, 0, TimeSpan.Zero);
+        ulong generation = 0;
+        GameIdentity? Identity(TwBuildVerdict? verdict, byte[] body)
+        {
+            using var stream = new SharedGameStream("fixture-current", new([profile], _ => { }, _ => { }), () => ++generation,
+                layout: CombatProtocolLayout.Tw20261110, build: verdict);
+            try { stream.Feed(0, personal.Concat(Frame(Tw20261110CombatProtocol.AppearingCharacter, body, true)).ToArray(), 0, 0, at); }
+            catch (InvalidDataException) { return null; }
+            return stream.Music.Current.Identity;
+        }
+        var expected = Identity(null, character);
+        Assert.NotNull(expected);
+        byte[] shifted = [0, 0, 0, 0, .. character];
+        Assert.Equal(expected, Identity(adapted, shifted));
+        Assert.NotEqual(expected, Identity(null, shifted));
+    }
+
     [Fact]
     public void IdentityDecodedWithoutInterestSeedsALaterCombatInterest()
     {

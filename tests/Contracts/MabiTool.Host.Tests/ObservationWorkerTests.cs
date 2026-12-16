@@ -25,6 +25,25 @@ public sealed class ObservationWorkerTests
         Assert.False(File.Exists(Path.Combine(area.Root, "handles")));
     }
     [Fact]
+    public async Task ChannelDetectionMergesRuntimeProtocolsAndFallsBackToTheRegisteredSet()
+    {
+        var registered = MabiTool.Providers.TwObservation.GameFrameSignature.RegisteredProtocols;
+        // 游戏更新后换了编号的协议并入帧头特征；核对没有结果时只用内置集合。
+        var merged = CaptureChannels.Merge(registered, new HashSet<int> { 987654, 0 });
+        Assert.Contains(987654, merged); Assert.DoesNotContain(0, merged);
+        Assert.True(registered.IsSubsetOf(merged));
+        // 只在运行时集合里的协议号：合并后按游戏帧计分，内置集合不计。
+        byte[] frame = [.. BitConverter.GetBytes(987654), .. BitConverter.GetBytes(0), 0];
+        Assert.DoesNotContain(987654, registered);
+        Assert.True(MabiTool.Providers.TwObservation.GameFrameSignature.Matches(frame, merged));
+        Assert.False(MabiTool.Providers.TwObservation.GameFrameSignature.Matches(frame, registered));
+        Assert.Same(registered, CaptureChannels.Merge(registered, null));
+        Assert.Same(registered, CaptureChannels.Merge(registered, new HashSet<int>()));
+        // 读不到客户端文件：不报错，回退到内置集合。
+        using var area = new GameObservationApiTests.Area();
+        Assert.Same(registered, await CaptureChannels.SignatureProtocolsAsync(Path.Combine(area.Root, "game.exe"), null, CancellationToken.None));
+    }
+    [Fact]
     public async Task ThreeCancelledCapturesReuseTheWorkerAfterTheirHandlesClose()
     {
         using var area = new GameObservationApiTests.Area();
