@@ -498,6 +498,11 @@
                     <TextBlock FontSize="11" FontWeight="SemiBold" Foreground="{Binding Preview.EffectText}" Text="{Binding Preview.Labels[6]}" />
                   </Border>
                 </UniformGrid>
+                <!-- 收藏且满层的条目：满层底填充、满层描边、名称加粗。 -->
+                <Border Margin="0,4,0,0" Padding="8,2" CornerRadius="4" BorderThickness="2" Background="{Binding Preview.EffectFull}"
+                        BorderBrush="{Binding Preview.EffectFullEdge}">
+                  <TextBlock FontSize="11" FontWeight="Bold" Foreground="{Binding Preview.EffectText}" Text="{Binding Preview.Labels[7]}" />
+                </Border>
                 <ItemsControl ItemsSource="{Binding Preview.Icons}" Margin="0,4,0,0">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>

@@ -86,7 +86,7 @@ public enum EffectPolarity { Unknown, Positive, Negative, Neutral }
 /// 一个效果。<see cref="EffectId"/> 是后端的效果编号，素材包按它提供效果图标；没有图标时显示字章。<see cref="Tip"/> 是名称的悬停提示（含编号）。
 /// 默认图标是将棋棋子形的五边形：正面蓝色尖部朝上，负面红色尖部朝下，未分类为灰色。
 /// </summary>
-/// <param name="Stacks">合并后的层数（各实例层数之和）；未知时为空。</param>
+/// <param name="Stacks">合并后的层数：有有效上限（<see cref="StackLimit"/>）时为最大的单实例层数，否则为各实例层数之和；未知时为空。</param>
 /// <param name="RemainingMs">读取快照时最短的有限剩余时间；常驻或未知时为空。</param>
 /// <param name="ObservedAt">读取快照时的本机 <see cref="System.Diagnostics.Stopwatch"/> 时刻，剩余时间从这里按本地时钟递减。</param>
 /// <param name="Infinite">全部实例都是常驻效果。</param>
@@ -110,12 +110,20 @@ public sealed record EffectRow(string Glyph, string Name, string Meta, string Re
     public EffectTraits? Traits { get; init; }
     /// <summary>收藏区里没有触发的收藏（占位行）：名称淡色、剩余写“未触发”，没有进度与数值。</summary>
     public bool Dormant { get; init; }
+    /// <summary>有效的最大层数（客户端 Buff 表 MaxStackCount 为 2–998 时，见 <see cref="EffectStacks"/>）；没有时为空。</summary>
+    public int? StackLimit { get; init; }
+    /// <summary>任一实例的层数达到上限。</summary>
+    public bool StackFull { get; init; }
+    /// <summary>收藏且满层：整行变绿、描边、名称加粗并呼吸。</summary>
+    public bool FavoriteFull => Favorite && StackFull && !Dormant;
+    /// <summary>层数位置的文字（“38/40”“满 40”“×3”或空）。</summary>
+    public string StackText => Dormant ? string.Empty : EffectStacks.Text(Stacks, StackLimit, StackFull);
 
     /// <summary>同一收藏的占位行（生效的收藏推算归零后换成它，位置不变）。</summary>
     public EffectRow AsDormant() => this with
     {
         Dormant = true, Meta = string.Empty, Remaining = string.Empty, Coverage = string.Empty, Stacks = null, RemainingMs = null,
-        Infinite = false, TotalMs = null, Traits = null, Awakening = null
+        Infinite = false, TotalMs = null, Traits = null, Awakening = null, StackFull = false
     };
     private static readonly IBrush PositiveFill = new SolidColorBrush(Color.Parse("#2F6FD6"));
     private static readonly IBrush NegativeFill = new SolidColorBrush(Color.Parse("#D2393B"));

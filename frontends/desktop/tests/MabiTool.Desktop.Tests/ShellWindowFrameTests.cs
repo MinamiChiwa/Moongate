@@ -247,6 +247,11 @@ public sealed class ShellWindowFrameTests
         Assert.True(SnapFrame.ShouldSuppressWindowPosChange(true, false, true, expected, current, phantom, 200, 120, 1020, 680, 0));
         Assert.False(SnapFrame.ShouldSuppressWindowPosChange(true, false, true, new PixelRect(260, 150, 1000, 680), current, phantom, 260, 150, 1000, 680, 0));
 
+        // 拖动中跨到缩放比例不同的显示器：按系统建议矩形改位置和尺寸放行，其余尺寸仍拦下。
+        var suggested = new PixelRect(180, 100, 1275, 850);
+        Assert.False(SnapFrame.ShouldSuppressWindowPosChange(true, false, true, suggested, current, phantom, 180, 100, 1275, 850, SwpNoActivate, dpiResize: true));
+        Assert.True(SnapFrame.ShouldSuppressWindowPosChange(true, false, true, suggested, current, phantom, 180, 100, 1291, 858, SwpNoActivate, dpiResize: true));
+
         // 静止时：Avalonia 按 WS_THICKFRAME 虚增外框导致的尺寸自膨胀被拦下，正常内容改尺寸放行。
         Assert.True(SnapFrame.ShouldSuppressWindowPosChange(false, false, false, default, current, phantom, 0, 0, 1016, 688, SwpNoMove | SwpNoActivate));
         Assert.False(SnapFrame.ShouldSuppressWindowPosChange(false, false, false, default, current, phantom, 0, 0, 1120, 740, SwpNoMove | SwpNoActivate));

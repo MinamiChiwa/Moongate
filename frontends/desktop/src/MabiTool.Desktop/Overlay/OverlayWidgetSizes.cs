@@ -29,9 +29,9 @@ public static class OverlayWidgetSizes
         ["combat.healing"] = (new(240, 128), new(168, 112)),
         // 副本房间：最小尺寸放下标题行、当前房间的大字与上一房间一行；默认再放下约四个已结束的房间。
         ["combat.dungeon"] = (new(240, 184), new(168, 112)),
-        // 收藏浮窗：默认竖排约 5 项；最小一项加“+N”。
-        [FavoriteBoard.First] = (new(256, 128), new(136, 64)),
-        [FavoriteBoard.Second] = (new(256, 128), new(136, 64)),
+        // 收藏浮窗：收藏项为两倍行高（40），默认竖排 4 项；最小一项加“+N”（40 + 20）。
+        [FavoriteBoard.First] = (new(256, 192), new(136, 88)),
+        [FavoriteBoard.Second] = (new(256, 192), new(136, 88)),
         // 觉醒监控：“徽章觉醒”一项。
         [AwakeningBoard.Id] = (new(256, 72), new(136, 64)),
         // 生活：加工设施默认放下六个设施（每个设施名称一行、圆点一行）；生活队列放下状态、当前与下一项和一行按钮。

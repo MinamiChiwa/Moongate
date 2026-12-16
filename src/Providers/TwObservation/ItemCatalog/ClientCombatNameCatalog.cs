@@ -15,6 +15,7 @@ namespace MabiTool.Providers.TwObservation.ItemCatalog;
 /// ChannelMaps 为 Channel 表各频道的地图名（GameSpace.DisplayName，见 <see cref="ClientMapCatalog"/>），副本表 ID 不在 Dungeon 表时作为副本名称
 /// （2026-12-02 混沌神殿、復活祭壇的频道不在 Dungeon 表）；读不到时为空。
 /// EffectTraits 为效果归类（Buff 表效果引用与 MagicEffect 表，见 <see cref="ClientEffectClassifier"/>）；Buff 表第 8–22 列或 MagicEffect 表结构不符时为空，名称照常可用。
+/// EffectMaxStacks 为 Buff 表 MaxStackCount 原值（只收大于 0 的值）；Buff 表前 18 列结构不符时为空，与 MagicEffect 表无关。
 /// </summary>
 public sealed record CombatNameTables(string Id, IReadOnlyDictionary<uint, string> Monsters, IReadOnlyDictionary<uint, string> Skills,
     IReadOnlyDictionary<uint, string> Effects, IReadOnlyDictionary<string, string> Unsupported,
@@ -22,13 +23,14 @@ public sealed record CombatNameTables(string Id, IReadOnlyDictionary<uint, strin
     IReadOnlyDictionary<string, IReadOnlyDictionary<uint, string>>? Actors = null,
     IReadOnlySet<uint>? EmptyMonsters = null, IReadOnlyDictionary<uint, string>? BossGroupNames = null,
     IReadOnlyDictionary<uint, string>? EffectDescriptions = null, IReadOnlyDictionary<uint, string>? Dungeons = null,
-    IReadOnlyDictionary<uint, string>? ChannelMaps = null, IReadOnlyDictionary<uint, ClientEffectTraits>? EffectTraits = null)
+    IReadOnlyDictionary<uint, string>? ChannelMaps = null, IReadOnlyDictionary<uint, ClientEffectTraits>? EffectTraits = null,
+    IReadOnlyDictionary<uint, int>? EffectMaxStacks = null)
 {
     /// <summary>名称常驻内存的估算：每条按 48 字节加 UTF-16 文本计。</summary>
     public long Bytes => new[] { Monsters, Skills, Effects }.Concat(Actors?.Values ?? []).Append(BossGroupNames ?? new Dictionary<uint, string>())
         .Append(EffectDescriptions ?? new Dictionary<uint, string>()).Append(Dungeons ?? new Dictionary<uint, string>())
         .Append(ChannelMaps ?? new Dictionary<uint, string>())
-        .Sum(table => table.Sum(pair => 48L + pair.Value.Length * 2L)) + (EffectPolarities?.Count ?? 0) * 24L + (EmptyMonsters?.Count ?? 0) * 16L
+        .Sum(table => table.Sum(pair => 48L + pair.Value.Length * 2L)) + (EffectPolarities?.Count ?? 0) * 24L + (EmptyMonsters?.Count ?? 0) * 16L + (EffectMaxStacks?.Count ?? 0) * 24L
         + (EffectTraits?.Values.Sum(traits => 96L + traits.Modifiers.Count * 72L) ?? 0);
 }
 
@@ -236,6 +238,18 @@ public static partial class ClientCombatNameCatalog
             if (Description(ClientNameTable.ReadString(text, checked((int)row.Var()))) is { } value) descriptions.TryAdd(key, value);
         });
         if (unsupported.Remove("effect-description")) descriptions.Clear();
+        // 最大层数单独读取（Buff 表前 18 列，MaxStackCount 在 BuffTags 之后）：列结构不符时只有最大层数为空，MagicEffect 表不可用不影响。
+        var maxStacks = new Dictionary<uint, int>();
+        Rows("effect-max-stacks", BuffSheet, BuffTraitColumns.Take(18).ToArray(), (key, row) =>
+        {
+            for (var i = 0; i < 12; i++) row.Var();
+            row.Take(3); row.UInt32(); row.Var();
+            var tagCount = row.Var();
+            if (tagCount > 64) throw new InvalidDataException("效果标签超过预算");
+            for (var i = 0; i < tagCount; i++) row.Var();
+            if (row.Int() is int max and > 0) maxStacks.TryAdd(key, max);
+        });
+        if (unsupported.Remove("effect-max-stacks")) maxStacks.Clear();
         var traits = EffectTraits();
         // 效果归类单独读取：MagicEffect 表或 Buff 表第 8–22 列结构不符时只有归类为空。
         Dictionary<uint, ClientEffectTraits> EffectTraits()
@@ -313,7 +327,7 @@ public static partial class ClientCombatNameCatalog
             }
             return result;
         }
-        return new(id, monsters, skills, effects, unsupported, polarities, actors, emptyMonsters, bossGroups, descriptions, dungeons, EffectTraits: traits);
+        return new(id, monsters, skills, effects, unsupported, polarities, actors, emptyMonsters, bossGroups, descriptions, dungeons, EffectTraits: traits, EffectMaxStacks: maxStacks);
     }
     /// <summary>
     /// Dungeon 表键块：每行依次为 Id、DungeonGroup（各 4 字节）、DungeonCategory、DungeonEventType、WorldDifficulty（枚举文本偏移）、

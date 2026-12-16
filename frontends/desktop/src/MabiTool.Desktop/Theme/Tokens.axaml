@@ -36,6 +36,10 @@
       <SolidColorBrush x:Key="NoticeBrush" Color="#0B6B55" />
       <SolidColorBrush x:Key="NoticeHoverBrush" Color="#08574A" />
       <SolidColorBrush x:Key="OnNoticeBrush" Color="#FFFFFF" />
+      <!-- 效果满层：“满 N”徽标的底色与收藏满层行的描边、徽标文字、收藏满层行的进度填充（半透明绿，行上文字仍为 InkBrush，对比约 10:1）。 -->
+      <SolidColorBrush x:Key="StackFullBrush" Color="#0B6B55" />
+      <SolidColorBrush x:Key="OnStackFullBrush" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="StackFullFillBrush" Color="#8C10B981" />
 
       <RadialGradientBrush x:Key="AmberHaloBrush" Center="96%,14%" GradientOrigin="96%,14%" RadiusX="45%" RadiusY="55%">
         <GradientStop Offset="0" Color="#66FFBE50" />
@@ -85,6 +89,10 @@
       <SolidColorBrush x:Key="NoticeBrush" Color="#4FD1A5" />
       <SolidColorBrush x:Key="NoticeHoverBrush" Color="#7ADDBB" />
       <SolidColorBrush x:Key="OnNoticeBrush" Color="#0F1220" />
+      <!-- 深色下徽标为亮绿底深字（对比约 9.8:1），收藏满层行的浅色文字在半透明绿上约 5.2:1。 -->
+      <SolidColorBrush x:Key="StackFullBrush" Color="#4FD1A5" />
+      <SolidColorBrush x:Key="OnStackFullBrush" Color="#0F1220" />
+      <SolidColorBrush x:Key="StackFullFillBrush" Color="#8C10B981" />
 
       <!-- 深色背景统一为冷色：右上环境光晕 #35B6FF 20%，底部环境光晕 #6E5BFF 18%；左上主光晕见 DarkMainHaloBrush。 -->
       <RadialGradientBrush x:Key="AmberHaloBrush" Center="96%,14%" GradientOrigin="96%,14%" RadiusX="45%" RadiusY="55%">
@@ -152,6 +160,8 @@
   <SolidColorBrush x:Key="OverlayEffectNegativeBrush" Color="#DC2626" />
   <SolidColorBrush x:Key="OverlayEffectOtherBrush" Color="#6B7280" />
   <SolidColorBrush x:Key="OverlayEffectWarningBrush" Color="#B45309" />
+  <SolidColorBrush x:Key="OverlayEffectFullBrush" Color="#10B981" />
+  <SolidColorBrush x:Key="OverlayEffectFullEdgeBrush" Color="#6EE7B7" />
   <SolidColorBrush x:Key="OverlayEffectTextBrush" Color="#FFFFFF" />
   <SolidColorBrush x:Key="OverlayEffectMutedBrush" Color="#E5E9F2" />
   <SolidColorBrush x:Key="OverlayEffectTrackBrush" Color="#E6141826" />

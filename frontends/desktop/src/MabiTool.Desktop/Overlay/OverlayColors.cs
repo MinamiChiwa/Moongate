@@ -25,7 +25,7 @@ public static class OverlayColors
     public const string Plate = "plate", Text = "text", Muted = "muted", Accent = "accent", Positive = "positive", Warning = "warning",
         BarFill = "barFill", BarTrack = "barTrack", EffectPositive = "effectPositive", EffectNegative = "effectNegative",
         EffectOther = "effectOther", EffectWarning = "effectWarning", EffectText = "effectText", EffectMuted = "effectMuted",
-        EffectTrack = "effectTrack", EffectOverflow = "effectOverflow",
+        EffectTrack = "effectTrack", EffectOverflow = "effectOverflow", EffectFull = "effectFull", EffectFullEdge = "effectFullEdge",
         IconAttribute = "iconAttribute", IconExposed = "iconExposed";
 
     /// <summary>元素图标项的键：<c>element.</c> 加元素名，与客户端图标键相同。</summary>
@@ -55,6 +55,8 @@ public static class OverlayColors
         new(EffectNegative, OverlayColorGroup.Effects, "负面底", "負面底", "#DC2626"),
         new(EffectOther, OverlayColorGroup.Effects, "其他底", "其他底", "#6B7280"),
         new(EffectWarning, OverlayColorGroup.Effects, "警示底", "警示底", "#B45309"),
+        new(EffectFull, OverlayColorGroup.Effects, "满层底", "滿層底", "#10B981"),
+        new(EffectFullEdge, OverlayColorGroup.Effects, "满层描边", "滿層描邊", "#6EE7B7"),
         new(EffectText, OverlayColorGroup.Effects, "条目文字", "條目文字", "#FFFFFF"),
         new(EffectMuted, OverlayColorGroup.Effects, "条目次要文字", "條目次要文字", "#E5E9F2"),
         new(EffectTrack, OverlayColorGroup.Effects, "条目轨道", "條目軌道", "#141826"),
@@ -144,6 +146,8 @@ public static class OverlayColors
         Set(resources, "OverlayEffectNegativeBrush", Of(EffectNegative));
         Set(resources, "OverlayEffectOtherBrush", Of(EffectOther));
         Set(resources, "OverlayEffectWarningBrush", Of(EffectWarning));
+        Set(resources, "OverlayEffectFullBrush", Of(EffectFull));
+        Set(resources, "OverlayEffectFullEdgeBrush", Of(EffectFullEdge));
         Set(resources, "OverlayEffectTextBrush", Of(EffectText));
         Set(resources, "OverlayEffectMutedBrush", Of(EffectMuted));
         Set(resources, "OverlayEffectTrackBrush", Of(EffectTrack, EffectTrackAlpha));

@@ -70,6 +70,8 @@
       <Setter Property="OverlayPositive" Value="{DynamicResource OverlayEffectPositiveBrush}" />
       <Setter Property="OverlayNegative" Value="{DynamicResource OverlayEffectNegativeBrush}" />
       <Setter Property="OverlayOther" Value="{DynamicResource OverlayEffectOtherBrush}" />
+      <Setter Property="OverlayFull" Value="{DynamicResource OverlayEffectFullBrush}" />
+      <Setter Property="OverlayFullEdge" Value="{DynamicResource OverlayEffectFullEdgeBrush}" />
       <Setter Property="OverlayWarning" Value="{DynamicResource OverlayEffectWarningBrush}" />
       <Setter Property="OverlayText" Value="{DynamicResource OverlayEffectTextBrush}" />
       <Setter Property="OverlayMuted" Value="{DynamicResource OverlayEffectMutedBrush}" />
@@ -112,6 +114,8 @@
       <Setter Property="Muted" Value="{DynamicResource OverlayEffectMutedBrush}" />
       <Setter Property="Track" Value="{DynamicResource OverlayEffectTrackBrush}" />
       <Setter Property="Overflow" Value="{DynamicResource OverlayEffectOverflowBrush}" />
+      <Setter Property="Full" Value="{DynamicResource OverlayEffectFullBrush}" />
+      <Setter Property="FullEdge" Value="{DynamicResource OverlayEffectFullEdgeBrush}" />
     </Style>
   </UserControl.Styles>
 

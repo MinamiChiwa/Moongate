@@ -15,12 +15,14 @@ namespace MabiTool.Desktop.Overlay;
 /// 极性色标、“自身／目标”标记、名称、层数与右对齐的剩余时间，背景按剩余比例填充；没有出现的项整项变暗，觉醒触发后按设定颜色闪烁。
 /// 放不下时最后一格改为“+N”。元件解锁时按住一项拖过 6 px 即拖动排序，其余项让位，松手交给 <see cref="Reorder"/> 保存；
 /// 按下即处理指针事件，所以不会同时拖动整个元件（空白处与外框内边距仍拖动元件）。倒计时与闪烁随 200 ms 的效果节拍重绘。
-/// <see cref="Prominent"/> 为真时（DPS 元件里的觉醒显示）行高与字号加大。
+/// 自身与目标的项是收藏的效果，行高为浮窗效果条目的两倍（40 px，字号 15）；觉醒项保持 20 px，<see cref="Prominent"/> 为真时（DPS 元件里的觉醒显示）为 26 px。
+/// 能放下几行与“+N”按逐行实际高度累计（横排时一行的高度取该行最高的项），“+N”与觉醒项同高。满层的项层数换成“满 上限”徽标，并整项变绿、描边、呼吸。
 /// </summary>
 public sealed class FavoriteBoardView : Control
 {
-    public const double ItemHeight = EffectLine.CompactHeight, ProminentHeight = EffectLine.RowHeight, MinimumColumnWidth = 132, Threshold = 6;
-    private const double TagWidth = 28, TimeWidth = 40, FlashPeriodMs = 500;
+    public const double ItemHeight = EffectLine.CompactHeight, FavoriteHeight = EffectLine.CompactHeight * 2, ProminentHeight = EffectLine.RowHeight,
+        MinimumColumnWidth = 132, Threshold = 6;
+    private const double FlashPeriodMs = 500;
 
     public static readonly StyledProperty<IReadOnlyList<FavoriteItem>?> ItemsProperty =
         AvaloniaProperty.Register<FavoriteBoardView, IReadOnlyList<FavoriteItem>?>(nameof(Items));
@@ -37,10 +39,15 @@ public sealed class FavoriteBoardView : Control
     public static readonly StyledProperty<IBrush> MutedProperty = AvaloniaProperty.Register<FavoriteBoardView, IBrush>(nameof(Muted), new ImmutableSolidColorBrush(Color.Parse("#E5E9F2")));
     public static readonly StyledProperty<IBrush> TrackProperty = AvaloniaProperty.Register<FavoriteBoardView, IBrush>(nameof(Track), new ImmutableSolidColorBrush(EffectLine.OverlayTrackColor));
     public static readonly StyledProperty<IBrush> OverflowProperty = AvaloniaProperty.Register<FavoriteBoardView, IBrush>(nameof(Overflow), new ImmutableSolidColorBrush(EffectLine.OverlayTrackColor));
+    public static readonly StyledProperty<IBrush> FullProperty = AvaloniaProperty.Register<FavoriteBoardView, IBrush>(nameof(Full), new ImmutableSolidColorBrush(EffectLine.OverlayFullColor));
+    public static readonly StyledProperty<IBrush> FullEdgeProperty = AvaloniaProperty.Register<FavoriteBoardView, IBrush>(nameof(FullEdge), new ImmutableSolidColorBrush(EffectLine.OverlayFullEdgeColor));
 
     private static readonly IBrush Shadow = new ImmutableSolidColorBrush(Color.Parse("#E6000000"));
     private int shown, hidden, columns = 1;
     private double columnWidth;
+    // 各显示行的上缘与高度（最后一格“+N”所在的行也在内）。
+    private readonly List<double> rowTops = [], rowHeights = [];
+    private bool attached, breathing;
     private (IPointer Pointer, int Index, Point Start)? press;
     private (int From, int Target, Point At)? drag;
 
@@ -48,14 +55,17 @@ public sealed class FavoriteBoardView : Control
     {
         AffectsMeasure<FavoriteBoardView>(ItemsProperty, HorizontalProperty, ProminentProperty);
         AffectsRender<FavoriteBoardView>(AlertsProperty, PositiveProperty, NegativeProperty, OtherProperty, WarningProperty, TextProperty, MutedProperty,
-            TrackProperty, OverflowProperty);
+            TrackProperty, OverflowProperty, FullProperty, FullEdgeProperty);
     }
 
     public IReadOnlyList<FavoriteItem>? Items { get => GetValue(ItemsProperty); set => SetValue(ItemsProperty, value); }
     public bool Horizontal { get => GetValue(HorizontalProperty); set => SetValue(HorizontalProperty, value); }
     /// <summary>加大行高与字号，用于 DPS 元件里醒目的觉醒显示。</summary>
     public bool Prominent { get => GetValue(ProminentProperty); set => SetValue(ProminentProperty, value); }
-    private double RowSize => Prominent ? ProminentHeight : ItemHeight;
+    /// <summary>觉醒项与“+N”的高度。</summary>
+    private double SmallSize => Prominent ? ProminentHeight : ItemHeight;
+    /// <summary>一项的高度：自身与目标的项（收藏的效果）为两倍。</summary>
+    private double HeightOf(FavoriteItem item) => item.Kind == FavoriteItemKind.Badge ? SmallSize : FavoriteHeight;
     public AwakeningSettings? Alerts { get => GetValue(AlertsProperty); set => SetValue(AlertsProperty, value); }
     public IBrush Positive { get => GetValue(PositiveProperty); set => SetValue(PositiveProperty, value); }
     public IBrush Negative { get => GetValue(NegativeProperty); set => SetValue(NegativeProperty, value); }
@@ -67,6 +77,9 @@ public sealed class FavoriteBoardView : Control
     public IBrush Track { get => GetValue(TrackProperty); set => SetValue(TrackProperty, value); }
     /// <summary>“+N”的底色（浮窗配色“效果条目”组的溢出底）。</summary>
     public IBrush Overflow { get => GetValue(OverflowProperty); set => SetValue(OverflowProperty, value); }
+    /// <summary>满层的项的进度填充与描边（浮窗配色“效果条目”组的满层底、满层描边）。</summary>
+    public IBrush Full { get => GetValue(FullProperty); set => SetValue(FullProperty, value); }
+    public IBrush FullEdge { get => GetValue(FullEdgeProperty); set => SetValue(FullEdgeProperty, value); }
 
     /// <summary>拖动排序松手：项的键与新位置（按显示顺序）。</summary>
     public Action<string, int>? Reorder { get => GetValue(ReorderProperty); set => SetValue(ReorderProperty, value); }
@@ -82,20 +95,37 @@ public sealed class FavoriteBoardView : Control
         base.OnPropertyChanged(change);
         // 数据换了：进行中的拖动以新列表为准重新开始比较困难，直接取消，顺序不变。
         if (change.Property == ItemsProperty && drag is not null) Cancel();
+        if (change.Property == ItemsProperty) Breathe();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
         EffectTicker.Tick += OnTick;
+        attached = true;
+        Breathe();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         EffectTicker.Tick -= OnTick;
+        attached = false;
+        Breathe();
         Cancel();
         base.OnDetachedFromVisualTree(e);
     }
+
+    // 有满层的项时才订阅呼吸节拍，没有时退订（节拍在没有订阅者时停止）。
+    private void Breathe()
+    {
+        var want = attached && Items?.Any(item => item.Kind != FavoriteItemKind.Badge && item.Row is { StackFull: true }) == true;
+        if (want == breathing) return;
+        breathing = want;
+        if (want) EffectBreath.Tick += OnBreath;
+        else EffectBreath.Tick -= OnBreath;
+    }
+
+    private void OnBreath(object? sender, EventArgs e) => InvalidateVisual();
 
     private void OnTick(object? sender, EventArgs e)
     {
@@ -108,21 +138,48 @@ public sealed class FavoriteBoardView : Control
         var count = Items?.Count ?? 0;
         columns = Horizontal ? Math.Max(1, (int)Math.Floor(width / MinimumColumnWidth)) : 1;
         columnWidth = width / columns;
-        var rows = double.IsInfinity(availableSize.Height) ? int.MaxValue : Math.Max(1, (int)Math.Floor(availableSize.Height / RowSize));
-        var capacity = rows == int.MaxValue ? count : rows * columns;
-        if (count <= capacity) { shown = count; hidden = 0; }
-        else { shown = Math.Max(0, capacity - 1); hidden = count - shown; }
-        var used = shown + (hidden > 0 ? 1 : 0);
-        return new(width, Math.Ceiling(used / (double)columns) * RowSize);
+        // 全部放得下时全显示；否则从后往前减项，直到这些项加最后一格“+N”放得下（至少留下“+N”一格）。
+        shown = count; hidden = 0;
+        var height = Rows(count, false);
+        if (height > availableSize.Height)
+        {
+            shown = count - 1;
+            while (shown > 0 && Rows(shown, true) > availableSize.Height) shown--;
+            hidden = count - shown;
+            height = Rows(shown, true);
+        }
+        return new(width, height);
     }
 
-    private Rect SlotRect(int index) =>
-        new(index % columns * columnWidth, index / columns * RowSize, columnWidth, RowSize);
+    /// <summary>排前 <paramref name="items"/> 项（及一格“+N”）时各行的上缘与高度，返回总高度。</summary>
+    private double Rows(int items, bool more)
+    {
+        rowTops.Clear(); rowHeights.Clear();
+        var list = Items;
+        for (var slot = 0; slot < items + (more ? 1 : 0); slot++)
+        {
+            var size = slot < items && list is not null ? HeightOf(list[slot]) : SmallSize;
+            if (slot / columns == rowHeights.Count) rowHeights.Add(size);
+            else rowHeights[^1] = Math.Max(rowHeights[^1], size);
+        }
+        var top = 0d;
+        foreach (var size in rowHeights) { rowTops.Add(top); top += size; }
+        return top;
+    }
+
+    private Rect SlotRect(int index)
+    {
+        var row = index / columns;
+        return row < rowHeights.Count
+            ? new(index % columns * columnWidth, rowTops[row], columnWidth, rowHeights[row])
+            : new(index % columns * columnWidth, rowTops.Count > 0 ? rowTops[^1] + rowHeights[^1] : 0, columnWidth, SmallSize);
+    }
 
     private int SlotAt(Point point)
     {
         var column = Math.Clamp((int)Math.Floor(point.X / Math.Max(1, columnWidth)), 0, columns - 1);
-        var row = Math.Max(0, (int)Math.Floor(point.Y / RowSize));
+        var row = 0;
+        while (row + 1 < rowTops.Count && point.Y >= rowTops[row + 1]) row++;
         return Math.Clamp(row * columns + column, 0, Math.Max(0, shown - 1));
     }
 
@@ -221,15 +278,21 @@ public sealed class FavoriteBoardView : Control
         var bounds = slot.Deflate(new Thickness(0, 1, Horizontal ? 3 : 0, 1));
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
         var look = item.Describe(now);
+        var big = item.Kind != FavoriteItemKind.Badge;
+        var full = big && look.Full && !look.Dim;
         using var dim = context.PushOpacity(look.Dim ? 0.45 * opacity : opacity);
         const double radius = 4;
-        var fill = look.Warning ? Warning : look.Polarity switch
+        var fill = full ? Full : look.Warning ? Warning : look.Polarity switch
             { EffectPolarity.Positive => Positive, EffectPolarity.Negative => Negative, _ => Other };
         context.DrawRectangle(Track, null, bounds, radius, radius);
         if (!look.Dim)
         {
-            if (look.Infinite) context.DrawRectangle(new SolidColorBrush(fill is ISolidColorBrush solid ? solid.Color : Colors.Gray, 0.45), null, bounds, radius, radius);
-            else if (look.Progress is { } ratio and > 0) context.DrawRectangle(fill, null, bounds.WithWidth(bounds.Width * ratio), radius, radius);
+            using (context.PushOpacity(full ? EffectBreath.Opacity(now) : 1))
+            {
+                if (look.Infinite) context.DrawRectangle(new SolidColorBrush(fill is ISolidColorBrush solid ? solid.Color : Colors.Gray, 0.45), null, bounds, radius, radius);
+                else if (look.Progress is { } ratio and > 0) context.DrawRectangle(fill, null, bounds.WithWidth(bounds.Width * ratio), radius, radius);
+            }
+            if (full) context.DrawRectangle(null, new Pen(FullEdge, 2), bounds.Deflate(1), radius - 1, radius - 1);
         }
         // 觉醒触发后的闪烁：按设定的颜色与时长，每 0.5 秒亮暗一次。
         if (item.Kind == FavoriteItemKind.Badge && look.TriggerTick != 0 && Alerts?.Badge is { Flash: true } alert)
@@ -239,21 +302,24 @@ public sealed class FavoriteBoardView : Control
                 context.DrawRectangle(new SolidColorBrush(Color.Parse(alert.Color), 0.85), null, bounds, radius, radius);
         }
 
+        // 收藏的项（两倍高）：字号 15，色标放大 1.4 倍，标记与剩余时间的宽度随之加宽。
+        var scale = big ? 1.4 : 1;
         var middle = bounds.Y + bounds.Height / 2;
         using (context.PushTransform(Matrix.CreateTranslation(-5, -5.5) *
                    (look.Polarity == EffectPolarity.Negative ? Matrix.CreateRotation(Math.PI) : Matrix.Identity) *
-                   Matrix.CreateTranslation(bounds.X + 10, middle)))
+                   Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(bounds.X + 10, middle)))
             context.DrawGeometry(PentagonFill(look.Polarity), null, Pentagon);
 
-        var size = Prominent ? 13d : 11d;
-        var left = bounds.X + 20;
+        var size = big ? 15d : Prominent ? 13d : 11d;
+        var (tagWidth, timeWidth) = big ? (38d, 54d) : (28d, 40d);
+        var left = bounds.X + (big ? 22 : 20);
         if (look.Tag.Length > 0)
         {
-            Draw(context, look.Tag, left, middle, TagWidth - 2, Muted, size - 1, family, FontWeight.Normal, TextAlignment.Left, Shadow);
-            left += TagWidth;
+            Draw(context, look.Tag, left, middle, tagWidth - 2, Muted, size - 1, family, FontWeight.Normal, TextAlignment.Left, Shadow);
+            left += tagWidth;
         }
         var right = bounds.Right - 5;
-        var timeWidth = look.Remaining.Length > 0 ? TimeWidth : 0;
+        if (look.Remaining.Length == 0) timeWidth = 0;
         if (timeWidth > 0) Draw(context, look.Remaining, right - timeWidth, middle, timeWidth, Text, size, family, FontWeight.Bold, TextAlignment.Right, Shadow);
         var cursor = right - timeWidth;
         if (look.Note.Length > 0)
@@ -264,11 +330,24 @@ public sealed class FavoriteBoardView : Control
         }
         if (look.Stacks.Length > 0)
         {
-            Draw(context, look.Stacks, cursor - 30, middle, 28, Muted, size, family, FontWeight.Normal, TextAlignment.Right, Shadow);
-            cursor -= 32;
+            var weight = look.Full ? FontWeight.Bold : FontWeight.Normal;
+            var width = Natural(look.Stacks, size, family, weight) + (look.Full ? 10 : 0);
+            if (look.Full)
+            {
+                var height = Math.Round(size + 6);
+                var pill = new Rect(cursor - 2 - width, middle - height / 2, width, height);
+                context.DrawRectangle(EffectLine.OverlayBadgeBrush, null, pill, 3, 3);
+                Draw(context, look.Stacks, pill.X, middle, pill.Width, EffectLine.OverlayBadgeTextBrush, size, family, weight, TextAlignment.Center, null);
+            }
+            else Draw(context, look.Stacks, cursor - 2 - width, middle, width, Muted, size, family, weight, TextAlignment.Right, Shadow);
+            cursor -= width + 4;
         }
-        Draw(context, look.Name, left, middle, Math.Max(0, cursor - 4 - left), Text, size, family, FontWeight.SemiBold, TextAlignment.Left, Shadow);
+        Draw(context, look.Name, left, middle, Math.Max(0, cursor - 4 - left), Text, size, family, full ? FontWeight.Bold : FontWeight.SemiBold, TextAlignment.Left, Shadow);
     }
+
+    private static double Natural(string text, double size, FontFamily family, FontWeight weight) =>
+        Math.Ceiling(new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface(family, FontStyle.Normal, weight), size, Brushes.Black)
+            .WidthIncludingTrailingWhitespace) + 1;
 
     private static readonly Geometry Pentagon = Geometry.Parse("M5,0 L10,3 L9,11 L1,11 L0,3 Z");
     private static readonly IBrush PositiveFill = new ImmutableSolidColorBrush(Color.Parse("#2F6FD6"));

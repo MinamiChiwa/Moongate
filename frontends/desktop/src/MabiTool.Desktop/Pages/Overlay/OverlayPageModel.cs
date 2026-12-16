@@ -70,10 +70,10 @@ public sealed record ColorGroupView(string Id, string Title, IReadOnlyList<Color
     public bool HasHint => Hint.Length > 0;
 }
 
-/// <summary>配色卡片的示意元件用到的画刷（按当前整体配色）与几处示意文字（强调、正面、警示与四种效果条目的名称）。</summary>
+/// <summary>配色卡片的示意元件用到的画刷（按当前整体配色）与几处示意文字（强调、正面、警示与五种效果条目底色的名称）。</summary>
 public sealed record OverlayColorPreview(IBrush Plate, IBrush Text, IBrush Muted, IBrush Accent, IBrush Positive, IBrush Warning,
     IBrush BarFill, IBrush BarTrack, IBrush EffectPositive, IBrush EffectNegative, IBrush EffectOther, IBrush EffectWarning,
-    IBrush EffectText, IBrush EffectMuted, IReadOnlyList<IBrush> Icons, IReadOnlyList<string> Labels);
+    IBrush EffectText, IBrush EffectMuted, IBrush EffectFull, IBrush EffectFullEdge, IReadOnlyList<IBrush> Icons, IReadOnlyList<string> Labels);
 
 /// <summary>显示器选项：标识（<see cref="ScreenInfo.Key"/>）、方位名与是否为当前所在的显示器；完整说明放在悬停提示里。</summary>
 public sealed record MonitorOption(string Key, string Label, string Tip, bool Selected);
@@ -357,10 +357,10 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
             return new(Of(OverlayColors.Plate, OverlayColors.SolidAlpha), Of(OverlayColors.Text), Of(OverlayColors.Muted), Of(OverlayColors.Accent),
                 Of(OverlayColors.Positive), Of(OverlayColors.Warning), Of(OverlayColors.BarFill), Of(OverlayColors.BarTrack, OverlayColors.TrackAlpha),
                 Of(OverlayColors.EffectPositive), Of(OverlayColors.EffectNegative), Of(OverlayColors.EffectOther), Of(OverlayColors.EffectWarning),
-                Of(OverlayColors.EffectText), Of(OverlayColors.EffectMuted),
+                Of(OverlayColors.EffectText), Of(OverlayColors.EffectMuted), Of(OverlayColors.EffectFull), Of(OverlayColors.EffectFullEdge),
                 OverlayColors.Items.Where(item => item.Group == OverlayColorGroup.Icons).Select(item => Of(item.Key)).ToList(),
                 new[] { OverlayColors.Accent, OverlayColors.Positive, OverlayColors.Warning, OverlayColors.EffectPositive, OverlayColors.EffectNegative,
-                    OverlayColors.EffectOther, OverlayColors.EffectWarning }.Select(key => OverlayColors.Find(key)!.Name).ToList());
+                    OverlayColors.EffectOther, OverlayColors.EffectWarning, OverlayColors.EffectFull }.Select(key => OverlayColors.Find(key)!.Name).ToList());
         }
     }
 

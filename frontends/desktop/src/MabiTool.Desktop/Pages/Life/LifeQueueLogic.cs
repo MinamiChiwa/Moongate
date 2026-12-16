@@ -52,7 +52,7 @@ public static class LifeQueueLogic
         snapshot.Tasks?.CostCurrency ?? snapshot.Commands.Select(x => x.CostCurrency).FirstOrDefault(x => x is not null) ?? "精靈之翼";
 
     /// <summary>
-    /// 开始或继续前确认框的文字：逐项写单次花费与次数（采集写目标数量与估算的调用次数），最后写整队上限、会自动移动角色与失败时的处理。
+    /// 开始或继续前确认框的文字：逐项写单次花费与次数（采集写目标数量与估算的调用次数），最后写整队上限、会自动移动角色与失败时的处理（加工或制作材料不足时先跳过）。
     /// </summary>
     public static IReadOnlyList<string> StartLines(LifeSnapshot snapshot)
     {
@@ -88,7 +88,10 @@ public static class LifeQueueLogic
             lines.Add(Pick("采集每次以 10 个为目标，实得多于 10 个时调用次数更少。", "採集每次以 10 個為目標，實得多於 10 個時呼叫次數更少。"));
         lines.Add(Pick($"整队花费上限：{Ceiling(snapshot)} {Currency(snapshot)}", $"整隊花費上限：{Ceiling(snapshot)} {Currency(snapshot)}"));
         lines.Add(Pick("执行会自动移动角色。", "執行會自動移動角色。"));
-        lines.Add(Pick("遇到失败、阻塞或拒绝时整个队列暂停，不跳过、不自动重试；处理后点“继续”。", "遇到失敗、阻塞或拒絕時整個佇列暫停，不跳過、不自動重試；處理後點「繼續」。"));
+        lines.Add(Pick("遇到失败、阻塞或拒绝时整个队列暂停在这一项，不自动重试；处理后点“继续”。", "遇到失敗、阻塞或拒絕時整個佇列暫停在這一項，不自動重試；處理後點「繼續」。"));
+        if (pending.Any(x => x.Kind is "alter" or "craft"))
+            lines.Add(Pick("加工或制作材料不足时，这项先跳过、不计花费，其余任务做完后停在这一项；补足材料后点“继续”重新尝试。",
+                "加工或製作材料不足時，這項先跳過、不計花費，其餘任務做完後停在這一項；補足材料後點「繼續」重新嘗試。"));
         if (pending.Any(x => x.Kind == "alter"))
             lines.Add(Pick("加工设施槽位满时，这项加工等槽位空出，先执行后面的任务。", "加工設施槽位滿時，這項加工等槽位空出，先執行後面的任務。"));
         return lines;
