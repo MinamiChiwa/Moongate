@@ -152,16 +152,22 @@ public sealed class LifeTests
         Assert.Equal(new LifeFacilityTimeline(1, 2, 90, 690), reopened.Facility("木材加工設備"));
         Assert.Equal(390d, reopened.Remaining("木材加工設備", "木材", 1));
 
-        // 加工中的一项到点：只有它到 0 并提示重读，排队项的时长不减少。
+        // 加工中的一项到点而加工队列还没重读：它到 0 并提示重读，下一项接着倒数（游戏里同样自动开始下一项），不停在“即将完成”。
         clock = ReadTime.AddSeconds(125);
         Assert.True(reopened.AnyDue);
-        Assert.Equal(new LifeFacilityTimeline(1, 2, 0, 600), reopened.Facility("木材加工設備"));
+        Assert.Equal(new LifeFacilityTimeline(1, 1, 295, 595), reopened.Facility("木材加工設備"));
+        Assert.Equal((0d, 295d, 595d), (reopened.Remaining("木材加工設備", "木材", 0), reopened.Remaining("木材加工設備", "木材", 1), reopened.Remaining("木材加工設備", "木板", 1)));
+        Assert.Equal((true, true, false), (reopened.Started("木材加工設備", "木材", 0), reopened.Started("木材加工設備", "木材", 1), reopened.Started("木材加工設備", "木板", 1)));
+        // 全部本地到点：当前剩余 0（显示“即将完成”），没有排队项，等重读确认。
+        clock = ReadTime.AddSeconds(800);
+        Assert.Equal(new LifeFacilityTimeline(1, 0, 0, 0), reopened.Facility("木材加工設備"));
 
         // 只有排队项目时（加工中的一项已领取或读到前尚未开始）：时长固定，过多久都不会到点，也不显示“即将完成”。
         var queuedOnly = new LifeCountdown(() => clock);
         queuedOnly.Update([Work("木材", "NotStarted", 30)], ReadTime);
         Assert.False(queuedOnly.AnyDue);
         Assert.Equal((new LifeFacilityTimeline(0, 1, null, 30), 30d), (queuedOnly.Facility("木材加工設備"), queuedOnly.Remaining("木材加工設備", "木材", 0)));
+        Assert.False(queuedOnly.Started("木材加工設備", "木材", 0));
     }
 
     [Fact]
@@ -224,7 +230,7 @@ public sealed class LifeTests
     }
 
     [AvaloniaFact]
-    public void FacilityDotsShowWorkStatesScheduledTasksAndAnEmptySlotAndCompletionIsAnnouncedOnce()
+    public void FacilityDotsShowOnlyGameWorksAndAnEmptySlotAndCompletionIsAnnouncedOnce()
     {
         Reset();
         var works = new LifeAlterQueue(1, [new("皮革+", "皮革加工設備", "Completed", true, 0), new("皮革", "皮革加工設備", "InProgress", false, 125.5),
@@ -236,9 +242,9 @@ public sealed class LifeTests
 
         Assert.Equal(["皮革加工設備", "木材加工設備"], model.Facilities.Select(x => x.Name));
         var leather = model.Facilities[0];
-        // 已完成、加工中、总队列里剩下的 1 项已安排、一个空槽；设施名不带等级（命令行不提供）。
-        Assert.Equal([LifeDotState.Done, LifeDotState.Working, LifeDotState.Scheduled, LifeDotState.Empty], leather.Dots.Select(x => x.State));
-        Assert.Equal("1 项待领取 · 当前剩余 02:06", leather.Subtitle);
+        // 圆点只对应游戏里的加工项目：已完成、加工中、一个空槽；总队列里还没排入游戏的 1 项写在副标题，不画成槽位。设施名不带等级（命令行不提供）。
+        Assert.Equal([LifeDotState.Done, LifeDotState.Working, LifeDotState.Empty], leather.Dots.Select(x => x.State));
+        Assert.Equal("1 项待领取 · 当前剩余 02:06 · 总队列另有 1 项待排入", leather.Subtitle);
         Assert.True(leather.CollectEnabled);
         Assert.Contains("剩余 02:06", leather.Dots[1].Tip);
         // 槽位已满：没有空槽，写明已满；游戏里排队未开始的加工是“已安排”。
@@ -277,6 +283,42 @@ public sealed class LifeTests
     }
 
     [AvaloniaFact]
+    public void QueuedTasksWaitingForASlotAreNotDrawnAsSlots()
+    {
+        Reset();
+        // 用户反馈的情形：游戏里皮革加工設備排满 5 项，总队列里还有该设施 5 项等空位（执行中的一项已排入 1 项），木材加工設備空闲但总队列有 2 项待排入。
+        var inGame = Enumerable.Range(0, 5).Select(i => new LifeAlterWork("皮革", "皮革加工設備", i == 0 ? "InProgress" : "NotStarted", false, 60)).ToArray();
+        var works = new LifeAlterQueue(0, inGame);
+        var tasks = Queue([Task("a", "alter", "皮革", 6, 1, LifeTaskState.Running, facility: "皮革加工設備"), Task("b", "alter", "木材", 2, facility: "木材加工設備")],
+            LifeQueueState.Running, current: "a");
+        var facilities = new[] { new LifeFacility("皮革加工設備", true, "capacity", 5), new LifeFacility("木材加工設備", false, null) };
+        var backend = new SampleBackend { Life = Snapshot(queue: works, tasks: tasks, facilities: facilities) with { Works = new(LifeReadState.Loaded, null, ReadTime) } };
+        using var model = new LifePageModel(backend, () => ReadTime);
+
+        // 圆点与游戏里的 5 项一一对应，不另画待排入的项；待排入的项数写在副标题。
+        var leather = model.Facilities[0];
+        Assert.Equal([LifeDotState.Working, .. Enumerable.Repeat(LifeDotState.Scheduled, 4)], leather.Dots.Select(x => x.State));
+        Assert.EndsWith("总队列另有 5 项待排入", leather.Subtitle);
+        // 空闲设施只有一个空槽，副标题写待排入的项数而不是“空闲”。
+        var wood = model.Facilities[1];
+        Assert.Equal([LifeDotState.Empty], wood.Dots.Select(x => x.State));
+        Assert.Equal("总队列另有 2 项待排入", wood.Subtitle);
+
+        // 浮窗相同：圆点只对应游戏里的项目，副标题写待排入的项数。
+        using var overlay = new LifeOverlayData(backend);
+        Assert.Equal(5, overlay.Facilities[0].Dots.Count);
+        Assert.EndsWith("另有 5 待排入", overlay.Facilities[0].Subtitle);
+        Assert.Equal([LifeDotState.Empty], overlay.Facilities[1].Dots.Select(x => x.State));
+        Assert.Equal("另有 2 待排入", overlay.Facilities[1].Subtitle);
+
+        // 总队列排完（任务完成）后，副标题不再写待排入。
+        backend.PublishLife(Snapshot(queue: works, tasks: Queue([Task("a", "alter", "皮革", 6, 6, LifeTaskState.Completed, facility: "皮革加工設備")]),
+            facilities: facilities) with { Works = new(LifeReadState.Loaded, null, ReadTime) });
+        Assert.DoesNotContain("待排入", model.Facilities[0].Subtitle);
+        Assert.Equal("空闲", model.Facilities[1].Subtitle);
+    }
+
+    [AvaloniaFact]
     public void FacilityTileShowsTheSerialTimesAndReopeningThePageKeepsCountingFromTheReadTime()
     {
         Reset();
@@ -294,6 +336,12 @@ public sealed class LifeTests
         clock = ReadTime.AddSeconds(30);
         using var reopened = new LifePageModel(backend, () => clock);
         Assert.Equal("当前剩余 01:30 · 全部完成 11:30", reopened.Facilities.Single().Subtitle);
+        // 加工中的一项到点而加工队列还没重读：下一项接着倒数，它的提示按加工中写剩余。
+        clock = ReadTime.AddSeconds(125);
+        using var rolled = new LifePageModel(backend, () => clock);
+        var line = rolled.Facilities.Single();
+        Assert.Equal("当前剩余 04:55 · 全部完成 09:55", line.Subtitle);
+        Assert.Equal(("木材：即将完成", "木材：剩余 04:55", "木板：排队中，约 09:55 后完成"), (line.Dots[0].Tip, line.Dots[1].Tip, line.Dots[2].Tip));
     }
 
     [AvaloniaFact]

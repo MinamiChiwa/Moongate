@@ -43,6 +43,21 @@ public sealed class TwCliLifeTests
     }
 
     [Fact]
+    public void HeldCountsAddUpBagAndStorageRowsWithExactlyTheSameName()
+    {
+        // get_items 按名称子串过滤：“原木”也会带出“原木+”，只合计显示名完全相同的行（背包与仓库）。
+        const string rows = "[{\"Location\":\"inventory\",\"DisplayName\":\"原木\",\"Count\":3},{\"Location\":\"account_storage\",\"DisplayName\":\"原木\",\"Count\":7}," +
+            "{\"Location\":\"inventory\",\"DisplayName\":\"原木+\",\"Count\":40}]";
+        Assert.Equal(10, TwCliLifeParser.ItemCount(Json(rows), "原木"));
+        Assert.Equal(40, TwCliLifeParser.ItemCount(Json("{\"items\":" + rows + "}"), "原木+"));
+        // 没有持有时为 0；不是列表或某一行缺少数量时为空（不当作 0）。
+        Assert.Equal(0, TwCliLifeParser.ItemCount(Json(rows), "堅硬原木"));
+        Assert.Null(TwCliLifeParser.ItemCount(Json("{\"error\":\"x\"}"), "原木"));
+        Assert.Null(TwCliLifeParser.ItemCount(Json("[{\"DisplayName\":\"原木\"}]"), "原木"));
+        Assert.Null(TwCliLifeParser.ItemCount(null, "原木"));
+    }
+
+    [Fact]
     public void CostsComeFromTheCatalogNoteAndTheSentenceTheClientReturns()
     {
         Assert.Equal(("5 精靈之翼", 5L, "金幣"), (TwCliLifeCost.FromNote("Works. Running this command consumes 5 精靈之翼. It is rejected with not_enough_currency.")!.Text,

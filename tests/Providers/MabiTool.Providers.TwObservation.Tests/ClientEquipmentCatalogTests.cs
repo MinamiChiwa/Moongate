@@ -10,7 +10,7 @@ namespace MabiTool.Providers.TwObservation.Tests;
 public sealed class ClientEquipmentCatalogTests
 {
     private const uint BonusEffect = 1001, JewelEffect = 1002, HalfEffect = 1003, DescribedOption = 2001, ParameterOption = 2002,
-        ItemRune = 3001, UniqueRune = 3002, RuneItem = 4001;
+        ItemRune = 3001, UniqueRune = 3002, RuneItem = 4001, Sword = 5001;
 
     private sealed class Sheets
     {
@@ -96,10 +96,27 @@ public sealed class ClientEquipmentCatalogTests
             "Option4", "SkillSlotEnhancementSheetId", "CarvingRuneIconPath", "IconPath", "CommentRuneGroupSheetId"],
         ["Socketable"] = ["Id", "DisplayName", "FlavorText", "SocketableType", "IsSellable", "SellingPrice", "CanDisassemble",
             "DisassembleResult", "ShowItemGetEffect", "CanTrade", "CanTradeCount", "ListedMarketBoardType", "MarketCollectionDiscloseTime", "StorageAvailability",
-            "RuneSheetId", "JewelSheetId", "DisplayPriority"]
+            "RuneSheetId", "JewelSheetId", "DisplayPriority"],
+        ["Equipment"] = ["Id", "DisplayName", "FlavorText", "EquipmentType", "WeaponTypeSheetData", "MaterialTypeSheetData", "ReferenceLevel",
+            "EquipmentTierSheetData", "MainAttributeType", "MainAttributeMinValue", "MainAttributeMaxValue", "CursedEquipmentMainAttributeReduceRate", "MagicEffects",
+            "EquipmentSocketSlotCountSheetData", "IsDurabilityDisabled", "MaxDurability", "CanSellToNPCShop", "CanDisassemble", "DisassembleResult", "CarvingStatusFixed",
+            "IsAbleAlchemy", "CanTradeIfUnidentified", "CanTradeCountIfUnidentified", "ListedMarketBoardType", "ObtainableFromMysticDice", "StorageAvailability",
+            "EquippableMinLevel", "EquippableMaxLevel", "EquippableCombatJobs", "EquipTargetCombatJobs", "EquipStatConditions", "GoldBalancingLevelCoefficient",
+            "RepairCostConstant", "ReferenceSellingPrice", "DyeColor0", "DyeColor1", "DyeColor2", "DyeColor3", "DyeColor4", "DyeColor5", "MaleModelName",
+            "FemaleModelName", "BoyModelName", "GirlModelName", "MaleIconPath", "FemaleIconPath", "MarketCollectionDiscloseTime", "ShowInGrowUpGuide",
+            "EquipmentArcaneResistance", "MAX_DYE_COLOR_COUNT"]
     };
 
-    private static (byte[] Meta, byte[] Text, byte[] Data, byte[] Strings) Fixture()
+    // 2026-12-16 更新后客户端声明的列：Rune 的 IsOriginal 换成 RuneKind；Socketable、Equipment 删去交易所相关列。
+    private static readonly Dictionary<string, IReadOnlyList<string>> UpdatedFields = new(Fields)
+    {
+        ["Rune"] = Fields["Rune"].Select(column => column == "IsOriginal" ? "RuneKind" : column).ToArray(),
+        ["Socketable"] = Fields["Socketable"].Except(["CanTrade", "CanTradeCount", "ListedMarketBoardType", "MarketCollectionDiscloseTime"]).ToArray(),
+        ["Equipment"] = Fields["Equipment"].Except(["ListedMarketBoardType", "MarketCollectionDiscloseTime"]).ToArray()
+    };
+
+    /// <param name="updated">按 2026-12-16 更新后的列结构合成符文、符文道具与装备行。</param>
+    private static (byte[] Meta, byte[] Text, byte[] Data, byte[] Strings) Fixture(bool updated = false)
     {
         var sheets = new Sheets();
         // 效果行：GroupName、Tier、5 组触发条件、执行（触发、参数、bool、int、3 组条件、成功率 100、冷却秒数）、动作名与参数、IsUnique、Tooltip、Grade。
@@ -130,13 +147,28 @@ public sealed class ClientEquipmentCatalogTests
         sheets.Table("MagicEffectRuneParameter", Bytes(Key("Rune_Test_Half")),
             Bytes(new object[] { Int(197) }.Concat(Enumerable.Range(0, 21).Select(level => (object)Int(197 + level))).ToArray()));
         // 符文：键块为 Id、Rarity（枚举文字）、Season、CombatJobSheetId；行正文的 MagicEffectName 是符文自己的名称。
+        // 行正文先存 RuneTag、BaseRuneSheetId，再存 IsOriginal（布尔）或更新后的 RuneKind（枚举文字）。
         byte[] RuneKey(uint id) => Bytes(id, V(sheets.Text("Unique")), V(0), 0u);
-        byte[] Rune(string name) => Bytes(0u, (byte)0, 0u, V(0), Int(4), 0u, Int(0), V(0), 0u, (byte)0, Int(20), (byte)0, V(0), V(sheets.Text(name)), Int(0),
-            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, V(0), V(0), 0u);
+        byte[] Rune(string name) => Bytes(0u, 0u, updated ? V(sheets.Text("Normal")) : (byte)0, V(0), Int(4), 0u, Int(0), V(0), 0u, (byte)0, Int(20), (byte)0, V(0),
+            V(sheets.Text(name)), Int(0), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, V(0), V(0), 0u);
         sheets.Table("Rune", Bytes(RuneKey(ItemRune), RuneKey(UniqueRune)), Rune("致命的刻印"), Rune("妖精之弓"));
         // 符文道具：键块为 Id、RuneSheetId、JewelSheetId。只有第一个符文有符文道具。
-        sheets.Table("Socketable", Bytes(RuneItem, ItemRune, 0u),
-            Bytes(V(sheets.Text("武器符文：致命")), V(0), V(sheets.Text("Rune")), (byte)0, Int(0), (byte)0, 0u, (byte)0, (byte)0, Int(0), V(0), V(0), V(0), V(0), Int(0)));
+        // 更新前 ShowItemGetEffect 之后还有 CanTrade、CanTradeCount、ListedMarketBoardType、MarketCollectionDiscloseTime（两个变长值）。
+        var socketable = new List<object> { V(sheets.Text("武器符文：致命")), V(0), V(sheets.Text("Rune")), (byte)0, Int(0), (byte)0, 0u, (byte)0 };
+        if (!updated) socketable.AddRange([(byte)0, Int(0), V(0), V(0), V(0)]);
+        socketable.AddRange([V(0), Int(0)]);
+        sheets.Table("Socketable", Bytes(RuneItem, ItemRune, 0u), Bytes(socketable.ToArray()));
+        // 装备：名称、类型（枚举文字）、等级 30、主属性（枚举文字）、耐久 50、男女图标；更新前还有 ListedMarketBoardType 与 MarketCollectionDiscloseTime。
+        var sword = new List<object> { V(sheets.Text("長劍")), V(0), V(sheets.Text("OneHandedSword")), V(0), V(0), Int(30), V(0), V(sheets.Text("Str")),
+            Int(0), Int(0), Int(0), V(0), V(0), (byte)0, Int(50), (byte)0, (byte)0, 0u, (byte)0, (byte)0, (byte)0, Int(0) };
+        if (!updated) sword.Add(V(0));
+        sword.AddRange([(byte)0, V(0), Int(1), Int(0), V(0), V(0), V(0), Int(0), Int(0), Int(0)]);
+        for (var i = 0; i < 6; i++) sword.Add((byte)0);
+        for (var i = 0; i < 4; i++) sword.Add(V(0));
+        sword.AddRange([V(sheets.Text("m.png")), V(sheets.Text("f.png"))]);
+        if (!updated) sword.AddRange([V(0), V(0)]);
+        sword.AddRange([(byte)0, 0u]);
+        sheets.Table("Equipment", Bytes(Sword), Bytes(sword.ToArray()));
         var (meta, text, data) = sheets.Build();
         return (meta, text, data, Strings(("Common", "TimeUnit_Sec", "秒")));
     }
@@ -188,6 +220,26 @@ public sealed class ClientEquipmentCatalogTests
         // 有符文道具的符文用道具名；唯一装备自带的唯一符文没有符文道具，用符文表自己的名称，不再只给编号。
         Assert.Equal("武器符文：致命", catalog.Rune(ItemRune)!.Name);
         Assert.Equal("妖精之弓", catalog.Rune(UniqueRune)!.Name);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RunesRuneItemsAndEquipmentAreReadWithTheColumnsTheClientDeclaresBeforeAndAfterTheUpdate(bool updated)
+    {
+        var (meta, text, data, strings) = Fixture(updated);
+        var catalog = ClientEquipmentCatalog.Decode(meta, text, data, strings, updated ? UpdatedFields : Fields, new Dictionary<string, int>(), "fixture");
+
+        Assert.DoesNotContain(catalog.Unsupported.Keys, key => key is ClientEquipmentCatalog.RuneKind or ClientEquipmentCatalog.SocketableKind or ClientEquipmentCatalog.EquipmentKind);
+        Assert.Equal(("武器符文：致命", "妖精之弓"), (catalog.Rune(ItemRune)!.Name, catalog.Rune(UniqueRune)!.Name));
+        Assert.Equal(("武器符文：致命", "Rune"), (catalog.Socketable(RuneItem)!.Name, catalog.Socketable(RuneItem)!.Kind));
+        Assert.Equal(new EquipmentSheetInfo("長劍", "OneHandedSword", null, 30, "Str", null, 50, "m.png", "f.png"), catalog.Equipment(Sword));
+        if (!updated) return;
+        // 按更新前声明的列去读更新后的行：列结构不符，整表停用并写明原因，不读出错位的值。
+        var stale = ClientEquipmentCatalog.Decode(meta, text, data, strings, Fields, new Dictionary<string, int>(), "fixture");
+        Assert.Equal(("equipment.runeLayoutUnsupported", "equipment.socketableLayoutUnsupported", "equipment.equipmentLayoutUnsupported"),
+            (stale.Unsupported[ClientEquipmentCatalog.RuneKind], stale.Unsupported[ClientEquipmentCatalog.SocketableKind], stale.Unsupported[ClientEquipmentCatalog.EquipmentKind]));
+        Assert.Null(stale.Equipment(Sword));
     }
 
     [Fact]

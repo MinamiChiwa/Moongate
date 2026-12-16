@@ -83,42 +83,57 @@ public static partial class ClientItemCatalogExtractor
             var reader = new ClientDataReader(table.Block);
             var ids = new HashSet<uint>();
             var before = result.Count;
-            for (uint row = 0; row < table.Rows; row++)
+            var failed = failures.Count;
+            // 索引块每行以类型 ID 开头，之后是该表的附加索引键；客户端更新会增删附加键（2026-12-16 更新后 HousingProp 不再带附加键）。
+            // 按索引块长度识别：正好是行数×4 时只有类型 ID；否则只接受已核对过的附加键结构。
+            var idOnly = name != "Consumable" && table.Block.LongLength == (long)table.Rows * 4;
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var metaAt = checked(table.MetaOffset + (ulong)reader.Offset);
-                var id = reader.UInt32();
-                if (id == 0 || !ids.Add(id)) throw new InvalidDataException(name + " 名称表类型 ID 重复或为零");
-                uint nameOffset;
-                bool? isInstrument = null; UInt64String? instrumentType = null; UInt64String? toolType = null;
-                if (name == "Consumable") { nameOffset = reader.Var(); _ = reader.Var(); }
-                else
+                for (uint row = 0; row < table.Rows; row++)
                 {
-                    if (name == "Socketable")
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var metaAt = checked(table.MetaOffset + (ulong)reader.Offset);
+                    var id = reader.UInt32();
+                    if (id == 0 || !ids.Add(id)) throw new InvalidDataException(name + " 名称表类型 ID 重复或为零");
+                    uint nameOffset;
+                    bool? isInstrument = null; UInt64String? instrumentType = null; UInt64String? toolType = null;
+                    if (name == "Consumable") { nameOffset = reader.Var(); _ = reader.Var(); }
+                    else
                     {
-                        if (!fields.Contains("RuneSheetId") || !fields.Contains("JewelSheetId")) throw new InvalidDataException("Socketable 索引结构不支持");
-                        _ = reader.UInt32(); _ = reader.UInt32();
+                        if (!idOnly && name == "Socketable")
+                        {
+                            if (!fields.Contains("RuneSheetId") || !fields.Contains("JewelSheetId")) throw new InvalidDataException("Socketable 索引结构不支持");
+                            _ = reader.UInt32(); _ = reader.UInt32();
+                        }
+                        if (!idOnly && name == "HousingProp") _ = reader.Var();
+                        var offset = table.DataOffsets[checked((int)row)];
+                        if (offset >= (ulong)data.Length) throw new InvalidDataException(name + " 名称正文偏移越界");
+                        var end = row + 1 < table.Rows ? table.DataOffsets[checked((int)row + 1)] : table.DataEnd;
+                        if (end > (ulong)data.Length || end < offset) throw new InvalidDataException(name + " 名称正文范围越界");
+                        var value = new ClientDataReader(data, checked((int)offset), checked((int)end));
+                        nameOffset = value.Var();
+                        if (name == "EquipmentTool")
+                        {
+                            if (fields.Count < 5 || fields[2] != "FlavorText" || fields[3] != "EquipmentToolTypeSheetId" || fields[4] != "InstrumentType") throw new InvalidDataException("EquipmentTool 乐器字段结构不支持");
+                            _ = value.Var(); toolType = new(value.UInt32()); var instrument = value.UInt32(); instrumentType = new(instrument);
+                            isInstrument = instrument == 0 ? false : instrumentKeys.Contains(instrument) ? true : null;
+                        }
                     }
-                    if (name == "HousingProp") _ = reader.Var();
-                    var offset = table.DataOffsets[checked((int)row)];
-                    if (offset >= (ulong)data.Length) throw new InvalidDataException(name + " 名称正文偏移越界");
-                    var end = row + 1 < table.Rows ? table.DataOffsets[checked((int)row + 1)] : table.DataEnd;
-                    if (end > (ulong)data.Length || end < offset) throw new InvalidDataException(name + " 名称正文范围越界");
-                    var value = new ClientDataReader(data, checked((int)offset), checked((int)end));
-                    nameOffset = value.Var();
-                    if (name == "EquipmentTool")
-                    {
-                        if (fields.Count < 5 || fields[2] != "FlavorText" || fields[3] != "EquipmentToolTypeSheetId" || fields[4] != "InstrumentType") throw new InvalidDataException("EquipmentTool 乐器字段结构不支持");
-                        _ = value.Var(); toolType = new(value.UInt32()); var instrument = value.UInt32(); instrumentType = new(instrument);
-                        isInstrument = instrument == 0 ? false : instrumentKeys.Contains(instrument) ? true : null;
-                    }
+                    var raw = ClientNameTable.ReadString(text, checked((int)nameOffset));
+                    var key = new InventoryTypeKey(name, new(id), name);
+                    try { result.Add(new(key, raw, DisplayName(raw, localized), name, new(row), new(metaAt), new(nameOffset), new(table.DataOffsets[checked((int)row)]), isInstrument, instrumentType, toolType)); }
+                    catch (UnresolvedNameException error) { failures.Add(new(key, raw, error.Message)); }
                 }
-                var raw = ClientNameTable.ReadString(text, checked((int)nameOffset));
-                var key = new InventoryTypeKey(name, new(id), name);
-                try { result.Add(new(key, raw, DisplayName(raw, localized), name, new(row), new(metaAt), new(nameOffset), new(table.DataOffsets[checked((int)row)]), isInstrument, instrumentType, toolType)); }
-                catch (UnresolvedNameException error) { failures.Add(new(key, raw, error.Message)); }
+                reader.EnsureEnd();
             }
-            reader.EnsureEnd();
+            // 一张表的结构与已核对的不符时只停用这一类并写明原因，其他类照常读出（以前整个物品目录读取失败）。
+            catch (Exception error) when (error is InvalidDataException or OverflowException or ArgumentOutOfRangeException)
+            {
+                result.RemoveRange(before, result.Count - before);
+                failures.RemoveRange(failed, failures.Count - failed);
+                support.Add(new(name, name, false, 0, "客户端表结构与已核对的不符：" + error.Message));
+                continue;
+            }
             support.Add(new(name, name, true, result.Count - before));
         }
         support.Add(new("MusicNoteItem", null, false, 0, "客户端乐谱名称来自实际乐谱实例，未提供固定名称 sheet"));

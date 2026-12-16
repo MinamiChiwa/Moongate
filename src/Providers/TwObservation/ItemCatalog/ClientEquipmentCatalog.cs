@@ -39,13 +39,21 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
     internal static readonly string[] RuneOptionColumns = ["Id", "Transcendable", "MagicEffectList", "Description", "UniqueOptionIdentifierDescription",
         "UniqueOptionIdentifier", "UniquePriority", "RemoveBuffList"];
     internal static readonly string[] RuneParameterColumns = ["Id", "Value"];
-    internal static readonly string[] RuneColumns = ["Index", "Id", "Rarity", "Season", "CombatJobSheetId", "RuneTag", "IsOriginal", "BaseRuneSheetId",
+    internal static readonly string[] RuneColumns = ["Index", "Id", "Rarity", "Season", "CombatJobSheetId", "RuneTag", "IsOriginal", "RuneKind", "BaseRuneSheetId",
         "RuneAttachableType", "Tier", "CarvingProbabilityPresetId", "CombatScore", "TranscendCombatScore", "EnhanceCostGroupId", "RuneReturnRateOnCarvingFailed",
         "CarvingRuneEnhanceMaxLevel", "IsAbleAlchemy", "MagicEffectNameForPrefix", "MagicEffectName", "ArcaneResistance", "Option1", "Option2", "Option3",
         "Option4", "SkillSlotEnhancementSheetId", "CarvingRuneIconPath", "IconPath", "CommentRuneGroupSheetId"];
     internal static readonly string[] SocketableColumns = ["Id", "DisplayName", "FlavorText", "SocketableType", "IsSellable", "SellingPrice", "CanDisassemble",
         "DisassembleResult", "ShowItemGetEffect", "CanTrade", "CanTradeCount", "ListedMarketBoardType", "MarketCollectionDiscloseTime", "StorageAvailability",
         "RuneSheetId", "JewelSheetId", "DisplayPriority"];
+    /// <summary>
+    /// 可选列：客户端更新增删的列，客户端里没有时从期望列里去掉再核对顺序，读取时也跳过。
+    /// 2026-12-16 更新：Rune 的 IsOriginal（布尔）换成 RuneKind（枚举）；Socketable 删去 CanTrade、CanTradeCount、ListedMarketBoardType、
+    /// MarketCollectionDiscloseTime；Equipment 删去 ListedMarketBoardType、MarketCollectionDiscloseTime。
+    /// </summary>
+    internal static readonly string[] RuneOptional = ["IsOriginal", "RuneKind"];
+    internal static readonly string[] SocketableOptional = ["CanTrade", "CanTradeCount", "ListedMarketBoardType", "MarketCollectionDiscloseTime"];
+    internal static readonly string[] EquipmentOptional = ["ListedMarketBoardType", "MarketCollectionDiscloseTime"];
     internal static readonly string[] JewelColumns = ["Index", "Id", "Rarity", "JewelAttachableType", "Tier", "JewelType", "IsAbleToRarityUpAlchemy",
         "IsAbleToSynthesisAlchemy", "IsAlchemyPreserveSkillTags", "MagicEffects", "MagicEffectPool", "MagicEffectCount", "IconPath"];
     internal static readonly string[] JewelTypeColumns = ["Index", "JewelType", "DisplayName"];
@@ -147,8 +155,8 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
         effects = First(sheets.Load(EffectKind, "MagicEffect", EffectColumns, ReadEffects));
         runeOptions = First(sheets.Load(RuneOptionKind, "RuneOption", RuneOptionColumns, ReadRuneOptions));
         runeParameters = First(sheets.Load(RuneParameterKind, "MagicEffectRuneParameter", RuneParameterColumns, ReadRuneParameters));
-        runes = First(sheets.Load(RuneKind, "Rune", RuneColumns, ReadRunes));
-        var socketRows = sheets.Load(SocketableKind, "Socketable", SocketableColumns, ReadSocketables);
+        runes = First(sheets.Load(RuneKind, "Rune", RuneColumns, ReadRunes, RuneOptional));
+        var socketRows = sheets.Load(SocketableKind, "Socketable", SocketableColumns, ReadSocketables, SocketableOptional);
         socketables = First(socketRows);
         // 符文名称取自引用它的 Socketable（符文道具名）；多个 Socketable 名称不同时视为歧义。没有 Socketable 名称的符文（唯一装备自带的唯一符文
         // 没有对应的符文道具）取 Rune 表自己的 MagicEffectName（例如“妖精之弓”）。
@@ -162,7 +170,7 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
         jewels = First(sheets.Load(JewelKind, "Jewel", JewelColumns, ReadJewels));
         jewelTypes = First(sheets.Load(JewelTypeKind, "JewelType", JewelTypeColumns, ReadJewelTypes), StringComparer.Ordinal);
         enchants = First(sheets.Load(EnchantKind, "EnchantScroll", EnchantColumns, ReadEnchants));
-        equipment = First(sheets.Load(EquipmentKind, "Equipment", EquipmentColumns, ReadEquipment));
+        equipment = First(sheets.Load(EquipmentKind, "Equipment", EquipmentColumns, ReadEquipment, EquipmentOptional));
         equipmentTypes = First(sheets.Load(EquipmentTypeKind, "EquipmentType", EquipmentTypeColumns, ReadEquipmentTypes), StringComparer.Ordinal);
         buffs = First(sheets.Load(BuffKind, "Buff", BuffColumns, ReadBuffs));
         parameters = sheets.Parameters(meta);
@@ -329,12 +337,16 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
         public Dictionary<string, string> Problems { get; } = new(StringComparer.Ordinal);
         public string? RuneTierFormat { get; } = runeTierFormat;
 
-        /// <summary>读取一张表：缺失、列顺序不符、行数超限、键块结构不符或一行都读不出时记入 <see cref="Problems"/> 并返回空。</summary>
+        /// <summary>
+        /// 读取一张表：缺失、列顺序不符、行数超限、键块结构不符或一行都读不出时记入 <see cref="Problems"/> 并返回空。
+        /// <paramref name="optional"/> 里的列客户端没有时不参与列顺序核对（读取方按 <see cref="Has"/> 决定是否读它）。
+        /// </summary>
         public List<(TKey Key, TValue Value)>? Load<TKey, TValue>(string kind, string sheet, IReadOnlyList<string> columns,
-            Func<Sheets, ClientTable, List<(TKey, TValue)>> read)
+            Func<Sheets, ClientTable, List<(TKey, TValue)>> read, IReadOnlyCollection<string>? optional = null)
         {
             if (!tables.TryGetValue(sheet, out var table)) { Problems[kind] = "equipment." + kind + "TableMissing"; return null; }
-            if (!fields.TryGetValue(sheet, out var declared) || declared.Count < columns.Count || !declared.Take(columns.Count).SequenceEqual(columns, StringComparer.Ordinal) ||
+            var expected = optional is null ? columns : columns.Where(column => !optional.Contains(column, StringComparer.Ordinal) || Has(sheet, column)).ToArray();
+            if (!fields.TryGetValue(sheet, out var declared) || declared.Count < expected.Count || !declared.Take(expected.Count).SequenceEqual(expected, StringComparer.Ordinal) ||
                 table.Rows > MaximumRows || table.DataOffsets.Count != table.Rows)
             { Problems[kind] = "equipment." + kind + "LayoutUnsupported"; return null; }
             try { return read(this, table); }
@@ -372,6 +384,9 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
             if (table.Rows > 0 && result.Count == 0) throw new InvalidDataException("没有一行符合已核对的列结构");
             return result;
         }
+
+        /// <summary>客户端声明的 <paramref name="sheet"/> 列里有 <paramref name="column"/>。</summary>
+        public bool Has(string sheet, string column) => fields.TryGetValue(sheet, out var declared) && declared.Contains(column, StringComparer.Ordinal);
 
         /// <summary>文本偏移处的字符串，去首尾空白；偏移无效或为空时为空。</summary>
         public string? Text(uint offset)
@@ -464,13 +479,19 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
 
     private static List<(uint, RuneRow)> ReadRunes(Sheets sheets, ClientTable table)
     {
+        bool original = sheets.Has("Rune", "IsOriginal"), kind = sheets.Has("Rune", "RuneKind");
         var rows = sheets.Rows(table, keys =>
         {
             var id = keys.UInt32(); var rarity = sheets.Enum(keys); keys.Var(); keys.UInt32();
             return (id, rarity);
         }, (key, row) =>
         {
-            row.UInt32(); row.Take(1); row.UInt32(); row.Var();
+            // 存储顺序：RuneTag、BaseRuneSheetId，然后才是 IsOriginal（布尔）或 RuneKind（枚举），与声明顺序不同
+            // （更新前 210 行的第 4–7 字节是基础符文 ID，26 行的第 8 字节为 1；更新后基础符文 ID 之后是 3 种取值的枚举文本偏移）。
+            row.UInt32(); row.UInt32();
+            if (original) row.Take(1);
+            if (kind) sheets.Enum(row);
+            row.Var();
             var tier = row.Int(); row.UInt32(); row.Int();
             for (var count = Count(row, 64); count > 0; count--) row.Int();
             row.UInt32(); Float(row);
@@ -489,12 +510,19 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
 
     private static List<(uint, SocketableRow)> ReadSocketables(Sheets sheets, ClientTable table)
     {
+        bool trade = sheets.Has("Socketable", "CanTrade"), tradeCount = sheets.Has("Socketable", "CanTradeCount"),
+            board = sheets.Has("Socketable", "ListedMarketBoardType"), disclose = sheets.Has("Socketable", "MarketCollectionDiscloseTime");
         var rows = sheets.Rows(table, keys => (Id: keys.UInt32(), Rune: keys.UInt32(), Jewel: keys.UInt32()), (key, row) =>
         {
             var name = sheets.Text(row.Var()) is { } raw ? DisplayName(raw, sheets) : null;
             row.Var();
             var kind = sheets.Enum(row);
-            row.Take(1); row.Int(); row.Take(1); row.UInt32(); row.Take(1); row.Take(1); row.Int(); row.Var(); row.Var(); row.Var(); row.Var(); row.Int();
+            row.Take(1); row.Int(); row.Take(1); row.UInt32(); row.Take(1);
+            if (trade) row.Take(1);
+            if (tradeCount) row.Int();
+            if (board) row.Var();
+            if (disclose) { row.Var(); row.Var(); }
+            row.Var(); row.Int();
             return new SocketableRow(name, kind, key.Rune, key.Jewel);
         });
         return rows.Select(pair => (pair.Item1.Id, pair.Item2)).ToList();
@@ -525,28 +553,35 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
         return new EnchantRow(name, steps, second, third);
     });
 
-    private static List<(uint, EquipmentRow)> ReadEquipment(Sheets sheets, ClientTable table) => sheets.Rows(table, keys => keys.UInt32(), (_, row) =>
+    private static List<(uint, EquipmentRow)> ReadEquipment(Sheets sheets, ClientTable table)
     {
-        var name = sheets.Text(row.Var()) is { } raw ? DisplayName(raw, sheets) : null;
-        row.Var();
-        var type = sheets.Enum(row);
-        row.Var(); row.Var();
-        var level = row.Int();
-        row.Var();
-        var main = sheets.Enum(row);
-        row.Int(); row.Int(); row.Int(); Ids(row, 64);
-        row.Var();
-        var noDurability = row.Take(1)[0] != 0; var durability = row.Int();
-        row.Take(2); row.UInt32(); row.Take(3); row.Int(); row.Var(); row.Take(1); row.Var(); row.Int(); row.Int();
-        Ids(row, 256); Ids(row, 256);
-        for (var count = Count(row, 64); count > 0; count--) { row.Var(); row.Int(); }
-        row.Int(); row.Int(); row.Int();
-        for (var i = 0; i < 6; i++) SkipColor(row);
-        for (var i = 0; i < 4; i++) for (var count = Count(row, 64); count > 0; count--) row.Var();
-        var male = sheets.Text(row.Var()); var female = sheets.Text(row.Var());
-        row.Var(); row.Var(); row.Take(1); row.UInt32();
-        return new EquipmentRow(name, type, level, main == "None" ? null : main, noDurability ? null : durability, male, female);
-    });
+        bool board = sheets.Has("Equipment", "ListedMarketBoardType"), disclose = sheets.Has("Equipment", "MarketCollectionDiscloseTime");
+        return sheets.Rows(table, keys => keys.UInt32(), (_, row) =>
+        {
+            var name = sheets.Text(row.Var()) is { } raw ? DisplayName(raw, sheets) : null;
+            row.Var();
+            var type = sheets.Enum(row);
+            row.Var(); row.Var();
+            var level = row.Int();
+            row.Var();
+            var main = sheets.Enum(row);
+            row.Int(); row.Int(); row.Int(); Ids(row, 64);
+            row.Var();
+            var noDurability = row.Take(1)[0] != 0; var durability = row.Int();
+            row.Take(2); row.UInt32(); row.Take(3); row.Int();
+            if (board) row.Var();
+            row.Take(1); row.Var(); row.Int(); row.Int();
+            Ids(row, 256); Ids(row, 256);
+            for (var count = Count(row, 64); count > 0; count--) { row.Var(); row.Int(); }
+            row.Int(); row.Int(); row.Int();
+            for (var i = 0; i < 6; i++) SkipColor(row);
+            for (var i = 0; i < 4; i++) for (var count = Count(row, 64); count > 0; count--) row.Var();
+            var male = sheets.Text(row.Var()); var female = sheets.Text(row.Var());
+            if (disclose) { row.Var(); row.Var(); }
+            row.Take(1); row.UInt32();
+            return new EquipmentRow(name, type, level, main == "None" ? null : main, noDurability ? null : durability, male, female);
+        });
+    }
 
     private static List<(string, string)> ReadEquipmentTypes(Sheets sheets, ClientTable table) => sheets.Rows(table, keys => sheets.Enum(keys), (_, row) =>
     {

@@ -213,6 +213,31 @@ public sealed class LifeServiceTests
     }
 
     [Fact]
+    public async Task ResidentReadsRefreshTheWorksQueuePeriodicallyOnlyWhileTheGameHasWorks()
+    {
+        using var rig = new Rig();
+        rig.Cli.Defaults["get_gatherable_items"] = Gatherables("原木");
+        rig.Cli.Defaults["get_alterable_items"] = "{\"items\":[{\"DisplayName\":\"未知配方\",\"Alterable\":true}]}";
+        rig.Cli.Defaults["get_craftable_items"] = "{\"craftingUnlocked\":true,\"items\":[{\"DisplayName\":\"長劍\",\"Variant\":2}]}";
+        rig.Life.WorksRefreshInterval = TimeSpan.FromMilliseconds(300);
+        await rig.ReadyAsync();
+        // 游戏里有加工项目（两项已完成待领取、一项还要两分多钟）：读到后不满间隔不重读。
+        Enqueue(rig, "get_altering_works", Works, "{\"completedCount\":0,\"works\":[]}");
+        Assert.Equal(["works", "alter", "craft", "gather"], await rig.Life.WatchOnceAsync(CancellationToken.None));
+        Assert.Equal(3, rig.Life.Current().Queue!.Works.Count);
+        Assert.Empty(await rig.Life.WatchOnceAsync(CancellationToken.None));
+        // 满间隔只重读加工队列：用户已在游戏里手动处理、项目清空，工具跟着清空。
+        await Task.Delay(400);
+        Assert.Equal(["works"], await rig.Life.WatchOnceAsync(CancellationToken.None));
+        Assert.Empty(rig.Life.Current().Queue!.Works);
+        // 游戏里没有加工项目：不再定时读。
+        var calls = rig.Cli.Commands.Length;
+        await Task.Delay(400);
+        Assert.Empty(await rig.Life.WatchOnceAsync(CancellationToken.None));
+        Assert.Equal(calls, rig.Cli.Commands.Length);
+    }
+
+    [Fact]
     public async Task TheHourlyConfirmationIsConfirmedWithABackgroundSpaceAndTheItemRetriedOnce()
     {
         const string limit = "{\"status\":\"rejected\",\"body\":{\"error\":\"continuous_run_limit\",\"message\":\"m\"}}";
@@ -667,7 +692,7 @@ public sealed class LifeServiceTests
     public async Task ACollectWithNothingToCollectCompletesAndAGatherTimeoutWaitsForTheGameAction()
     {
         // 领取项轮到时没有已完成的加工（例如刚手动领过）：重读后记为完成并注明，不暂停队列。
-        // 采集被命令行以超时返回：等游戏里的动作结束（get_activity 的 MainButtonState 不再是 Stop），按这一次目标 10 个计入后继续。
+        // 采集被命令行以超时返回：等游戏里的动作结束（get_activity 的 MainButtonState 不再是 Stop）；目录里没有 get_items、读不到持有数量，按这一次目标 10 个计入后继续。
         var poll = LifeService.GameActionPoll;
         LifeService.GameActionPoll = TimeSpan.FromMilliseconds(20);
         try
@@ -690,7 +715,42 @@ public sealed class LifeServiceTests
             Assert.Equal((LifeTaskState.Completed, "life.nothingToCollect"), (collect.State.KnownValue, collect.LastCode));
             var gather = done.Tasks.Tasks.Single(x => x.Kind == "gather");
             Assert.Equal((LifeTaskState.Completed, 26), (gather.State.KnownValue, gather.Done));
-            Assert.Equal("gameCli.timeoutRecovered", gather.Results[0].Code);
+            Assert.Equal("gameCli.timeoutAssumed", gather.Results[0].Code);
+            Assert.Equal(2, rig.Cli.Commands.Count(x => x == "get_activity"));
+        }
+        finally { LifeService.GameActionPoll = poll; }
+    }
+
+    [Fact]
+    public async Task AGatherTimeoutCountsWhatWasActuallyGainedNotTheTarget()
+    {
+        var poll = LifeService.GameActionPoll;
+        LifeService.GameActionPoll = TimeSpan.FromMilliseconds(20);
+        try
+        {
+            using var rig = new Rig([.. Reads, .. Executes, "get_activity", "get_items"]) { Tables = FixtureTables() };
+            static string Held(long bag, long storage) => "[{\"Location\":\"inventory\",\"DisplayName\":\"原木\",\"Count\":" + bag + "}," +
+                "{\"Location\":\"account_storage\",\"DisplayName\":\"原木\",\"Count\":" + storage + "},{\"Location\":\"inventory\",\"DisplayName\":\"原木+\",\"Count\":40}]";
+            static string Gathered(int gained) => "{\"result\":\"completed\",\"gained\":" + gained + ",\"target\":10,\"cost\":\"精靈之翼 5 spent, 11530 left.\"}";
+            await rig.AddAsync("gather", "原木", 20);
+            // 低概率的采集物一轮超过命令行的 120 秒：等游戏里这次采集结束，按持有总数（背包加仓库，名称完全相同）实际增加的 3 个计入，不按目标 10 个。
+            Enqueue(rig, "get_items", Held(3, 2), Held(6, 2), Held(6, 2));
+            Enqueue(rig, "execute_gathering", "{\"error\":\"timeout\",\"message\":\"execute_gathering did not finish within 120 seconds.\"}", Gathered(17));
+            Enqueue(rig, "get_activity", "{\"Mode\":{\"MainButtonState\":\"Stop\"}}", "{\"Mode\":{\"MainButtonState\":\"Gather\"}}");
+            await rig.RunQueueAsync(10);
+            var done = await rig.IdleAsync();
+            var gather = done.Tasks!.Tasks.Single();
+            Assert.Equal((LifeTaskState.Completed, 20), (gather.State.KnownValue, gather.Done));
+            Assert.Equal(("gameCli.timeoutRecovered", (int?)3), (gather.Results[0].Code, gather.Results[0].Gained));
+            Assert.Equal(3, rig.Cli.Commands.Count(x => x == "get_items"));
+
+            // 游戏报告超时并带获得数量（动作已停下）：直接按这个数量计入，不等待、不再读持有数量。
+            await rig.AddAsync("gather", "原木", 20);
+            Enqueue(rig, "get_items", Held(6, 2), Held(8, 2));
+            Enqueue(rig, "execute_gathering", "{\"status\":\"accepted\",\"body\":{\"error\":\"timeout\",\"message\":\"m\",\"gained\":2,\"target\":10}}", Gathered(18));
+            await rig.RunQueueAsync(10);
+            var second = (await rig.IdleAsync()).Tasks!.Tasks.Last();
+            Assert.Equal((LifeTaskState.Completed, 20, "gameCli.timeoutRecovered", (int?)2), (second.State.KnownValue, second.Done, second.Results[0].Code, second.Results[0].Gained));
             Assert.Equal(2, rig.Cli.Commands.Count(x => x == "get_activity"));
         }
         finally { LifeService.GameActionPoll = poll; }
@@ -791,6 +851,33 @@ public sealed class LifeServiceTests
         var done = await rig.IdleAsync();
         Assert.Equal(["execute_gathering", "execute_gathering", "execute_gathering", "execute_altering"], rig.Cli.Executed.Select(x => x.Command));
         Assert.Equal((LifeQueueState.Idle, 32), (done.Tasks!.State.KnownValue, done.Tasks.Tasks[0].Done));
+    }
+
+    [Fact]
+    public async Task AnItemShortOfMaterialsIsSkippedTheRestRunsAndTheQueuePausesOnItAtTheEnd()
+    {
+        using var rig = new Rig { Tables = FixtureTables() };
+        await rig.AddAsync("alter", "壯壯蘑菇粉末", 2);
+        await rig.AddAsync("gather", "原木", 10);
+        Enqueue(rig, "execute_altering", "{\"status\":\"rejected\",\"body\":{\"error\":\"not_enough_ingredient\",\"message\":\"m\"}}");
+        Enqueue(rig, "execute_gathering", Completed);
+        await rig.RunQueueAsync(15);
+        var paused = await rig.IdleAsync();
+        // 材料不足的加工本次只试一次就跳过，后面的采集照常执行；其余做完后暂停在被跳过的那一项并写明原因。
+        Assert.Equal(["execute_altering", "execute_gathering"], rig.Cli.Executed.Select(x => x.Command));
+        var queue = paused.Tasks!;
+        var alter = queue.Tasks.Single(x => x.Kind == "alter");
+        Assert.Equal((LifeQueueState.Paused, "gameCli.notEnoughIngredient", alter.Id), (queue.State.KnownValue, queue.PauseCode, queue.PauseTaskId));
+        Assert.Equal((LifeTaskState.Pending, 0, "gameCli.notEnoughIngredient"), (alter.State.KnownValue, alter.Done, alter.LastCode));
+        Assert.Equal(LifeTaskState.Completed, queue.Tasks.Single(x => x.Kind == "gather").State.KnownValue);
+        Assert.Empty(rig.Controls.Leases.Snapshot());
+
+        // 补足材料后继续：重新尝试这一项并完成。
+        Enqueue(rig, "execute_altering", Queued, Queued);
+        await rig.RunQueueAsync(10);
+        var done = await rig.IdleAsync();
+        var retried = done.Tasks!.Tasks.Single(x => x.Kind == "alter");
+        Assert.Equal((LifeQueueState.Idle, LifeTaskState.Completed, 2, (string?)null), (done.Tasks.State.KnownValue, retried.State.KnownValue, retried.Done, retried.LastCode));
     }
 
     [Fact]

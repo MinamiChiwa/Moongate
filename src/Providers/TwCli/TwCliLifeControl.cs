@@ -18,6 +18,8 @@ public sealed class TwCliLifeControl(TwCliService cli, Func<GameMusicAvailabilit
     public const string Gatherables = "get_gatherable_items", Gather = "execute_gathering";
     public const string Alterables = "get_alterable_items", Works = "get_altering_works", Alter = "execute_altering", Collect = "complete_altering_work";
     public const string Craftables = "get_craftable_items", Craft = "execute_crafting";
+    /// <summary>持有物品的数量（只读）；采集被命令行以超时返回时据此核对实际获得的数量。</summary>
+    public const string Items = "get_items";
 
     /// <summary>三项能力各自要求目录里有的指令。</summary>
     public static readonly IReadOnlyList<string> GatherCommands = [Gatherables, Gather];
@@ -79,6 +81,18 @@ public sealed class TwCliLifeControl(TwCliService cli, Func<GameMusicAvailabilit
         if (!result.IsOk || result.Body is not { ValueKind: JsonValueKind.Object } body || !body.TryGetProperty("Mode", out var mode) ||
             TwCliResponse.Text(mode, "MainButtonState") is not { Length: > 0 } state) return null;
         return string.Equals(state, "Stop", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 持有某物品的总数：读 <c>get_items</c>（按名称过滤，子串匹配），只取显示名完全相同的行，背包与仓库合计（在背包与仓库之间移动不改变总数）。
+    /// 连接器不可用、目录里没有该指令、读取失败或响应无法解析时为空；没有持有时为 0。
+    /// </summary>
+    public async ValueTask<long?> ItemCountAsync(string name, CancellationToken ct)
+    {
+        if (!Availability.Available) return null;
+        if (await cli.CatalogAsync(ct).ConfigureAwait(false) is not { } catalog || catalog.Loading || !catalog.Has(Items)) return null;
+        var result = await cli.ExecuteAsync(Items, TwCliBody.Json(new Dictionary<string, object> { ["name"] = name }), ct).ConfigureAwait(false);
+        return result.IsOk ? TwCliLifeParser.ItemCount(result.Body, name) : null;
     }
 
     private async ValueTask<TwCliRead<T>> ReadAsync<T>(string command, string? query, Func<JsonElement?, T?> parse, CancellationToken ct) where T : class

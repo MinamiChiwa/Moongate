@@ -5,7 +5,7 @@ using MabiTool.Desktop.Infrastructure;
 
 namespace MabiTool.Desktop.Pages.Life;
 
-/// <summary>槽位圆点的状态：空槽（可安排）、已安排待执行（游戏里排队未开始，或总队列里尚未执行的该设施加工）、加工中、已完成。</summary>
+/// <summary>槽位圆点的状态：空槽（可安排）、已安排（游戏里排队未开始）、加工中、已完成。总队列里尚未排入游戏的加工不画成圆点，写在设施副标题。</summary>
 public enum LifeDotState { Empty, Scheduled, Working, Done }
 
 /// <summary>设施块上的一个槽位圆点；空槽与已完成的圆点可以点按（安排加工、领取）。</summary>
@@ -26,7 +26,7 @@ public sealed class LifeSlotDot : ObservableObject
     /// <summary>悬停提示：加工品名与状态或完成还需的时间。</summary>
     public string Tip { get => tip; set => Set(ref tip, value); }
 
-    /// <summary>游戏加工队列里的项目对应的圆点（倒计时更新提示用）；总队列里待执行的圆点为空。</summary>
+    /// <summary>游戏加工队列里的项目对应的圆点（倒计时更新提示用）；空槽为空。</summary>
     internal (string Facility, string Name, int Ordinal)? Work { get; init; }
 }
 
