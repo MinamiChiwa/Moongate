@@ -2,7 +2,7 @@
 
 [简体中文](user-guide.md) · [繁體中文](user-guide.zh-TW.md) · [返回首頁](../README.zh-TW.md)
 
-本說明對應 Moongate 0.2.5（測試版）。這一版的變化與已知問題見[更新說明](release-notes-0.2.5.zh-TW.md)。
+本說明對應 Moongate 0.2.6（測試版）。這一版的變化與已知問題見[更新說明](release-notes-0.2.6.zh-TW.md)。
 
 ## 1. 準備
 
@@ -14,7 +14,7 @@
 | 存放位置 | 你有寫入權限的一般資料夾，例如 `D:\Moongate`；不要放在 `C:\Program Files`、OneDrive 同步資料夾或網路磁碟 |
 | CLI 工具 | 角色、交易所、背包估價、生活的採集加工製作、樂譜庫遊戲內演奏與合奏換樂器需要；包內附帶，預設關閉，啟用方法見 [4.1](#41-cli-工具) |
 
-在 [GitHub Releases](https://github.com/MinamiChiwa/Moongate/releases) 的最新版本下方 Assets 裡下載排在最上面的 `Moongate-v0.2.5-Windows-x64.zip`（約 176 MB，解壓縮後約 450 MB），完整解壓縮後執行 `Moongate.exe`。同一發行裡的 `.sha256` 是校驗值，一般使用者不用下載。包內附帶 .NET 執行環境、染色引擎所需的 Python 環境、Tesseract 文字辨識與遊戲命令列工具，不需另外安裝。
+在 [GitHub Releases](https://github.com/MinamiChiwa/Moongate/releases) 的最新版本下方 Assets 裡下載排在最上面的 `Moongate-v0.2.6-Windows-x64.zip`（約 176 MB，解壓縮後約 444 MB），完整解壓縮後執行 `Moongate.exe`。同一發行裡的 `.sha256` 是校驗值，一般使用者不用下載。包內附帶 .NET 執行環境、染色引擎所需的 Python 環境、Tesseract 文字辨識與遊戲命令列工具，不需另外安裝。
 
 程式沒有程式碼簽章。第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」，點「其他資訊」再點「仍要執行」。
 
