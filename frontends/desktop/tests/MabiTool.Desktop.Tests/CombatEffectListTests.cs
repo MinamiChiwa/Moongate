@@ -68,6 +68,25 @@ public sealed class CombatEffectListTests
     }
 
     [AvaloniaFact]
+    public void HiddenSameNameEffectsFoldIntoTheVisibleRowOrIntoOneRow()
+    {
+        var hidden = new CombatEffectTraits(true, [], [], []);
+        CombatEffectView View(ulong effect, ulong instance, string name, bool hide, int? max = null) => new(new(Local, new(effect), new(instance), Local, Now, null,
+            EffectDurationKind.Finite, 1, null, EffectPresence.Observed, ObservationQuality.Confirmed, new(1)), 30_000, Now, false, false,
+            new("effect", new(effect), name, CombatNames.Resolved), "buff", Traits: hide ? hidden : null, MaxStacks: max);
+        var effects = new CombatEntityEffects("self", "owner", "obs", new(1), new(Local, true, [], Now, ObservationQuality.Confirmed),
+            [View(910001, 1, "西沉之月", false, 10), View(910002, 2, "西沉之月", true), View(910012, 3, "奧術力量", true), View(910011, 4, "奧術力量", true),
+                View(910021, 5, "天穹熔爐", false), View(910022, 6, "天穹熔爐", false)]);
+        var status = new CombatObservationStatus("obs", "owner", "game", "observing", new("tw", "1", "TW", "b"), Local, new("game"), new(1), Now,
+            Now, 0, ObservationQuality.Confirmed, [], new(0));
+        var data = CombatMapper.Map(new(true, true, new CombatWorkspace(status, null, [], effects, new(1)), [], null, null, [], EffectsAt: Ms(1000)));
+        // 隐藏的同名辅助效果并入可见行；同名的隐藏效果合成一行；同名的可见效果各占一行。
+        Assert.Equal(["910001", "910011", "910021", "910022"], data.SelfEffects.Select(row => row.EffectId).Order(StringComparer.Ordinal));
+        Assert.Equal("1/10", EffectLine.Describe(data.SelfEffects.Single(row => row.EffectId == "910001"), Ms(1000)).Stacks);
+        Assert.Contains("2 个实例", data.SelfEffects.Single(row => row.EffectId == "910011").Meta);
+    }
+
+    [AvaloniaFact]
     public void BonusRowsKeepThirteenCategoriesInPlaceAndSumEachAttribute()
     {
         static EffectRow Classified(string id, EffectPolarity polarity, EffectTraits? traits, double? remaining = null) =>
