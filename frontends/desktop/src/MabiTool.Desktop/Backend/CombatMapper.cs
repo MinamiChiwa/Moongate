@@ -1164,15 +1164,23 @@ public static partial class CombatMapper
     /// 实体效果的条目：同一效果编号的实例合成一行，层数与满层按 <see cref="EffectStacks.Merge"/>（有效上限时取最大的单实例层数，
     /// 否则为各实例层数之和，实例没有层数时按 1 层），剩余时间取最短的有限实例，
     /// 全部常驻时标为常驻；后端预计到期或已移除的实例不列。顺序与总时长由 <see cref="CombatEffectOrder"/> 在适配层统一给出。
+    /// 客户端 Buff 表同名效果常有多个编号：未收藏的隐藏图标效果在有同名可见效果时不列，没有时同名的合成一行（行编号取其中最小的编号）；
+    /// 可见效果仍按编号各占一行。
     /// </summary>
     private static IReadOnlyList<EffectRow> Effects(CombatEntityEffects? effects, IReadOnlyList<CombatEntity> entities,
         EntityKey? local, IReadOnlyList<CombatEffectCoverage> coverage, long observedAt, string scope)
     {
         if (effects is null) return [];
-        return effects.Views.Where(view => view.Instance.Presence.KnownValue is not (EffectPresence.ConfirmedRemoved or EffectPresence.PredictedExpired))
-            .GroupBy(view => view.Instance.EffectId.ToString()).Select(group =>
+        var live = effects.Views.Where(view => view.Instance.Presence.KnownValue is not (EffectPresence.ConfirmedRemoved or EffectPresence.PredictedExpired)).ToList();
+        static string? Named(CombatEffectView view) =>
+            view.ResolvedName is { State: CombatNames.Resolved, Text: { Length: > 0 } text } ? text : null;
+        static string? HiddenName(CombatEffectView view) =>
+            view.Traits is { Hidden: true } && !CombatEffectFavorites.IsFavorite(view.Instance.EffectId.ToString()) ? Named(view) : null;
+        var visibleNames = live.Where(view => HiddenName(view) is null).Select(Named).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return live.Where(view => HiddenName(view) is not { } hidden || !visibleNames.Contains(hidden))
+            .GroupBy(view => HiddenName(view) is { } hidden ? "\u0001" + hidden : view.Instance.EffectId.ToString()).Select(group =>
         {
-            var views = group.ToList();
+            var views = group.OrderBy(view => view.Instance.EffectId.Value).ToList();
             var first = views[0];
             var instance = first.Instance;
             var finite = views.Where(view => view.Instance.DurationKind.KnownValue != EffectDurationKind.Infinite && view.RemainingMs is not null)
