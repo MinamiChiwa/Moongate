@@ -49,6 +49,23 @@ def layout_compatible(expected, actual):
     return all(field in present for field in fields)
 
 
+def layout_difference(expected, actual):
+    """Short reason a class was rejected: the reviewed fields the client moved, retyped or dropped."""
+    parent, fields = expected
+    if actual[0] != parent:
+        return 'parent %s, expected %s' % (actual[0], parent)
+    if parent in EXACT_PARENTS:
+        return 'exact layout differs (%d fields, expected %d)' % (len(actual[1]), len(fields))
+    present = set(actual[1])
+    current = {name: (offset, kind) for name, offset, kind in actual[1]}
+    changed = [field for field in fields if field not in present]
+    parts = ['%s expected %d %s, client %s' % (name, offset, kind,
+             '%d %s' % current[name] if name in current else 'absent') for name, offset, kind in changed[:4]]
+    if len(changed) > 4:
+        parts.append('%d more' % (len(changed) - 4))
+    return '; '.join(parts)
+
+
 def validate_layout(build):
     """Require unique definitions whose reviewed fields keep name, offset and type."""
     found = {}
@@ -62,7 +79,8 @@ def validate_layout(build):
         actual = (build.type_name(definition[4]),
                   [(f['name'], f['offset'], f['type_name']) for f in build.field_offsets(index)])
         if not layout_compatible(LAYOUTS[name], actual):
-            raise ValueError('Unsupported managed metadata layout: ' + name)
+            raise ValueError('Unsupported managed metadata layout: ' + name
+                             + ' (' + layout_difference(LAYOUTS[name], actual) + ')')
         found[name] = (index, definition)
     missing = LAYOUTS.keys() - found.keys()
     if missing:

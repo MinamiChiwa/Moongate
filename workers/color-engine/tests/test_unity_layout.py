@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mabitool_color._vendor.native_live import adaptive_build
+from mabitool_color._vendor.native_live import read_dye_motion
 from mabitool_color._vendor.native_live import unity_layout
 from mabitool_color._vendor.native_live.build_adapters import NATIVE_OFFSETS
 from mabitool_color._vendor.native_live.managed_layout_contract import LAYOUTS
@@ -254,6 +255,25 @@ class ManagedLayoutTests(unittest.TestCase):
     def test_contract_checks_the_managed_to_native_pointer_the_readers_follow(self):
         self.assertEqual(LAYOUTS['UnityEngine.Object'], ('object', [('m_CachedPtr', NATIVE_OFFSETS.managed_native, 'IntPtr')]))
         self.assertNotIn('UnityEngine.InputSystem.InputManager', LAYOUTS)
+
+    def test_gesture_contract_lists_only_the_fields_the_motion_reader_reads(self):
+        # 韩服 2026-12 客户端把 isRightButton 从 72 挪到 73 并新增两个 bool；读取器按名称只取这四个字段。
+        parent, fields = LAYOUTS[read_dye_motion.GESTURE]
+        names = {name for name, _, _ in fields}
+        self.assertLessEqual({'touchTracker', 'settings', 'eventHandler', '<RootObject>k__BackingField'}, names)
+        self.assertFalse({'isRightButton', 'rightButtonDownNormalizedPosition'} & names)
+        moved = (parent, [*fields, ('isMoved', 72, 'bool'), ('isRightButton', 73, 'bool'),
+                          ('isRightButtonRotated', 74, 'bool'),
+                          ('rightButtonDownNormalizedPosition', 76, 'UnityEngine.Vector2')])
+        self.assertTrue(adaptive_build.layout_compatible((parent, fields), moved))
+
+    def test_rejection_names_the_reviewed_fields_that_changed(self):
+        actual = ('object', [('a', 20, 'int32'), ('other', 24, 'IntPtr')])
+        self.assertEqual(adaptive_build.layout_difference(self.REFERENCE, actual),
+                         'a expected 16 int32, client 20 int32; b expected 24 IntPtr, client absent')
+        self.assertEqual(adaptive_build.layout_difference(self.REFERENCE, ('Base', [])), 'parent Base, expected object')
+        self.assertIn('exact layout differs', adaptive_build.layout_difference(
+            self.VALUE, ('System.ValueType', [*self.VALUE[1], ('z', 8, 'float')])))
 
 
 @unittest.skipUnless((CLIENT / 'GameAssembly.dll').is_file(), '需要台服客户端；设置 MABITOOL_TEST_TW_CLIENT 指向 appdata')
