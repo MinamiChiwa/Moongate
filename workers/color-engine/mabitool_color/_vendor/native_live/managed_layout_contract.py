@@ -10,6 +10,8 @@ present with the same parent; added fields are allowed. Value types and
 interfaces must match exactly, since their size shapes arrays and boxing.
 Only classes the readers rely on are listed: UnityEngine.Object carries the
 managed-to-native pointer the Transform/RectTransform readers follow.
+State the readers never touch is left out, so a client that moves it still
+matches: TouchGestureRecognizer's right-button fields moved in a KR build.
 """
 CONTRACT_ID = 'dye-managed-v31-v1'
 LAYOUTS = {'.Input': ('object', []),
@@ -207,11 +209,7 @@ LAYOUTS = {'.Input': ('object', []),
                                                                         'MM.Client.Presentation.UI.Utility.TimedList`1<float32>'),
                                                                        ('<RootObject>k__BackingField',
                                                                         64,
-                                                                        'MM.Client.Framework.UI.Object.IUIObject'),
-                                                                       ('isRightButton', 72, 'bool'),
-                                                                       ('rightButtonDownNormalizedPosition',
-                                                                        76,
-                                                                        'UnityEngine.Vector2')]),
+                                                                        'MM.Client.Framework.UI.Object.IUIObject')]),
  'MM.Client.Presentation.UI.Controls.Common.TouchGestureRecognizerSettings': ('System.ValueType',
                                                                               [('MoveThreshold', 16, 'float32'),
                                                                                ('MoveTolerance', 20, 'float32'),
