@@ -19,7 +19,7 @@ from .managed_layout_contract import CONTRACT_ID, LAYOUTS
 
 PALETTE = 'MM.Client.Presentation.UI.Instances.StageScene.Dyeing.DyeingPaletteInstanceImpl'
 INPUT = 'MM.Client.Framework.InputSystem.MMInputSystem'
-DISCOVERY_VERSION = 3
+DISCOVERY_VERSION = 4
 _AUTHORITY = object()
 _cache = OrderedDict()
 _lock = Lock()
@@ -33,6 +33,28 @@ def matches_fingerprints(adapter, hashes):
     return (adapter.gameassembly_sha256 == hashes.get('gameassembly')
             and adapter.metadata_sha256 == hashes.get('metadata')
             and adapter.unity_layout.sha256 == hashes.get('unityplayer'))
+
+
+
+# TW client fingerprint reported 2026-12-19. Only this exact triple uses
+# the reviewed gesture field variant. All other managed classes retain the
+# original contract, and all passive/screenshot/session checks are unchanged.
+_TW_GESTURE_FINGERPRINTS = {'gameassembly': 'e26efab3981dcbf53c88d8e44287126c4e0479a40b67e57ed1ddc248b3c8174c', 'metadata': 'c55dbe2fb461bdcde3920cb2c0fd20bb4f9793a66e686c325b5f1a2795709194', 'unityplayer': 'c43a8be2d125ed0981e964d912c7bd31dc628630df2185a073bf695ffea7e14a'}
+_GESTURE = 'MM.Client.Presentation.UI.Controls.Common.TouchGestureRecognizer'
+
+def _layouts_for(hashes):
+    if any(hashes.get(k) != v for k, v in _TW_GESTURE_FINGERPRINTS.items()):
+        return LAYOUTS
+    parent, fields = LAYOUTS[_GESTURE]
+    updated = []
+    for field in fields:
+        if field == ('isRightButton', 72, 'bool'):
+            updated.extend((('isMoved', 72, 'bool'),
+                            ('isRightButton', 73, 'bool'),
+                            ('isRightButtonRotated', 74, 'bool')))
+        else:
+            updated.append(field)
+    return {**LAYOUTS, _GESTURE: (parent, updated)}
 
 
 EXACT_PARENTS = frozenset({None, 'System.ValueType', 'System.Enum'})
@@ -49,22 +71,34 @@ def layout_compatible(expected, actual):
     return all(field in present for field in fields)
 
 
-def validate_layout(build):
+def validate_layout(build, layouts=LAYOUTS):
     """Require unique definitions whose reviewed fields keep name, offset and type."""
     found = {}
     for index, (definition, name) in enumerate(build.types):
         if index % 1024 == 0:
             build.check()
-        if name not in LAYOUTS:
+        if name not in layouts:
             continue
         if name in found:
             raise ValueError('Ambiguous metadata class: ' + name)
         actual = (build.type_name(definition[4]),
                   [(f['name'], f['offset'], f['type_name']) for f in build.field_offsets(index)])
-        if not layout_compatible(LAYOUTS[name], actual):
-            raise ValueError('Unsupported managed metadata layout: ' + name)
+        if not layout_compatible(layouts[name], actual):
+            expected_parent, expected_fields = layouts[name]
+            actual_parent, actual_fields = actual
+            expected_set, actual_set = set(expected_fields), set(actual_fields)
+            details = {
+                'expected_parent': expected_parent,
+                'actual_parent': actual_parent,
+                'missing_or_changed_fields': [f for f in expected_fields if f not in actual_set],
+                'new_or_changed_fields': [f for f in actual_fields if f not in expected_set],
+                'expected_fields': expected_fields,
+                'actual_fields': actual_fields,
+            }
+            raise ValueError('Unsupported managed metadata layout: ' + name
+                             + '; layout_diff=' + json.dumps(details, ensure_ascii=False))
         found[name] = (index, definition)
-    missing = LAYOUTS.keys() - found.keys()
+    missing = layouts.keys() - found.keys()
     if missing:
         raise ValueError('Missing metadata classes: ' + ', '.join(sorted(missing)))
     return found
@@ -129,7 +163,8 @@ def discover_adapter(files, hashes, check=lambda: None):
     build = None
     try:
         build = Build(files, hashes, check)
-        classes = validate_layout(build)
+        layouts = _layouts_for(hashes)
+        classes = validate_layout(build, layouts)
         palette, palette_marker = _class_slot(build, classes[PALETTE])
         input_slot, input_marker = _class_slot(build, classes[INPUT])
         mouse = {rva for rva, value, mnemonic in _references(build, classes['UnityEngine.Input'],
@@ -137,7 +172,7 @@ def discover_adapter(files, hashes, check=lambda: None):
                  if value == 0 and mnemonic == 'mov'}
         if len(mouse) != 1:
             raise ValueError('Ambiguous metadata mouse getter cache')
-        evidence = hashlib.sha256(json.dumps(LAYOUTS, sort_keys=True).encode()).hexdigest()
+        evidence = hashlib.sha256(json.dumps(layouts, sort_keys=True).encode()).hexdigest()
         return BuildAdapter('adaptive-v2-' + hashes['gameassembly'][:16], hashes['gameassembly'],
             hashes['metadata'], palette, 'legacy-mouse-v1',
             palette_uninitialized_marker=palette_marker, input_class_rva=input_slot,
