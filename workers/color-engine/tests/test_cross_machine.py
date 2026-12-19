@@ -17,7 +17,16 @@ from mabitool_color._vendor.native_live.project_probe_io import card_swatch, mer
 from mabitool_color._vendor.native_live.read_dye_window_mapping import render_scale_viewport
 from mabitool_color._vendor.native_live import same_session_dye_planner as planner
 
-LOCAL_UNITYPLAYER = Path(os.environ.get('MABITOOL_TEST_UNITYPLAYER', r'C:\Nexon\Library\MabinogiMobile_TW\appdata\UnityPlayer.dll'))
+LOCAL_UNITYPLAYER = Path(os.environ.get('MABITOOL_TEST_UNITYPLAYER') or Path(os.environ.get(
+    'MABITOOL_TEST_TW_CLIENT', r'C:\Nexon\Library\MabinogiMobile_TW\appdata')) / 'UnityPlayer.dll')
+# 定位结果的对照答案：（鼠标取值函数、Screen 全局对象、视口偏移），按 UnityPlayer.dll 的 SHA-256 登记。
+# 2021.3.51 是最初人工核实的登记布局。2022.3.76（台服 2026-12-16 起）没有人工逆向的答案，登记的是 0.2.6
+# 实机寻色通过时的定位结果：运行时逐项复核过（Screen 对象的窗口句柄等于游戏窗口、GameAssembly 缓存的鼠标
+# 取值函数等于定位到的入口、视口能还原实测渲染尺寸），任何一项不符寻色都不会放行。
+UNITY_LOCATOR_ANSWERS = {
+    UNITY_LAYOUT.sha256: (UNITY_LAYOUT.mouse_getter_rva, UNITY_LAYOUT.screen_global_rva, UNITY_LAYOUT.viewport_offset),
+    'c43a8be2d125ed0981e964d912c7bd31dc628630df2185a073bf695ffea7e14a': (0x22ed80, 0x1d78e10, 0x124),
+}
 EXPECTED = ['#112233', '#445566', '#778899']
 
 
@@ -104,14 +113,14 @@ class SwatchVerificationTests(unittest.TestCase):
 
 class UnityLayoutLocatorTests(unittest.TestCase):
     @unittest.skipUnless(LOCAL_UNITYPLAYER.is_file(), 'local UnityPlayer.dll unavailable')
-    def test_registered_unityplayer_locates_its_registered_offsets(self):
+    def test_known_unityplayer_locates_its_recorded_offsets(self):
         from mabitool_color._vendor.native_live.unity_layout import locate_unity_layout
         digest = hashlib.sha256(LOCAL_UNITYPLAYER.read_bytes()).hexdigest()
-        if digest != UNITY_LAYOUT.sha256:
-            self.skipTest('local UnityPlayer.dll is not the registered build')
+        if digest not in UNITY_LOCATOR_ANSWERS:
+            self.skipTest('local UnityPlayer.dll has no recorded answer')
         located = locate_unity_layout(LOCAL_UNITYPLAYER, digest)
         self.assertEqual((located.mouse_getter_rva, located.screen_global_rva, located.viewport_offset),
-                         (UNITY_LAYOUT.mouse_getter_rva, UNITY_LAYOUT.screen_global_rva, UNITY_LAYOUT.viewport_offset))
+                         UNITY_LOCATOR_ANSWERS[digest])
         self.assertTrue(located.located)
         self.assertIsNone(located.mouse_cache_rva)
 
