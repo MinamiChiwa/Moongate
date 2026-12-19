@@ -39,3 +39,14 @@ jobs:
           name: backend-test-results
           path: artifacts/test-results
           if-no-files-found: ignore
+  # macOS 上只构建可移植的项目（不含仅限 Windows 的启动器与调试工具），用来及早发现移植回归。
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build portable projects
+        shell: pwsh
+        run: ./scripts/build/backend.ps1 -Action Build

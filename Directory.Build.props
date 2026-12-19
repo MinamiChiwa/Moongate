@@ -30,6 +30,7 @@
                             '$(MSBuildProjectName)' == 'MabiTool.Providers.TwObservation' Or
                             '$(MSBuildProjectName)' == 'MabiTool.Providers.TwCli' Or
                             '$(MSBuildProjectName)' == 'MabiTool.RoomServer'">
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- osx 两个标识只让依赖锁定覆盖 macOS，Windows 的构建与发布仍只用 win-x64。 -->
+    <RuntimeIdentifiers>win-x64;osx-arm64;osx-x64</RuntimeIdentifiers>
   </PropertyGroup>
 </Project>
