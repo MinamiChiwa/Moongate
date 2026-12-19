@@ -33,13 +33,16 @@ jobs:
       - name: Build backend and desktop
         shell: pwsh
         run: ./scripts/build/backend.ps1 -Action Build
+      - name: Start the host and complete a local handshake
+        shell: pwsh
+        run: ./scripts/build/host-smoke.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: backend-test-results
           path: artifacts/test-results
           if-no-files-found: ignore
-  # macOS 上只构建可移植的项目（不含仅限 Windows 的启动器与调试工具），用来及早发现移植回归。
+  # macOS 上构建可移植的项目（不含仅限 Windows 的启动器与调试工具），并实际启动后端完成一次握手。
   build-macos:
     runs-on: macos-latest
     steps:
@@ -50,3 +53,6 @@ jobs:
       - name: Build portable projects
         shell: pwsh
         run: ./scripts/build/backend.ps1 -Action Build
+      - name: Start the host and complete a local handshake
+        shell: pwsh
+        run: ./scripts/build/host-smoke.ps1

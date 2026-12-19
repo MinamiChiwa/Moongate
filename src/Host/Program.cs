@@ -21,7 +21,7 @@ try
     // 工具根布局的程序文件夹被搬移、改名、复制或换用户后，先接管当前位置（权限与登记的路径），再打开数据根。
     var adopted = requested.LocatedByToolRoot && !mock ? DataRootLease.AdoptToolRootLayout(requested) : null;
     if (adopted?.PreviousDataRoot is { } previousRoot) Console.WriteLine($"程序文件夹位置已变化：数据从 {previousRoot} 改为在当前位置打开");
-    if (adopted?.AccessRepaired == true) Console.WriteLine("程序文件夹里的数据目录已改为当前 Windows 用户独占");
+    if (adopted?.AccessRepaired == true) Console.WriteLine(OperatingSystem.IsWindows() ? "程序文件夹里的数据目录已改为当前 Windows 用户独占" : "程序文件夹里的数据目录已改为当前用户独占");
     // 全部运行时文件位于工具根；只有工具根尚未初始化时才检查旧默认位置并一次性迁入。
     var imported = requested.UsesToolRootDefaults && !mock ? DataRootLease.ImportLegacyLayout(requested, DataRootLease.LegacyBootstrapDirectory) : null;
     var storage = StorageMaintenanceCoordinator.StartupOptions(requested);

@@ -22,7 +22,6 @@ public sealed partial class SqliteStore
         CancellationToken token = default, DataSnapshotRestorePlan? expected = null,
         DataSnapshotRestoreResult? completed = null, Func<DataSnapshotRestorePersistencePoint, Task>? persisted = null)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         using var usage = ownership.Use(lease);
         if (!SnapshotIdValid(transactionId)) throw BackupInvalid("文件恢复事务身份无效");
         snapshot = JsonSerializer.Deserialize<DataSnapshotDescriptor>(JsonSerializer.SerializeToUtf8Bytes(snapshot, SnapshotJson), SnapshotJson)!;
@@ -199,7 +198,6 @@ public sealed partial class SqliteStore
 
     private static async Task VerifyRestoreDirectoryAsync(string root, string name, RestoreTree expected, CancellationToken token)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         if (!Directory.Exists(root)) throw BackupInvalid("文件恢复树缺失");
         LocalDiscoverySecurity.EnsureDirectory(root);
         var actual = ListSnapshotTree(root, token);
@@ -214,7 +212,6 @@ public sealed partial class SqliteStore
 
     private static async Task<RestoreTree> ReadOriginalRestoreTreeAsync(PathService paths, CancellationToken token)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var files = new List<DataSnapshotFile>();
         var directories = new List<string>();
         long total = 0;

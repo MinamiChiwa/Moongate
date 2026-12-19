@@ -24,7 +24,6 @@ public sealed partial class SqliteStore
         CancellationToken token = default, Func<DatabaseRestorePersistencePoint, Task>? persisted = null,
         DatabaseRestoreResult? completed = null)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         using var usage = ownership.Use(lease);
         ArgumentNullException.ThrowIfNull(expected);
         if (transactionId is not { Length: 32 } || transactionId.AsSpan().IndexOfAnyExcept("0123456789abcdef") >= 0)
@@ -110,7 +109,6 @@ public sealed partial class SqliteStore
 
     private static FileStream OpenRestoreFile(string path)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         LocalDiscoverySecurity.RejectLinks(path);
         return new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, 65536,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -118,7 +116,6 @@ public sealed partial class SqliteStore
 
     private static void RequireNoDatabaseSidecars(string path)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         foreach (var suffix in new[] { "-wal", "-shm", "-journal" })
         {
             LocalDiscoverySecurity.RejectLinks(path + suffix);

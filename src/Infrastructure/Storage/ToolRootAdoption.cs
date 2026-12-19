@@ -23,13 +23,16 @@ public sealed partial class DataRootLease
     /// </summary>
     public static ToolRootAdoption? AdoptToolRootLayout(StorageOptions options)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("数据根当前支持 Windows");
         if (!options.LocatedByToolRoot) return null;
         try { return AdoptCore(StoragePaths.ValidateLocal(options.BootstrapDirectory)); }
         catch (StorageException) { throw; }
         catch (Exception error) when (error is UnauthorizedAccessException or InvalidOperationException or System.Security.Principal.IdentityNotMappedException)
         {
             var state = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(options.BootstrapDirectory)) ?? options.BootstrapDirectory;
+            if (!OperatingSystem.IsWindows())
+                throw new StorageException("storage.otherOwner",
+                    "程序文件夹里的数据属于其他用户，当前用户无权读取或改为自己独占。请用原来的用户启动；" +
+                    $"或在终端运行 sudo chown -R \"$(id -un)\" \"{state}\" 后重新打开 Moongate", error);
             throw new StorageException("storage.otherOwner",
                 "程序文件夹里的数据属于其他 Windows 用户或另一台电脑，当前用户无权读取或改为自己独占。请用原来的 Windows 用户启动；" +
                 $"或以管理员身份打开命令提示符，依次运行 takeown /f \"{state}\" /r /d y 与 icacls \"{state}\" /reset /t /q，再重新打开 Moongate", error);
@@ -40,7 +43,6 @@ public sealed partial class DataRootLease
         }
     }
 
-    [SupportedOSPlatform("windows")]
     private static ToolRootAdoption? AdoptCore(string bootstrap)
     {
         var toolRoot = Path.GetDirectoryName(bootstrap)!;
@@ -79,7 +81,6 @@ public sealed partial class DataRootLease
     }
 
     /// <summary>同级 data 是配置所记录数据根搬来的那一份时改写登记，返回原数据根；不是时返回 null，交由正常启动报告。</summary>
-    [SupportedOSPlatform("windows")]
     private static string? AdoptDefaultDataRoot(string bootstrap, string data, string configPath, BootstrapConfiguration config)
     {
         var markerPath = Path.Combine(data, MarkerName);
@@ -111,7 +112,6 @@ public sealed partial class DataRootLease
     }
 
     /// <summary>数据根的身份标记记录的权威引导目录已不存在（工具根被搬走）且配置与标记身份一致时，把权威引导目录改为当前位置。</summary>
-    [SupportedOSPlatform("windows")]
     private static void AdoptAuthority(string bootstrap, string root, BootstrapConfiguration config)
     {
         var markerPath = Path.Combine(root, MarkerName);

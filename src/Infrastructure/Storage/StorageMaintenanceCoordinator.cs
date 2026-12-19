@@ -9,7 +9,6 @@ public sealed partial class StorageMaintenanceCoordinator(SqliteStore database, 
 {
     public static StorageOptions StartupOptions(StorageOptions options)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         return options with { BootstrapDirectory = DataRootLease.ResolveAuthorityBootstrap(options) };
     }
 

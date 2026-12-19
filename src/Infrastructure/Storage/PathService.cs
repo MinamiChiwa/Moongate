@@ -44,7 +44,7 @@ internal static class StoragePaths
 {
     public static string ValidateLocal(string path)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("数据根当前支持 Windows 本地存储");
+        if (!OperatingSystem.IsWindows()) return ValidateUnixLocal(path);
         if (!Path.IsPathFullyQualified(path) || !Regex.IsMatch(path, @"\A[a-zA-Z]:[\\/]"))
             throw new StorageException("storage.pathInvalid", "数据路径必须为本地磁盘绝对路径");
         var parts = path[3..].Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
@@ -66,6 +66,32 @@ internal static class StoragePaths
         for (var current = new DirectoryInfo(full); current is not null; current = current.Parent)
             if (current.Exists && (current.Attributes & FileAttributes.Offline) != 0)
                 throw new StorageException("storage.unsupportedVolume", "数据路径不能使用离线占位目录");
+        return full;
+    }
+
+    /// <summary>网络与远程文件系统：数据库与锁文件依赖本地文件系统的锁与落盘语义。</summary>
+    private static readonly HashSet<string> RemoteFileSystems = new(StringComparer.OrdinalIgnoreCase)
+        { "smbfs", "cifs", "smb3", "nfs", "nfs4", "afpfs", "webdav", "ftp", "sshfs", "fuse.sshfs", "9p" };
+
+    /// <summary>
+    /// macOS 等 Unix 系统上的本地路径校验：绝对路径、不含 . 与 .. 段、不在网络文件系统与 iCloud 等云同步目录下，
+    /// 路径各级不是符号链接（系统自带的 /var、/tmp 除外）。
+    /// </summary>
+    private static string ValidateUnixLocal(string path)
+    {
+        if (!Path.IsPathFullyQualified(path))
+            throw new StorageException("storage.pathInvalid", "数据路径必须为本地磁盘绝对路径");
+        if (path.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(p => p is "." or ".." || p.Contains('\0')))
+            throw new StorageException("storage.pathInvalid", "数据路径含有不受支持的名称或路径段");
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (LocalDiscoverySecurity.FileSystemName(full) is { } format && RemoteFileSystems.Contains(format))
+            throw new StorageException("storage.unsupportedVolume", "数据根需要就绪的本地固定或可移动磁盘");
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (home.Length > 1)
+            foreach (var cloud in new[] { "Library/Mobile Documents", "Library/CloudStorage" })
+                if (IsWithin(full, Path.Combine(home, cloud)))
+                    throw new StorageException("storage.unsupportedVolume", "活动数据根不能位于已知云同步目录");
+        LocalDiscoverySecurity.RejectLinks(full);
         return full;
     }
 

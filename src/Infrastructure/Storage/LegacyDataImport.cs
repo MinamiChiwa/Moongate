@@ -25,7 +25,6 @@ public sealed partial class DataRootLease
     /// </summary>
     public static LegacyDataImportResult? ImportLegacyLayout(StorageOptions options, string legacyBootstrap)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("数据根当前支持 Windows");
         var bootstrap = StoragePaths.ValidateLocal(options.BootstrapDirectory);
         if (File.Exists(Path.Combine(bootstrap, "data-root.json"))) return null;
         if (!Path.IsPathFullyQualified(legacyBootstrap) || !File.Exists(Path.Combine(legacyBootstrap, "data-root.json"))) return null;
@@ -37,7 +36,6 @@ public sealed partial class DataRootLease
         }
     }
 
-    [SupportedOSPlatform("windows")]
     private static LegacyDataImportResult ImportLegacyCore(string bootstrap, string legacyBootstrap)
     {
         var target = StoragePaths.ValidateLocal(StorageOptions.DefaultDataRoot(bootstrap));
@@ -127,7 +125,6 @@ public sealed partial class DataRootLease
         return result;
     }
 
-    [SupportedOSPlatform("windows")]
     private static FileStream? OpenExistingLock(string path, string code)
     {
         if (!File.Exists(path)) return null;
@@ -135,7 +132,6 @@ public sealed partial class DataRootLease
         catch (IOException error) { throw new StorageException(code, "旧位置的数据仍被其他宿主占用；请先退出旧版宿主", error); }
     }
 
-    [SupportedOSPlatform("windows")]
     private static void EnsureDirectories(string root, string directory)
     {
         var pending = new Stack<string>();

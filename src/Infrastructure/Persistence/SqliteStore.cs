@@ -102,7 +102,6 @@ public sealed partial class SqliteStore : IAsyncDisposable
     private static SqliteStore OpenOwned(DataRootLease lease, IDisposable ownership,
         IReadOnlyList<DatabaseMigration>? moduleMigrations, bool mock, ActivityBarrier? activityBarrier, VolumeSpaceReservations space, TimeProvider clock)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var path = lease.Paths.Database;
         foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" }) LocalDiscoverySecurity.RejectLinks(path + suffix);
         if (lease.DatabaseId is not null && !File.Exists(path))

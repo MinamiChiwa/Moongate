@@ -27,7 +27,6 @@ internal static class DataMaintenanceJournal
     }
     public static DataMaintenanceRecord Read(string bootstrap)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var file = StoragePaths.ValidateLocal(Path.Combine(bootstrap, Name)); LocalDiscoverySecurity.ValidateFile(file);
         using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (input.Length is <= 0 or > MaximumBytes) throw new StorageException("storage.assetDamaged", "数据维护日志长度无效");
