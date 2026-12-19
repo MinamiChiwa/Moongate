@@ -5,7 +5,6 @@ namespace MabiTool.Infrastructure;
 
 public sealed partial class DataRootLease
 {
-    [SupportedOSPlatform("windows")]
     internal static string ResolveAuthorityBootstrap(StorageOptions options)
     {
         var bootstrap = StoragePaths.ValidateLocal(options.BootstrapDirectory);
@@ -27,7 +26,6 @@ public sealed partial class DataRootLease
         return AuthorityDirectory(marker, root, bootstrap);
     }
 
-    [SupportedOSPlatform("windows")]
     private static string VerifyActiveRoot(DataRootIdentity marker, BootstrapConfiguration? config, string root, string bootstrap)
     {
         VerifyIdentity(marker, config?.RootId);
@@ -45,7 +43,6 @@ public sealed partial class DataRootLease
         return authority;
     }
 
-    [SupportedOSPlatform("windows")]
     private static string AuthorityDirectory(DataRootIdentity marker, string root, string bootstrap)
     {
         if (marker.AuthorityBootstrap is null) return bootstrap;
@@ -67,7 +64,6 @@ public sealed partial class DataRootLease
     private static bool SamePath(string? left, string? right) => left is not null && right is not null &&
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
-    [SupportedOSPlatform("windows")]
     internal static DataRootLease OpenForMaintenance(string bootstrapDirectory, string rootPath, string rootId,
         string databaseId, string transactionId, StorageDirectoryEvidence? initializeCandidate = null)
     {
@@ -108,7 +104,6 @@ public sealed partial class DataRootLease
         catch { writer.Dispose(); throw; }
     }
 
-    [SupportedOSPlatform("windows")]
     internal void SetAuthority(string state, string transactionId)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -120,7 +115,6 @@ public sealed partial class DataRootLease
         Publish(path, marker with { Version = 2, State = state, MaintenanceId = state == "active" ? null : transactionId }, true);
     }
 
-    [SupportedOSPlatform("windows")]
     internal static void SwitchAuthorityPointer(string bootstrap, string rootId, string originalRoot, string targetRoot)
     {
         using var guard = Lock(Path.Combine(bootstrap, "bootstrap.lock"), "storage.bootstrapBusy");

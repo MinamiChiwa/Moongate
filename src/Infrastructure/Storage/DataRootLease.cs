@@ -27,7 +27,6 @@ public sealed partial class DataRootLease : IDisposable
 
     public static DataRootLease Open(StorageOptions options)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("数据根当前支持 Windows");
         try { return OpenCore(options); }
         catch (StorageException) { throw; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
@@ -36,7 +35,6 @@ public sealed partial class DataRootLease : IDisposable
         }
     }
 
-    [SupportedOSPlatform("windows")]
     private static DataRootLease OpenCore(StorageOptions options)
     {
         var bootstrap = StoragePaths.ValidateLocal(options.BootstrapDirectory);
@@ -155,14 +153,12 @@ public sealed partial class DataRootLease : IDisposable
     /// 引导配置尚未写出、数据根是当前引导目录的同级 data，身份标记为活动且没有数据库身份，记录的权威引导目录是已不存在的另一个
     /// <c>bootstrap</c>（初始化中断后程序文件夹被搬走）：续做时把权威引导目录改为当前位置。
     /// </summary>
-    [SupportedOSPlatform("windows")]
     private static bool UnfinishedDefaultLayout(DataRootIdentity marker, string root, string bootstrap, bool requireNoDatabase = true) =>
         marker.State == "active" && (!requireNoDatabase || marker.DatabaseId is null) && marker.AuthorityBootstrap is { } authority &&
         !SamePath(authority, bootstrap) && !Directory.Exists(authority) &&
         Path.GetFileName(Path.TrimEndingDirectorySeparator(authority)).Equals(ToolRoot.BootstrapName, StringComparison.OrdinalIgnoreCase) &&
         SamePath(root, StorageOptions.DefaultDataRoot(bootstrap));
 
-    [SupportedOSPlatform("windows")]
     private static void EnsurePrivateDirectory(string path, bool adoptEmpty)
     {
         LocalDiscoverySecurity.RejectLinks(path);
@@ -178,6 +174,17 @@ public sealed partial class DataRootLease : IDisposable
         }
         if (adoptEmpty && Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any() && LocalDiscoverySecurity.SupportsAccessControl(path))
         {
+            // Unix 上空目录只需收回同组与其他用户的权限位；不属于当前用户时改不了，按权限不符报告。
+            if (!OperatingSystem.IsWindows())
+            {
+                try { LocalDiscoverySecurity.MakePrivate(path); }
+                catch (UnauthorizedAccessException error)
+                {
+                    throw new StorageException("storage.permissionDenied", "初始化空目录须由当前用户拥有", error);
+                }
+                LocalDiscoverySecurity.EnsureDirectory(path);
+                return;
+            }
             var directory = new DirectoryInfo(path);
             var user = WindowsIdentity.GetCurrent().User ?? throw new IOException("无法取得当前 Windows 用户");
             var security = directory.GetAccessControl(AccessControlSections.Owner);
@@ -194,7 +201,6 @@ public sealed partial class DataRootLease : IDisposable
         LocalDiscoverySecurity.EnsureDirectory(path);
     }
 
-    [SupportedOSPlatform("windows")]
     private static FileStream Lock(string path, string code)
     {
         LocalDiscoverySecurity.RejectLinks(path);
@@ -213,7 +219,6 @@ public sealed partial class DataRootLease : IDisposable
         }
     }
 
-    [SupportedOSPlatform("windows")]
     private static T Read<T>(string path) where T : class
     {
         LocalDiscoverySecurity.ValidateFile(path);
@@ -252,7 +257,6 @@ public sealed partial class DataRootLease : IDisposable
         lock (lifetimeGate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
             var file = Lock(Paths.Resolve("store", "database.lock"), "resource.busy");
             databaseOwners++;
             return new DatabaseOwnership(this, file);
@@ -323,7 +327,6 @@ public sealed partial class DataRootLease : IDisposable
     internal void SealDatabaseId(string databaseId)
     {
         ObjectDisposedException.ThrowIf(writerLock is null, this);
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var path = Path.Combine(Paths.DataRoot, MarkerName);
         var marker = Read<DataRootIdentity>(path);
         if (marker.RootId != Paths.RootId || marker.DatabaseId is not null && marker.DatabaseId != databaseId)

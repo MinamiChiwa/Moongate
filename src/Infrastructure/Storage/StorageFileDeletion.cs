@@ -18,6 +18,7 @@ internal static class StorageFileDeletion
     public static async Task<StorageDeletion> DeleteAsync(string path, long bytes, string revision, string hash, CancellationToken ct)
     {
         StoragePaths.ValidateLocal(path);
+        if (!OperatingSystem.IsWindows()) return await DeleteUnixAsync(path, bytes, revision, hash, ct).ConfigureAwait(false);
         using var handle = CreateFileW(path, 0x80010000, 1, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -35,6 +36,31 @@ internal static class StorageFileDeletion
         if (!SetFileInformationByHandle(handle, 4, ref disposition, (uint)Marshal.SizeOf<FileDisposition>()))
             return new(false, 0, "fileInUse");
         return new(true, bytes);
+    }
+
+    /// <summary>
+    /// Unix 上不能按句柄删除：打开文件复验长度、修订与内容后按路径删除，删除前再核对一次修订。
+    /// 清理对象都在当前用户独占的数据目录内，其他用户无法在两步之间替换文件。
+    /// </summary>
+    private static async Task<StorageDeletion> DeleteUnixAsync(string path, long bytes, string revision, string hash, CancellationToken ct)
+    {
+        try
+        {
+            await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 65536,
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                if (stream.Length != bytes || FileRevision(path, stream.Length) != revision ||
+                    Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, ct).ConfigureAwait(false)) != hash)
+                    return new(false, 0, "changed");
+            }
+            ct.ThrowIfCancellationRequested();
+            var current = new FileInfo(path);
+            if (!current.Exists || current.Length != bytes || FileRevision(path, bytes) != revision) return new(false, 0, "changed");
+            File.Delete(path);
+            return new(true, bytes);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) { return new(false, 0, "missing"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new(false, 0, "fileInUse"); }
     }
 
     public static string FileRevision(string path, long bytes) => bytes.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" +

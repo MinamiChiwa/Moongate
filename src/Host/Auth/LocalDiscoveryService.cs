@@ -25,7 +25,6 @@ public sealed class LocalDiscoveryService(LocalApiOptions options, SystemInfo in
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("本机发现服务当前支持 Windows");
         try { LocalDiscoverySecurity.EnsureDirectory(directory); }
         catch (UnauthorizedAccessException error)
         {
@@ -56,7 +55,7 @@ public sealed class LocalDiscoveryService(LocalApiOptions options, SystemInfo in
             using var process = Process.GetCurrentProcess();
             var discovery = new LocalDiscoveryInfo(LocalIpcProtocol.Version, info.InstanceId, apiBaseUri, pipeName,
                 process.Id, new DateTimeOffset(process.StartTime.ToUniversalTime()), DateTimeOffset.UtcNow);
-            if (OperatingSystem.IsWindows()) LocalDiscoverySecurity.RejectLinks(target);
+            LocalDiscoverySecurity.RejectLinks(target);
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 await JsonSerializer.SerializeAsync(file, discovery, ContractJson.Options, cancellationToken);
@@ -72,7 +71,6 @@ public sealed class LocalDiscoveryService(LocalApiOptions options, SystemInfo in
     internal static async Task PublishAsync(string temporary, string target, CancellationToken cancellationToken,
         Func<TimeSpan, CancellationToken, Task>? delay = null)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         delay ??= Task.Delay;
         for (var attempt = 0; ; attempt++)
         {

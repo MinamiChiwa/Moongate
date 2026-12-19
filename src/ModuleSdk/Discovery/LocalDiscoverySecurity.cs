@@ -10,16 +10,21 @@ namespace MabiTool.ModuleSdk;
 /// 工具根内私有目录与文件的访问控制：目录与文件只授予当前 Windows 用户，所有者为当前用户或本机 Administrators 组
 /// （以管理员身份运行时系统把新建文件的所有者记为 Administrators 组，该组本就能取得任何文件的所有权）。
 /// exFAT、FAT32 等不保存访问控制的文件系统上不设置也不校验访问控制。
+/// <para>
+/// macOS 等 Unix 系统上以权限位表达同一要求：目录不向同组与其他用户开放任何权限（0700）；文件自身不向同组与其他用户开放，
+/// 或者所在目录已是当前用户独占。不保存权限位的文件系统（exFAT、FAT32 等）同样不设置也不校验。
+/// </para>
 /// </summary>
-[SupportedOSPlatform("windows")]
 public static class LocalDiscoverySecurity
 {
-    private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
+    [SupportedOSPlatform("windows")]
+    private static SecurityIdentifier Administrators => new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly ConcurrentDictionary<string, bool> AclVolumes = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>路径所在卷保存访问控制（NTFS、ReFS 等）。exFAT、FAT32 与部分网络或虚拟磁盘不保存，返回 false。</summary>
     public static bool SupportsAccessControl(string path)
     {
+        if (!OperatingSystem.IsWindows()) return UnixFileSystem(path) is not { } format || !ModelessFileSystems.Contains(format);
         var root = Path.GetPathRoot(Path.GetFullPath(path));
         if (string.IsNullOrEmpty(root)) return true;
         return AclVolumes.GetOrAdd(root, static volume =>
@@ -29,6 +34,7 @@ public static class LocalDiscoverySecurity
     /// <summary>路径所在卷的文件系统名称（NTFS、exFAT、FAT32 等）；读取失败时为空。</summary>
     public static string? FileSystemName(string path)
     {
+        if (!OperatingSystem.IsWindows()) return UnixFileSystem(path);
         var root = Path.GetPathRoot(Path.GetFullPath(path));
         if (string.IsNullOrEmpty(root)) return null;
         var name = new char[64];
@@ -42,6 +48,12 @@ public static class LocalDiscoverySecurity
         if (!SupportsAccessControl(path))
         {
             if (!directory.Exists) directory.Create();
+            return;
+        }
+        if (!OperatingSystem.IsWindows())
+        {
+            if (!directory.Exists) Directory.CreateDirectory(path, UnixPrivateDirectory);
+            if (UnixProblem(path) is { } unixProblem) throw new IOException($"“{path}”的权限不符合当前用户独占要求：{unixProblem}");
             return;
         }
         if (!directory.Exists)
@@ -66,6 +78,7 @@ public static class LocalDiscoverySecurity
     {
         RejectLinks(path);
         if (!SupportsAccessControl(path)) return;
+        if (!OperatingSystem.IsWindows()) { ValidateUnixFile(path); return; }
         var file = new FileInfo(path);
         if (Problem(file.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner), requireProtected: false) is not { } problem) return;
         var parent = file.Directory;
@@ -89,7 +102,7 @@ public static class LocalDiscoverySecurity
         FileSystemInfo? current = File.Exists(path) ? new FileInfo(Path.GetFullPath(path)) : new DirectoryInfo(Path.GetFullPath(path));
         while (current is not null)
         {
-            if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0)
+            if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0 && !IsSystemLink(current.FullName))
                 throw new LinkedPathException(current.FullName, current.LinkTarget is null);
             current = current is FileInfo file ? file.Directory : ((DirectoryInfo)current).Parent;
         }
@@ -102,6 +115,7 @@ public static class LocalDiscoverySecurity
         {
             RejectLinks(directory);
             if (!SupportsAccessControl(directory)) return true;
+            if (!OperatingSystem.IsWindows()) return UnixProblem(directory) is null;
             var info = new DirectoryInfo(directory);
             Validate(info.GetAccessControl(AccessControlSections.Access | AccessControlSections.Owner), requireProtected: true);
             foreach (var file in info.EnumerateFiles())
@@ -124,6 +138,15 @@ public static class LocalDiscoverySecurity
         var entries = root.EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).ToList();
         if (entries.Any(entry => (entry.Attributes & FileAttributes.ReparsePoint) != 0))
             throw new IOException("目录中包含联接或符号链接");
+        if (!OperatingSystem.IsWindows())
+        {
+            foreach (var entry in entries.Prepend(root))
+            {
+                var mode = File.GetUnixFileMode(entry.FullName) & ~UnixShared;
+                File.SetUnixFileMode(entry.FullName, entry is DirectoryInfo ? mode | UnixPrivateDirectory : mode | UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            return;
+        }
         var user = WindowsIdentity.GetCurrent().User ?? throw new IOException("无法取得当前 Windows 用户");
         foreach (var directoryInfo in entries.OfType<DirectoryInfo>().Prepend(root))
         {
@@ -137,6 +160,7 @@ public static class LocalDiscoverySecurity
         foreach (var file in entries.OfType<FileInfo>()) MakeFilePrivate(file);
     }
 
+    [SupportedOSPlatform("windows")]
     private static void MakeFilePrivate(FileInfo file)
     {
         var user = WindowsIdentity.GetCurrent().User ?? throw new IOException("无法取得当前 Windows 用户");
@@ -147,12 +171,14 @@ public static class LocalDiscoverySecurity
         file.SetAccessControl(security);
     }
 
+    [SupportedOSPlatform("windows")]
     private static void Validate(FileSystemSecurity security, bool requireProtected)
     {
         if (Problem(security, requireProtected) is { } problem) throw new IOException(problem);
     }
 
     /// <summary>不符合当前用户独占的具体原因（所有者、继承、额外授权的主体）；符合时为空。</summary>
+    [SupportedOSPlatform("windows")]
     private static string? Problem(FileSystemSecurity security, bool requireProtected)
     {
         var user = WindowsIdentity.GetCurrent().User ?? throw new IOException("无法取得当前 Windows 用户");
@@ -165,6 +191,7 @@ public static class LocalDiscoverySecurity
         return null;
     }
 
+    [SupportedOSPlatform("windows")]
     private static string Name(IdentityReference? identity)
     {
         if (identity is null) return "（无法读取）";
@@ -173,8 +200,82 @@ public static class LocalDiscoverySecurity
     }
 
     /// <summary>可接受的所有者：当前用户，或本机 Administrators 组（以管理员身份运行时新建文件的默认所有者）。</summary>
+    [SupportedOSPlatform("windows")]
     public static bool IsAcceptedOwner(IdentityReference? owner, SecurityIdentifier user) =>
         owner is not null && (user.Equals(owner) || Administrators.Equals(owner));
+
+    private const UnixFileMode UnixShared = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+        UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+    private const UnixFileMode UnixPrivateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    /// <summary>挂载后不保存权限位的文件系统：权限由挂载参数决定，逐个文件设置或校验没有意义。</summary>
+    private static readonly HashSet<string> ModelessFileSystems = new(StringComparer.OrdinalIgnoreCase) { "msdos", "exfat", "vfat", "fat", "fat32", "ntfs", "fuseblk" };
+    private static readonly object MountGate = new();
+    private static (string Root, string Format)[] mounts = [];
+    private static long mountsReadAt = long.MinValue;
+
+    /// <summary>Unix 上向同组或其他用户开放了权限时的说明；只有当前用户有权限时为空。</summary>
+    [UnsupportedOSPlatform("windows")]
+    private static string? UnixProblem(string path)
+    {
+        var shared = File.GetUnixFileMode(path) & UnixShared;
+        return shared == 0 ? null : $"还向同组或其他用户开放了权限（{shared}）";
+    }
+
+    /// <summary>
+    /// Unix 上校验文件只属于当前用户：文件自身不向同组与其他用户开放时通过；否则所在目录须是当前用户独占，
+    /// 此时把文件改为只对当前用户开放（按默认掩码新建的文件带同组与其他用户的读权限）。
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    private static void ValidateUnixFile(string path)
+    {
+        if (UnixProblem(path) is not { } problem) return;
+        var parent = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (parent is null || UnixProblem(parent) is not null)
+            throw new IOException($"“{path}”的权限不符合当前用户独占要求：{problem}");
+        try { File.SetUnixFileMode(path, File.GetUnixFileMode(path) & ~UnixShared); }
+        catch (Exception error) when (error is UnauthorizedAccessException or IOException)
+        {
+            throw new IOException($"“{path}”的权限不符合当前用户独占要求：{problem}；自动改为当前用户独占失败：{error.Message}", error);
+        }
+        if (UnixProblem(path) is { } remaining) throw new IOException($"“{path}”的权限不符合当前用户独占要求：{remaining}");
+    }
+
+    /// <summary>macOS 自带的系统级符号链接（/var、/tmp、/etc 指向 /private 下的同名目录）：属于系统、不会把写入引到用户可控的位置。</summary>
+    private static bool IsSystemLink(string path) => OperatingSystem.IsMacOS() && path is "/var" or "/tmp" or "/etc";
+
+    /// <summary>Unix 上路径所在挂载点的文件系统名称（apfs、exfat 等）；读取失败时为空。挂载表缓存十秒。</summary>
+    private static string? UnixFileSystem(string path)
+    {
+        var full = Path.GetFullPath(path);
+        (string Root, string Format)[] table;
+        lock (MountGate)
+        {
+            if (mountsReadAt == long.MinValue || Environment.TickCount64 - mountsReadAt > 10_000)
+            {
+                var read = new List<(string, string)>();
+                try
+                {
+                    foreach (var drive in DriveInfo.GetDrives())
+                    {
+                        try { read.Add((drive.Name, drive.DriveFormat)); }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                mounts = read.ToArray();
+                mountsReadAt = Environment.TickCount64;
+            }
+            table = mounts;
+        }
+        string? format = null;
+        var length = -1;
+        foreach (var (root, name) in table)
+        {
+            var prefix = root.EndsWith('/') ? root : root + "/";
+            if ((full == root || full.StartsWith(prefix, StringComparison.Ordinal)) && root.Length > length) (format, length) = (name, root.Length);
+        }
+        return format;
+    }
 
     private const uint PersistentAcls = 0x00000008;
 

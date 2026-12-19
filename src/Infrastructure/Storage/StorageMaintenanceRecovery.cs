@@ -19,7 +19,6 @@ public sealed partial class StorageMaintenanceCoordinator
         ct.ThrowIfCancellationRequested();
         options = StartupOptions(options);
         if (!File.Exists(Path.Combine(options.BootstrapDirectory, DataMaintenanceJournal.Name))) return false;
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var bootstrap = StoragePaths.ValidateLocal(options.BootstrapDirectory);
         using var guard = DataMaintenanceJournal.Lock(bootstrap);
         var record = DataMaintenanceJournal.Read(bootstrap);
@@ -203,7 +202,6 @@ public sealed partial class StorageMaintenanceCoordinator
     private static async Task HealthAsync(DataRootLease root, DataMaintenanceRecord record, IReadOnlyList<DatabaseMigration> migrations,
         IReadOnlyList<StorageDataDefinition> definitions, TimeProvider clock, VolumeSpaceReservations space, bool preserveCatalog = false, string? relocateFrom = null)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var mock = await BackendModeAsync(root.Paths.Database);
         await using var database = SqliteStore.Open(root, migrations, mock, spaceReservations: space, clock: clock);
         var expected = new[] { CoreMigrations.Initial, CoreMigrations.Operations, CoreMigrations.ProjectionMetadata, CoreMigrations.BackendMode }.Concat(migrations)

@@ -11,7 +11,6 @@ public static class LocalBootstrapClient
     public static async Task<BootstrapResponse> ConnectAsync(string discoveryPath, string clientName,
         CancellationToken cancellationToken = default)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("本机发现握手当前支持 Windows");
         LocalDiscoverySecurity.ValidateFile(discoveryPath);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // 宿主刚启动、机器繁忙或杀毒软件扫描时管道握手可能较慢；只限定一次握手，不影响前端的重连节奏。
