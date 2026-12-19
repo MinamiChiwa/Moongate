@@ -29,6 +29,8 @@
         "contentHash": "NdNWGDiZ6eS/Mf/9+QHR91cj1K7Hy+PX9yrHI/zM7xFYuj9IWT2uxtB6sCHjrnxAeLV9fut1R6zHDUGKX6f9lQ=="
       }
     },
+    "net10.0/osx-arm64": {},
+    "net10.0/osx-x64": {},
     "net10.0/win-x64": {}
   }
 }
