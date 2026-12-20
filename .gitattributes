@@ -1,3 +1,8 @@
+# 文本文件在任何电脑上都检出为 CRLF，不随本机 Git 的 core.autocrlf 设置变化。
+# 检出的换行符会进入发行包：C# 多行字符串、嵌入资源（字体程序集里的 OFL.txt）和随包脚本都按检出内容编译或复制。
+# 0.2.6 换了一台电脑构建，检出换行符不同，源码没改的 19 MB 文件哈希全变，应用内更新被迫重新下载。
+# 取 CRLF 是因为已发布的 0.2.6 就是 CRLF 检出构建的，沿用它，下一版的更新只含真正改动的文件。需要 LF 的文件在下面单独列出。
+* text=auto eol=crlf
 *.cmd text eol=crlf
 scripts/hooks/* text eol=lf
 packaging/licenses/*.txt text eol=lf
