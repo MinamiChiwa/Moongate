@@ -70,7 +70,7 @@ docs/                   用户与开发文档
 |---|---|---|
 | .NET SDK | `global.json` 固定的 10.0.405 | 构建全部 .NET 项目 |
 | PowerShell | 7 | 构建与打包脚本 |
-| Python | 3.12 | 染色引擎、仓库脚本与 Python 测试 |
+| Python | 3.12（打正式包须为 3.12.10） | 染色引擎、仓库脚本与 Python 测试 |
 | Node.js | 24 | TypeScript 契约测试与前端示例 |
 | Npcap | 官方最新版 | 真实台服抓包（构建不需要） |
 
@@ -171,11 +171,13 @@ node .\scripts\build\replay-demo.mjs artifacts\tmp\mock-dev\runtime\instance.jso
 ```powershell
 # 正式渠道（发行用）
 pwsh -NoProfile -File .\scripts\build\publish-backend.ps1 -Version 0.1.0 -Channel stable -IncludeObservation -IncludeColor `
-  -PythonExecutable <Windows x64 Python 3.12> -TesseractDirectory <Tesseract 5.4.0 安装目录> `
+  -PythonExecutable <Windows x64 Python 3.12.10> -TesseractDirectory <Tesseract 5.4.0 安装目录> `
   -TesseractLicenseDirectory workers/color-engine/tesseract-licenses
 # 不含染色组件（本机试用）
 pwsh -NoProfile -File .\scripts\build\publish-backend.ps1 -Version 0.1.0 -Channel stable -IncludeObservation
 ```
+
+发行包的内容不应随构建电脑变化，否则应用内更新会重新下载源码没改的文件：文本文件由 `.gitattributes` 统一检出为 CRLF（与本机 Git 的 `core.autocrlf` 无关），随包 Python 的版本由 `scripts/build/package-color-runtime.py` 的 `PYTHON_VERSION` 固定，版本不符时构建直接失败。
 
 `-Channel` 省略时为 `preview`（预览渠道）：包名、`Moongate.exe` 的产品版本与前端版本都带 `-preview`，设置页版本后标注“预览版”；预览渠道的应用内更新会同时收到预发布与正式发行，正式渠道只收到正式发行。
 

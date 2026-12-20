@@ -13,6 +13,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# 随包解释器取自构建电脑上安装的 Python，补丁版本不同则解释器与标准库几百个文件全部不同，应用内更新要多下载约 8 MB
+# （0.2.5 用 3.12.0、0.2.6 用 3.12.10 构建时发生过）。固定为已发布版本所用的补丁版本；升级 Python 时改这里。
+PYTHON_VERSION = "3.12.10"
+
 # 瘦身规则：路径相对组件根，按 glob 匹配，命中的文件或目录整体删除。每条都以 Worker 的实际导入闭包为依据
 # （IMPORT_CLOSURE_PROBE 导入 Worker 入口、全部模块并执行函数内的延迟导入），删除后由同一探针复核。
 SLIM_RULES = (
@@ -369,8 +373,8 @@ def build(python, output, tesseract, tesseract_licenses):
     python = shutil.which(python) or python
     probe = command([python, "-I", "-c", "import json,sys,struct; print(json.dumps(dict(base=sys.base_prefix,version=sys.version.split()[0],bits=struct.calcsize('P')*8)))"], capture_output=True)
     environment = json.loads(probe.stdout)
-    if os.name != "nt" or environment["bits"] != 64 or not environment["version"].startswith("3.12."):
-        raise ValueError("染色发行要求 Windows x64 Python 3.12")
+    if os.name != "nt" or environment["bits"] != 64 or environment["version"] != PYTHON_VERSION:
+        raise ValueError(f"染色发行要求 Windows x64 Python {PYTHON_VERSION}，当前解释器为 {environment['version']}")
     output = safe_output(output)
     output.mkdir(parents=True)
     # 先核对 Tesseract 输入，锁定版本或许可文字不符时不再下载 wheel。
