@@ -194,7 +194,7 @@ public sealed partial class SampleBackend
             Scope = scope,
             RangeTargets = targets,
             TargetDetail = detail,
-            Health = CombatMapper.Health(SampleCurrentTarget, GetCapabilityNotice(CapabilityIds.MonsterHealth)),
+            Health = CombatMapper.Health(SampleCurrentTarget, GetCapabilityNotice(CapabilityIds.MonsterHealth), 1_982_640),
             HealthIdle = SampleCurrentTarget is null && GetCapabilityNotice(CapabilityIds.MonsterHealth) is null,
             AimId = SampleCurrentTarget?.EntityId,
             AimEffects = SampleCurrentTarget is null ? [] : data.TargetEffects,

@@ -191,6 +191,8 @@ public sealed record CombatDamageClassificationCounts(UInt64String Direct, UInt6
 /// 玩家与 other-* 分组为空。breakedHitCount 为“无防备”次数，breakOccurredCount 为“破防”次数；两者与首击、普通攻击、多段及元素次数
 /// 统计全部已归属伤害（直接、间接、持续），分母为 eventCount；AdditionalHitCount（“追加打擊”）同此口径，旧历史为空。FirstDamageAt／LastDamageAt 为本组第一次与最近一次计入伤害的观测时刻
 /// （目标分组即该目标在本段或范围内首次出现与最近受击的时刻），旧历史为空。
+/// IsBoss 与 HealthMaximum 只出现在目标分组：IsBoss 为该目标受击时带首领标志，HealthMaximum 为受击时观测到的最大 HP 中的最大值（未读取时为空）；
+/// 本人对首领的输出贡献 = AttributedDamage ÷ HealthMaximum。旧历史与非首领目标没有这两项。
 /// </summary>
 public sealed record CombatDamageGroup(string Key, string Name, CombatDamageTotals Amounts,
     DamageAmountString AttributedDamage, UInt64String EventCount, UInt64String? HitCount, UInt64String? CriticalCount,
@@ -207,7 +209,9 @@ public sealed record CombatDamageGroup(string Key, string Name, CombatDamageTota
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? LastDamageAt = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatDamageTagAmounts? TagDamage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? AdditionalHitCount = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Teammate = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Teammate = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? IsBoss = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? HealthMaximum = null);
 /// <summary>
 /// 带各标签的伤害合计（与对应次数同一口径：暴击只计直接与间接伤害，强击、连击、追击只计直接伤害，其余计全部已归属伤害）。
 /// 一条伤害可同时带多个标签，各项独立累计、可重叠，不改变总伤害；任一事件该标记未知时对应金额为空。旧记录没有该块。

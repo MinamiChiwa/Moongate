@@ -540,7 +540,8 @@ public sealed class CombatSession
             value.MonotonicMs >= window.StartedMs && value.MonotonicMs <= measurementEndMs)
         {
             window.Add(value, attribution, EntityId(value.TargetEntity), entities.GetValueOrDefault(value.TargetEntity)?.DisplayName ?? value.TargetEntity.RawInstanceId.ToString(),
-                () => OtherCacheBytes() + effects.Bytes + 512 <= limits.MaximumCacheBytes, CombatNames.MonsterLabel(entities.GetValueOrDefault(value.TargetEntity)));
+                () => OtherCacheBytes() + effects.Bytes + 512 <= limits.MaximumCacheBytes, CombatNames.MonsterLabel(entities.GetValueOrDefault(value.TargetEntity)),
+                TargetBoss.Of(entities.GetValueOrDefault(value.TargetEntity)));
             Timeline(window, "damage", value, null, null, attribution);
             if (attribution == "local" || attribution == "owned" && settings.IncludeOwnedEntities)
                 window.Breaks.Damage(EntityId(value.TargetEntity), value.MonotonicMs - window.StartedMs, value.BreakOccurred, value.BreakedHit);
@@ -567,7 +568,8 @@ public sealed class CombatSession
         if (value.Amount.Value > 0)
         {
             encounter.Add(value, attribution, EntityId(value.TargetEntity), entities.GetValueOrDefault(value.TargetEntity)?.DisplayName ?? value.TargetEntity.RawInstanceId.ToString(),
-                () => OtherCacheBytes() + effects.Bytes + 512 <= limits.MaximumCacheBytes, CombatNames.MonsterLabel(entities.GetValueOrDefault(value.TargetEntity)));
+                () => OtherCacheBytes() + effects.Bytes + 512 <= limits.MaximumCacheBytes, CombatNames.MonsterLabel(entities.GetValueOrDefault(value.TargetEntity)),
+                TargetBoss.Of(entities.GetValueOrDefault(value.TargetEntity)));
             if (attributed) encounter.Breaks.Damage(EntityId(value.TargetEntity), value.MonotonicMs - encounter.StartedMs, value.BreakOccurred, value.BreakedHit);
         }
         Timeline("damage", value, null, null, attribution);

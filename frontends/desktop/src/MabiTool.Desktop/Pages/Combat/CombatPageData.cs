@@ -35,7 +35,8 @@ public sealed record CoverageTile(string Name, string Percent, double Ratio, str
 /// </summary>
 public sealed record DamageRow(string Name, string Damage, string Share, string Hits, string Critical,
     string Strong, string Combo, string Chase, string Range, string Unguarded = "", string BreakOccurred = "",
-    string DefaultAttack = "", string MultiHit = "", string Elements = "", string NameTip = "", TagCells? Tags = null, double ShareRatio = 0)
+    string DefaultAttack = "", string MultiHit = "", string Elements = "", string NameTip = "", TagCells? Tags = null, double ShareRatio = 0,
+    string Contribution = "")
 {
     /// <summary>名称的悬停提示：名称缺失时含技能或目标编号，其余为名称本身。</summary>
     public string Tip => NameTip.Length > 0 ? NameTip : Name;
@@ -343,8 +344,12 @@ public sealed record TargetHealthView(string EntityId, string Name, string NameT
     public bool Stale { get; init; }
     public string Tip { get; init; } = string.Empty;
     public string Disabled { get; init; } = string.Empty;
+    /// <summary>首领的本人输出贡献（“本人贡献 12.3%”），写在第三行右侧；不是首领、最大 HP 未读取或没有分段时为空。</summary>
+    public string Contribution { get; init; } = string.Empty;
 
     public bool IsDisabled => Disabled.Length > 0;
+    public bool HasContribution => Contribution.Length > 0;
+    public string? ContributionTip => HasContribution ? CombatMapper.ContributionTip : null;
     public bool IsTarget => !IsDisabled;
     public bool Low => Tone == HealthTone.Low;
     public bool Empty => Tone == HealthTone.Empty;
@@ -999,7 +1004,9 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     {
         get
         {
-            var key = $"{byTarget}|{Data.ShowTraitColumns}|{string.Join(',', Data.TagIds)}|{UiText.Language}";
+            // 按目标且有首领行时在占比后加“首领贡献”一列；没有首领时不占位。
+            var contribution = byTarget && Data.Targets.Any(row => row.Contribution.Length > 0);
+            var key = $"{byTarget}|{contribution}|{Data.ShowTraitColumns}|{string.Join(',', Data.TagIds)}|{UiText.Language}";
             if (columnKey == key) return damageColumns;
             columnKey = key;
             static TableColumn Number(string id, string header, string path, double width, Func<string, string>? display = null) =>
@@ -1013,6 +1020,9 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
                 Number("hits", "C.ColHits", nameof(DamageRow.Hits), 88, CombatNumberFormat.Format),
                 Number("range", "C.ColRange", nameof(DamageRow.Range), 170, CombatNumberFormat.Format)
             };
+            if (contribution)
+                list.Insert(3, new() { Id = "contribution", HeaderKey = "C.ColBossContribution", Path = nameof(DamageRow.Contribution),
+                    Kind = ColumnKind.Number, Width = 96, ToolTip = _ => CombatMapper.ContributionTip });
             for (var i = 0; i < CombatMapper.Tags.Count; i++)
             {
                 var tag = CombatMapper.Tags[i];

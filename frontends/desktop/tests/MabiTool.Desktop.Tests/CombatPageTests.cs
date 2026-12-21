@@ -88,7 +88,12 @@ public sealed class CombatPageTests
 
         Assert.Same(model.Data.Targets, model.Rows);
         Assert.Equal("目标", model.NameColumn);
+        // 按目标且有首领行时，占比后多一列“首领贡献”；按技能没有这一列。
+        Assert.Equal(["name", "damage", "share", "contribution", "hits"], model.DamageColumns.Take(5).Select(column => column.Id));
+        Assert.Equal(["16.1%", "", ""], model.Rows.Select(row => row.Contribution));
         Assert.Empty(LayoutProbe.FindTextOverflow(window));
+        model.ShowSkillsCommand.Execute(null);
+        Assert.DoesNotContain(model.DamageColumns, column => column.Id == "contribution");
         window.Close();
     }
 

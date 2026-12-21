@@ -829,6 +829,42 @@ public sealed class CombatMapperTests
     }
 
     [AvaloniaFact]
+    public void BossTargetsShowPersonalContributionOfTheirMaximumHealth()
+    {
+        // 血量区块：当前目标是首领且最大 HP 已读时，第三行右侧写本人贡献 = 当前分段里本人打这只首领的伤害 ÷ 最大 HP。
+        // 工作区的分段里“巨魔首領”分组的本人伤害为 1000。
+        static CombatCurrentTarget Boss(string id, ulong? maximum, string state = "read") =>
+            SampleBackend.SampleTarget(id, 100, maximum, "巨魔首領") with
+            { Health = new(new(100), maximum is { } most ? new(most) : null, Now, state) };
+        TargetHealthView Show(CombatCurrentTarget target, CombatWorkspace? workspace = null) =>
+            CombatMapper.Map(new(true, true, (workspace ?? Workspace([])) with { CurrentTarget = target }, [], null, null, [])).Health!;
+
+        var hit = Show(Boss("巨魔首領", 8_000));
+        Assert.Equal(("本人贡献 12.5%", true), (hit.Contribution, hit.HasContribution));
+        Assert.Contains("首领最大血量", hit.ContributionTip);
+        Assert.Equal("本人贡献 0.0%", Show(Boss("另一只首領", 8_000)).Contribution);
+        Assert.Equal("本人贡献 100.0%", Show(Boss("巨魔首領", 800)).Contribution);
+        Assert.Equal("本人贡献 12.5%", Show(Boss("巨魔首領", 8_000) with { Dead = true }).Contribution);
+        // 不是首领、最大 HP 未读取、血量由首领体现、没有分段：不写贡献。
+        Assert.False(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).HasContribution);
+        Assert.False(Show(Boss("巨魔首領", null)).HasContribution);
+        Assert.False(Show(Boss("巨魔首領", 8_000, "shared")).HasContribution);
+        Assert.False(Show(Boss("巨魔首領", 8_000), Workspace([]) with { Encounter = null }).HasContribution);
+        Assert.Null(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).ContributionTip);
+
+        // 明细表按目标：首领行写本人伤害占其最大 HP，最大 HP 未读取写“—”，普通目标与旧记录为空。
+        var data = Map(WithGroups(Workspace([]).Encounter!.Skills,
+        [
+            Group("巨魔首領", 1000, 10, null, null, null, null, null) with { IsBoss = true, HealthMaximum = new(3_000) },
+            Group("未讀首領", 500, 5, null, null, null, null, null) with { IsBoss = true },
+            Group("巨魔弓手", 300, 3, null, null, null, null, null)
+        ]));
+        Assert.Equal(("33.3%", "—", ""), (data.Targets.Single(row => row.Damage == "1,000").Contribution,
+            data.Targets.Single(row => row.Damage == "500").Contribution, data.Targets.Single(row => row.Damage == "300").Contribution));
+        Assert.All(data.Skills, row => Assert.Equal(string.Empty, row.Contribution));
+    }
+
+    [AvaloniaFact]
     public void CurrentTargetHealthShowsEachStateWithoutZeroForUnknownValues()
     {
         static CombatCurrentTarget Target(string? state, ulong? current, ulong? maximum, string? reason = null) =>
