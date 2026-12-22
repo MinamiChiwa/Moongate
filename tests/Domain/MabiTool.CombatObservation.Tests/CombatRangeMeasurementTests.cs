@@ -55,6 +55,38 @@ public sealed class CombatRangeMeasurementTests
         Assert.Equal((3000d, 1UL, 200d), (monster.DurationMs!.Value, monster.Intervals!.Value.Value, monster.Dps!.Value));
     }
 
+    // 首领目标分组带首领标志与受击时观测到的最大 HP（取最大值，未读取不覆盖已知值），普通目标没有这两项；
+    // 范围汇总从保存的分组沿用，与分段一致，按目标筛选时同样带上。
+    [Fact]
+    public async Task BossTargetGroupsKeepTheBossFlagAndMaximumHealthThroughRanges()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        CombatEntityObservation Boss(ulong? maximum) => Entity(Monster, CombatEntityRole.Monster, "同名目标") with
+        {
+            IsBoss = true, ActorType = "monster",
+            Health = maximum is { } most ? new(new(most / 2), new(most), At, "read", Updated: true) : null
+        };
+        CombatEntityObservation[] With(ulong? maximum) => [Boss(maximum), Entity(Twin, CombatEntityRole.Monster, "同名目标")];
+        await area.Commit(session, Frame(1, 0, [Hit("a", 0, 100, Monster), Hit("b", 0, 300, Twin)], entities: With(null)));
+        await area.Commit(session, Frame(2, 1000, [Hit("c", 1000, 200, Monster)], entities: With(8_000)));
+        await area.Commit(session, Frame(3, 2000, [Hit("d", 2000, 200, Monster)], entities: With(6_000)));
+        await area.Commit(session, Frame(4, 3000, [Hit("e", 3000, 100, Monster)], entities: With(null)));
+        session.Tick(At.AddMilliseconds(4000), 4000);
+        var checkpoint = session.Capture(); Assert.True(await area.History.SaveAsync(checkpoint)); session.Acknowledge(checkpoint);
+        var encounter = checkpoint.Workspace.Encounter!;
+
+        var boss = encounter.Targets.Single(group => group.Key == CombatSession.EntityId(Monster));
+        Assert.Equal((true, 8_000UL, "600"), (boss.IsBoss, boss.HealthMaximum!.Value.Value, boss.AttributedDamage.ToString()));
+        var other = encounter.Targets.Single(group => group.Key == CombatSession.EntityId(Twin));
+        Assert.Equal((null, null), (other.IsBoss, other.HealthMaximum));
+        Assert.DoesNotContain("healthMaximum", Json(other));
+
+        var full = area.History.QueryRange("client-a", false, new("encounter", encounter.Id));
+        Assert.Equal(Json(encounter.Targets), Json(full.Result.Targets));
+        var only = area.History.QueryRange("client-a", false, new("encounter", encounter.Id, TargetId: CombatSession.EntityId(Monster)));
+        Assert.Equal((true, 8_000UL), (only.Result.Targets.Single().IsBoss, only.Result.Targets.Single().HealthMaximum!.Value.Value));
+    }
+
     [Fact]
     public async Task FullRangeMatchesTheSegmentAndTargetFilterKeepsSameNameMonstersApart()
     {

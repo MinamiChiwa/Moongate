@@ -239,6 +239,7 @@ public sealed partial class CombatHistoryStore
         var part = previous ?? new RangePart(Replay(value, value.Healing is not null), target is null ? null : Replay(value, false));
         var names = value.Targets.ToDictionary(x => x.Key, x => x.Name, StringComparer.Ordinal);
         var labels = value.Targets.ToDictionary(x => x.Key, x => x.ResolvedName, StringComparer.Ordinal);
+        var bosses = value.Targets.ToDictionary(x => x.Key, TargetBoss.Of, StringComparer.Ordinal);
         var healTargets = value.Healing?.Targets?.ToDictionary(x => x.Key, StringComparer.Ordinal) ?? [];
         var local = value.Summary.LocalEntity;
         database.Read(connection =>
@@ -264,9 +265,9 @@ public sealed partial class CombatHistoryStore
                         var id = CombatSession.EntityId(damage.TargetEntity);
                         var name = names.GetValueOrDefault(id) ?? damage.TargetEntity.RawInstanceId.ToString();
                         var label = labels.GetValueOrDefault(id);
-                        part.All.Add(damage, item.Attribution, id, name, () => true, label);
+                        part.All.Add(damage, item.Attribution, id, name, () => true, label, bosses.GetValueOrDefault(id));
                         var matches = target is null || id == target;
-                        if (matches && part.Filtered is { } only) only.Add(damage, item.Attribution, id, name, () => true, label);
+                        if (matches && part.Filtered is { } only) only.Add(damage, item.Attribution, id, name, () => true, label, bosses.GetValueOrDefault(id));
                         var counted = item.Attribution == "local" || item.Attribution == "owned" && value.IncludeOwnedEntities;
                         if (counted) part.Breaks.Damage(id, item.OffsetMs, damage.BreakOccurred, damage.BreakedHit);
                         if (matches && counted)
@@ -323,6 +324,7 @@ public sealed partial class CombatHistoryStore
             var value = source.Encounter;
             var names = value.Targets.ToDictionary(x => x.Key, x => x.Name, StringComparer.Ordinal);
             var labels = value.Targets.ToDictionary(x => x.Key, x => x.ResolvedName, StringComparer.Ordinal);
+            var bosses = value.Targets.ToDictionary(x => x.Key, TargetBoss.Of, StringComparer.Ordinal);
             var healTargets = value.Healing?.Targets?.ToDictionary(x => x.Key, StringComparer.Ordinal) ?? [];
             var span = Math.Max(0, source.To - source.From);
             var retainedEvents = 0UL; var retainedDamage = BigInteger.Zero;
@@ -348,7 +350,7 @@ public sealed partial class CombatHistoryStore
                     if (damage.Amount.Value == 0 || item.Attribution is not ("local" or "owned" or "unknown")) continue;
                     var target = CombatSession.EntityId(damage.TargetEntity);
                     state.Add(damage, item.Attribution, target, names.GetValueOrDefault(target) ?? damage.TargetEntity.RawInstanceId.ToString(), () => true,
-                        labels.GetValueOrDefault(target));
+                        labels.GetValueOrDefault(target), bosses.GetValueOrDefault(target));
                 }
                 else if (item.Heal is { } heal && state.Healing is { } accumulator)
                 {

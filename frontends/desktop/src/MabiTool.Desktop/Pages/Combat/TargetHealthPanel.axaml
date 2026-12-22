@@ -5,7 +5,8 @@
              x:Class="MabiTool.Desktop.Pages.Combat.TargetHealthPanel"
              x:DataType="combat:TargetHealthView">
   <!--
-    当前攻击目标的血量：名称（首领、同场首领、已过期标记紧跟名称，名称过长时先截断名称）与右侧百分比，血量槽，“当前值 / 最大值”。
+    当前攻击目标的血量：名称（首领、同场首领、已过期标记紧跟名称，名称过长时先截断名称）与右侧百分比，血量槽，“当前值 / 最大值”；
+    首领时第三行右侧写本人输出贡献（放不下时先截断左侧的数值）。
     DPS 浮窗元件（带 overlay 类，固定的浮窗配色）与 DPS检测页伤害面板（随主题）共用；能力停用时只有一行停用原因。
   -->
   <UserControl.Styles>
@@ -61,7 +62,11 @@
         </DockPanel>
       </DockPanel>
       <controls:HealthBar x:Name="HealthGauge" Health="{Binding}" />
-      <TextBlock x:Name="HealthValue" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Value}" ToolTip.Tip="{Binding ValueTip}" />
+      <DockPanel>
+        <TextBlock x:Name="HealthContribution" Classes="dim" DockPanel.Dock="Right" Margin="8,0,0,0" Text="{Binding Contribution}"
+                   ToolTip.Tip="{Binding ContributionTip}" IsVisible="{Binding HasContribution}" />
+        <TextBlock x:Name="HealthValue" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Value}" ToolTip.Tip="{Binding ValueTip}" />
+      </DockPanel>
     </StackPanel>
   </Panel>
 </UserControl>

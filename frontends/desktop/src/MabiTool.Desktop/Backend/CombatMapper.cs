@@ -120,7 +120,7 @@ public static partial class CombatMapper
             TargetEffectsNote = EffectNote(state, ordered, effectTarget, selected),
             Uptime = shown is null ? null : Uptime(shown.EffectUptime),
             TagIds = ShownTagIds(groups),
-            Health = observing ? Health(workspace!.CurrentTarget, state.HealthUnavailable) : null,
+            Health = observing ? Health(workspace!.CurrentTarget, state.HealthUnavailable, BossDamage(encounter, workspace.CurrentTarget)) : null,
             HealthIdle = observing && state.HealthUnavailable is null && workspace!.CurrentTarget is null,
             AimId = observing ? workspace!.CurrentTarget?.EntityId : null,
             AimEffects = observing && workspace!.CurrentTarget is { } aim && state.AimEffects is { } aimEffects && aimEffects.Id == aim.EntityId
@@ -134,12 +134,34 @@ public static partial class CombatMapper
         };
     }
 
+    // 当前分段里本人计入该目标的伤害：没有分段时为空（不显示贡献），分段里还没打到该目标时为 0。
+    private static BigInteger? BossDamage(CombatEncounter? encounter, CombatCurrentTarget? target) =>
+        encounter is null || target is not { IsBoss: true } ? null
+            : encounter.Targets.FirstOrDefault(group => group.Key == target.EntityId)?.AttributedDamage.Value ?? BigInteger.Zero;
+
+    /// <summary>
+    /// 本人对首领的输出贡献：本人计入该首领的伤害 ÷ 首领最大 HP，按 BigInteger 四舍五入到千分位写成一位小数。
+    /// 最后一击超出剩余血量的部分也算在伤害里，超过最大 HP 时写 100.0%；最大 HP 未读取时为“—”。
+    /// </summary>
+    internal static string Contribution(BigInteger damage, BigInteger? maximum)
+    {
+        if (maximum is not { } whole || whole <= 0) return Dash;
+        var dealt = BigInteger.Clamp(damage, BigInteger.Zero, whole);
+        return PercentTenths((int)((dealt * 2000 + whole) / (whole * 2)));
+    }
+
+    /// <summary>首领贡献的说明，明细表的列提示与血量区块的悬停提示共用。</summary>
+    public static string ContributionTip => Pick(
+        "本人输出贡献 = 本人对这只首领造成的伤害 ÷ 首领最大血量。只计打在这只首领身上的伤害（计入召唤物时含召唤物）；最后一击超出剩余血量的部分也算在内，最高显示 100%。",
+        "本人輸出貢獻 = 本人對這隻首領造成的傷害 ÷ 首領最大血量。只計打在這隻首領身上的傷害（計入召喚物時含召喚物）；最後一擊超出剩餘血量的部分也算在內，最高顯示 100%。");
+
     /// <summary>
     /// 当前攻击目标的血量：目标、切换与清空都取后端 currentTarget，这里只排版。能力停用时只给停用说明；没有当前目标时为空。
     /// 百分比与槽的比例按 BigInteger 计算（Int64 范围不经 double 除法）：百分比为 当前×1000/最大 四舍五入到千分位，写成一位小数；
     /// 未读取、最大值未知与血量由首领体现时不给比例，不写 0。
+    /// 目标是首领、最大 HP 已读且给出了本人伤害（<paramref name="damage"/>，当前分段里本人计入该首领的伤害）时附上本人输出贡献。
     /// </summary>
-    public static TargetHealthView? Health(CombatCurrentTarget? target, string? unavailable)
+    public static TargetHealthView? Health(CombatCurrentTarget? target, string? unavailable, BigInteger? damage = null)
     {
         if (unavailable is not null)
             return TargetHealthView.Unavailable(Localization.CodeText.Capability(CapabilityIds.MonsterHealth) + unavailable);
@@ -149,10 +171,13 @@ public static partial class CombatMapper
         var health = target.Health;
         var dead = target.Dead == true;
         BigInteger? current = health?.Current?.Value, maximum = health?.Maximum is { Value: > 0 } max ? max.Value : null;
+        var contribution = target.IsBoss == true && damage is { } dealt && maximum is { } most && health?.State != "shared"
+            ? Pick("本人贡献 ", "本人貢獻 ") + Contribution(dealt, most) : string.Empty;
         TargetHealthView View(string percent, string value, double fill, HealthTone tone, string tip = "") =>
             new(target.EntityId, name.Text, name.Tip, percent, value, fill, tone)
             {
-                Boss = target.IsBoss == true, Redirected = target.RedirectedFrom is not null, Stale = health?.Stale == true, Tip = tip
+                Boss = target.IsBoss == true, Redirected = target.RedirectedFrom is not null, Stale = health?.Stale == true, Tip = tip,
+                Contribution = contribution
             };
         var reason = health?.Reason is { Length: > 0 } code ? HealthReason(code) : string.Empty;
         if (dead && maximum is { } top) return View(PercentTenths(0), $"0 / {Number(top)}", 0, HealthTone.Low, reason);
@@ -1107,7 +1132,9 @@ public static partial class CombatMapper
                 Rate(group.MultiHitCount, group.EventCount),
                 ElementSummary(group.ElementCounts is { } elements ? ElementCounts(elements).ToList() : null,
                     group.EventCount.Value), GroupDisplay(group, targets).Tip, TagCellsOf(group),
-                total.IsZero ? 0 : (double)damage / (double)total);
+                total.IsZero ? 0 : (double)damage / (double)total,
+                // 首领目标的本人输出贡献；不是首领（含旧记录）时为空串，最大 HP 未读取时为“—”。
+                targets && group.IsBoss == true ? Contribution(damage, group.HealthMaximum?.Value) : string.Empty);
         }).ToList();
 
     // 分组的显示名：后端 resolvedName 的游戏原文；名称缺失时为“未知技能／未知目标”（名称表读取中为“名称读取中”），提示写出编号与原因；

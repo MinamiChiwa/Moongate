@@ -54,6 +54,7 @@
   <sys:String x:Key="C.ColSkill">技能</sys:String>
   <sys:String x:Key="C.ColTarget">目標</sys:String>
   <sys:String x:Key="C.ColShare">佔比</sys:String>
+  <sys:String x:Key="C.ColBossContribution">首領貢獻</sys:String>
   <sys:String x:Key="C.ColHits">次數</sys:String>
   <sys:String x:Key="C.Critical">暴擊</sys:String>
   <sys:String x:Key="C.Strong">強擊</sys:String>
