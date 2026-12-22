@@ -705,6 +705,33 @@ public sealed class PortableUpdateTests : IDisposable
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
+    // 包根 Moongate.exe 跑在 .NET Framework 4.8 上，不会自动处理超过 260 个字符的路径：工具放得较深时，暂存目录里 numpy 的许可证等深层文件
+    // 打不开，复核失败、更新永远装不上。发行身份改用 \\?\ 形式的完整路径，两种写法得到相同的树哈希。
+    [Fact]
+    public void ReleaseIdentityVerifiesPackagesWhoseFilesExceedTheOldPathLimit()
+    {
+        var package = Path.Combine(root, new string('p', 100), "Moongate");
+        var deep = Path.Combine(package, "components", "core", "Lib", "site-packages", "numpy-2.5.2.dist-info", "licenses", "numpy", "_core",
+            "src", "npysort", "x86-simd-sort");
+        Directory.CreateDirectory(deep);
+        var license = Path.Combine(deep, "LICENSE.md");
+        File.WriteAllText(license, "license");
+        Assert.True(license.Length > 260);
+        Package(package, "0.3.0", "new");
+        Assert.Null(ReleaseIdentity.Read(package)!.Verify(package));
+
+        var core = Path.Combine(package, "components", "core");
+        Assert.Equal(ReleaseIdentity.TreeSha256(core, out var files), ReleaseIdentity.TreeSha256(ReleaseIdentity.LongPath(core), out var same));
+        Assert.Equal((2, 2), (files, same));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(@"\\?\C:\Moongate\components", ReleaseIdentity.LongPath(@"C:\Moongate\components"));
+            Assert.Equal(@"\\?\UNC\server\share\Moongate", ReleaseIdentity.LongPath(@"\\server\share\Moongate"));
+            Assert.Equal(@"\\?\C:\Moongate", ReleaseIdentity.LongPath(@"\\?\C:\Moongate"));
+        }
+        else Assert.Equal("/tmp/Moongate", ReleaseIdentity.LongPath("/tmp/Moongate"));
+    }
+
     [Fact]
     public void ReplacerSwapsInNewVersionAndCommitsAfterHealthMarker()
     {
