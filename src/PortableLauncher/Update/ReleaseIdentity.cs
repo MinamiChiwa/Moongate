@@ -64,6 +64,7 @@ internal sealed class ReleaseIdentity
     /// </summary>
     internal string? Verify(string packageRoot)
     {
+        packageRoot = LongPath(packageRoot);
         var entry = Path.Combine(packageRoot, EntryName);
         if (!File.Exists(entry) || !string.Equals(FileSha256(entry), Entry!.Sha256, StringComparison.OrdinalIgnoreCase))
             return EntryName;
@@ -89,7 +90,7 @@ internal sealed class ReleaseIdentity
     internal static string TreeSha256(string directory, out int files)
     {
         var entries = new List<KeyValuePair<string, string>>();
-        var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var root = LongPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var pending = new Stack<string>();
         pending.Push(root);
         while (pending.Count > 0)
@@ -119,9 +120,24 @@ internal sealed class ReleaseIdentity
         return Hex(sha.ComputeHash(input));
     }
 
+    /// <summary>
+    /// Windows 上换成 <c>\\?\</c> 形式的完整路径（网络路径为 <c>\\?\UNC\</c>），其他系统只取完整路径。
+    /// 包根 Moongate.exe 跑在 .NET Framework 4.8 上，不会自动处理超过 260 个字符的路径：工具放得较深时，
+    /// 暂存目录 <c>userdata\update\staging\&lt;事务&gt;\Moongate\</c> 里的深层文件（如 numpy 的许可证）打不开，
+    /// 复核失败、更新永远装不上。宿主（.NET）本身支持长路径，两边用同一写法，相对路径与树哈希不变。
+    /// </summary>
+    internal static string LongPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        if (Path.DirectorySeparatorChar != '\\' || full.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            full.StartsWith(@"\\.\", StringComparison.Ordinal)) return full;
+        return full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full.Substring(2) : @"\\?\" + full;
+    }
+
     private static void RejectReparsePoint(string path)
     {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("程序目录包含链接：" + path);
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("程序目录包含链接：" + (path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path.Substring(4) : path));
     }
 
     private static string Hex(byte[] bytes)
