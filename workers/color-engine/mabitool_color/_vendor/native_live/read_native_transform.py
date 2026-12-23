@@ -7,6 +7,11 @@ from mabitool_color._vendor.native_transform_matrix import local_to_world_matrix
 from .build_adapters import NATIVE_OFFSETS, supported_unityplayer
 
 
+# 同一根节点下的节点槽位数，只作防止读错的粗略上界。槽位放满时 Unity 直接翻倍且没有固定上限：节点数越过约 3.3 万，
+# 槽位数就超过 65536，此后不会自行缩回。真正的核对是逐级比对节点与原生对象的双向引用；只读选中节点的祖先链，槽位再多也不增加读取量。
+MAX_CAPACITY = 1 << 24
+
+
 class TransformChanged(ValueError):
     """The hierarchy moved between the walk and its re-read; a fresh observation may succeed."""
 
@@ -45,8 +50,10 @@ def read_native_transform_matrix(reader, managed_transform_address, *, unityplay
     if any(read(data, 12)):
         raise ValueError('Pending Transform job fence')
     capacity = struct.unpack('<i', read(data + 0x10, 4))[0]
-    if not 1 <= capacity <= 65536 or not 0 <= index < capacity:
-        raise ValueError('Invalid hierarchy capacity/selected index')
+    if not 1 <= capacity <= MAX_CAPACITY:
+        raise ValueError(f'Invalid hierarchy capacity: {capacity}')
+    if not 0 <= index < capacity:
+        raise ValueError(f'Invalid hierarchy selected index: {index} of {capacity}')
     trs = ptr(data + NATIVE_OFFSETS.hierarchy_local_trs)
     parents = ptr(data + 0x20)
     natives = ptr(data + 0x30)

@@ -115,7 +115,11 @@ class NativeRuntimeTests(unittest.TestCase):
             dict(type='ValueError', message='Window/Unity screen context changed'), dict(type='ValueError', message=message)])
         cases = (('Unity and physical client extents differ; verified pixel mapping required', 'coordinate_mapping'),
                  ('Window context changed during geometry observation', 'window_context'),
-                 ('Process changed after arming', 'process_changed'))
+                 ('Process changed after arming', 'process_changed'),
+                 ('Invalid hierarchy capacity: -5', 'palette_position'),
+                 ('Hierarchy data/index backlink mismatch', 'palette_position'),
+                 ('Board candidate lies outside client extent', 'palette_position'),
+                 ('Short process read', 'preparation'))
         for message, reason in cases:
             with self.subTest(reason=reason):
                 self.assertEqual(service.baseline_failure(failed(message)), ('ValueError: ' + message, reason))

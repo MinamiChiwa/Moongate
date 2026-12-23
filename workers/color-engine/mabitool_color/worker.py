@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import sys
 import threading
 import time
@@ -35,7 +36,22 @@ RESULT_FIELDS = ('stop_reason', 'outcome', 'region_count', 'measurements', 'unav
 
 def wire_result(result):
     """寻色一局结果发给宿主的部分：只带宿主读取的字段。"""
-    return {key: result[key] for key in RESULT_FIELDS if key in result} if isinstance(result, dict) else result
+    if not isinstance(result, dict): return result
+    sent = {key: result[key] for key in RESULT_FIELDS if key in result}
+    if sent.get('unavailable_reason') in ('palette_position', 'preparation'):
+        sent['unavailable_reason'] = read_failure_code(sent['unavailable_reason'], result.get('error'))
+    return sent
+
+
+def read_failure_code(reason, error):
+    """概括性的失败原因后面附上具体是哪项核对没有通过，如 palette_position.invalid-hierarchy-capacity-131072，供诊断记录查明原因。
+
+    只取引擎自己的英文错误文字，并限为原因码字符（宿主只收 64 个以内）；可能含本机路径的文字不附。
+    """
+    message = re.sub(r'^\w+: ', '', error) if isinstance(error, str) else ''
+    if not re.fullmatch(r'[A-Za-z0-9 ,;/.:()\[\]-]+', message) or re.search(r'(?<![A-Za-z0-9])/|:(?! )', message): return reason
+    words = [word.lower() for word in re.split(r'[^A-Za-z0-9]+', message) if re.fullmatch(r'[A-Za-z]+|[0-9]+', word)]
+    return (reason + '.' + '-'.join(words))[:64].rstrip('.-')
 
 
 def wire_event(row):

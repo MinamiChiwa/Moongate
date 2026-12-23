@@ -957,6 +957,12 @@ public sealed class DyeingTests
         Assert.Equal(("游戏引擎已更新", "可改用截图寻色"), (engineUpdated.Title, engineUpdated.Detail));
         Assert.Contains("请改为窗口化或把分辨率设为与显示器一致", Ended("failed", "unavailable", "render_scale").Tip);
         Assert.Equal("文字识别读不到路径", Ended("failed", "unavailable", "ocr.pathUnreadable").Title);
+        // 附在原因后面的核对项只进诊断记录：标题与提示和不带时相同。
+        var position = Ended("failed", "read_failure_limit", "palette_position.invalid-hierarchy-capacity-131072");
+        Assert.Equal(("未能读取色板位置", "可改用截图寻色"), (position.Title, position.Detail));
+        Assert.Equal(Ended("failed", "read_failure_limit", "palette_position"), position);
+        Assert.Equal(Ended("failed", "read_failure_limit", "preparation"), Ended("failed", "read_failure_limit", "preparation.short-process-read"));
+        Assert.DoesNotContain("hierarchy", position.Tip);
         Assert.Equal("缺少 Windows 媒体功能包", ColorRunText.Describe(Run("failed") with { StopReason = "color.mediaFeaturesMissing" }).Title);
         var covered = ColorRunText.Describe(Run("native_validate") with { Progress = Stage("native_validate") with { Reason = "occluded" } });
         Assert.Equal("移开遮挡窗口后重试", covered.Detail);

@@ -349,6 +349,9 @@ public static class ColorRunText
             "游戏的输入状态读取前后不一致（例如正在切换界面或加载）；回到普通界面后重试。", "遊戲的輸入狀態讀取前後不一致（例如正在切換介面或載入）；回到一般介面後重試。"),
         "process_changed" => T("游戏进程已变化", "遊戲程序已變化", "重新选择游戏窗口", "重新選擇遊戲視窗",
             "校验期间游戏退出或重新启动。", "校驗期間遊戲結束或重新啟動。"),
+        _ when IsReason(reason, "palette_position") => T("未能读取色板位置", "未能讀取色板位置", "可改用截图寻色", "可改用截圖尋色",
+            "读取色板在画面中的位置时没有通过核对，本轮没有发送操作；重启游戏后可再试精准寻色，具体原因已写入诊断记录。",
+            "讀取色板在畫面中的位置時沒有通過核對，本輪沒有傳送操作；重新啟動遊戲後可再試精準尋色，具體原因已寫入診斷記錄。"),
         "unity_engine" => T("游戏引擎已更新", "遊戲引擎已更新", "可改用截图寻色", "可改用截圖尋色",
             "游戏引擎已更新，精准寻色暂不可用，可改用截图寻色。", "遊戲引擎已更新，精準尋色暫不可用，可改用截圖尋色。"),
         "render_scale" => T("画面分辨率无法对应", "畫面解析度無法對應", "改为窗口化后重试", "改為視窗化後重試",
@@ -363,9 +366,13 @@ public static class ColorRunText
             "程序文件夹路径含系统编码不支持的字。", "程式資料夾路徑含系統編碼不支援的字。"),
         _ when Verification(reason) is { } failed => failed,
         _ => new(Pick("精准寻色校验未通过", "精準尋色校驗未通過"), Pick("可改用截图寻色", "可改用截圖尋色"),
-            JoinTip(Pick("检查游戏窗口与权限后重试；详情已写入诊断记录。", "檢查遊戲視窗與權限後重試；詳情已寫入診斷記錄。"), reason is null or "preparation" ? string.Empty
+            JoinTip(Pick("检查游戏窗口与权限后重试；详情已写入诊断记录。", "檢查遊戲視窗與權限後重試；詳情已寫入診斷記錄。"), reason is null || IsReason(reason, "preparation") ? string.Empty
                 : Localization.CodeText.Unknown("color-unavailable", reason, "未知原因", "未知原因")))
     };
+
+    /// <summary>原因码本身，或后面用“.”附了具体核对项的同一原因；附加部分只进诊断记录，不上界面。</summary>
+    private static bool IsReason(string? reason, string code) =>
+        reason is not null && (reason == code || reason.StartsWith(code + ".", StringComparison.Ordinal));
 
     /// <summary>
     /// 截图核验未通过与观察失败的细分原因：遮挡、识别超时、未读出、色码不一致、色块偏差、布局、显示缩放。
