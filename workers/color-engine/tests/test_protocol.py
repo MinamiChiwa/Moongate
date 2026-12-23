@@ -94,5 +94,20 @@ class ProtocolTests(unittest.TestCase):
         progress = dict(row, kind='native_progress', data=dict(stage='verify'))
         self.assertIs(wire_event(progress), progress)
 
+    def test_general_read_failures_name_the_failed_check_without_local_paths(self):
+        from mabitool_color.worker import wire_result
+        sent = lambda reason, error: wire_result(dict(stop_reason='read_failure_limit', unavailable_reason=reason, error=error))
+        named = sent('palette_position', 'ValueError: Invalid hierarchy capacity: 131072')
+        self.assertEqual(named, dict(stop_reason='read_failure_limit', unavailable_reason='palette_position.invalid-hierarchy-capacity-131072'))
+        self.assertEqual(sent('preparation', 'OSError: [Errno 299] ReadProcessMemory 1a2b3c')['unavailable_reason'],
+                         'preparation.errno-299-readprocessmemory')
+        self.assertEqual(sent('window_context', 'ValueError: Window/Unity screen context changed')['unavailable_reason'], 'window_context')
+        for error in (None, '', r"[WinError 2] x: 'C:\Users\someone\a.json'", 'No such file: C:/Users/someone/a.json',
+                      'No such file: /Users/someone/a.json', '系统找不到指定的文件。'):
+            with self.subTest(error=error):
+                self.assertEqual(sent('preparation', error)['unavailable_reason'], 'preparation')
+        long = sent('preparation', 'Observed value ' * 20)['unavailable_reason']
+        self.assertRegex(long, r'^[A-Za-z0-9._-]{1,64}$')
+
 
 if __name__ == '__main__': unittest.main()

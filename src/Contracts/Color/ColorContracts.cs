@@ -70,6 +70,7 @@ public sealed record ColorInteractionReceipt(bool Accepted, ColorInteractionStat
 /// 引擎的一局结果。<see cref="StopReason"/> 是引擎原停止原因（如 unavailable、interrupted、palette_ended、target_observed）；
 /// <see cref="StopDetail"/> 是它的细分原因（精准准备失败的 unavailable_reason、中断的 interruption_reason，
 /// 或截图核验与观察失败的 stop_detail，如 occluded、ocr_timeout、hex_mismatch.2、display_scale）；
+/// palette_position 与 preparation 后面可用“.”附上没有通过的核对项，如 palette_position.invalid-hierarchy-capacity-131072；
 /// <see cref="FailedStage"/> 是精准准备停在的步骤（ocr_assets、game_build、window_context、screenshot_layout、input_backend、process_access）；
 /// <see cref="BestCurrent"/> 为假表示当前颜色没有回到此前保留的较好结果。
 /// </summary>
