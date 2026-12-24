@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using MabiTool.Desktop.Controls.Tables;
 using MabiTool.Desktop.Localization;
 
 namespace MabiTool.Desktop.Pages.Rooms;
@@ -93,14 +92,6 @@ public sealed partial class RoomsPage : UserControl, MabiTool.Desktop.Infrastruc
         await page.PickAsync(slot, area => ButtonPickerWindow.PickAsync(area, hint, this));
     }
 
-    // 组号与顺序的单元格（TableInput）：回车或离开时提交一次。
-    private void OnCellCommitted(object? sender, RoutedEventArgs e)
-    {
-        if (sender is not TableInput cell || cell.IsReadOnly || cell.DataContext is not RosterRow row || DataContext is not RoomsPageModel page
-            || cell.Tag is not string field) return;
-        page.EditCell(row, field, cell.Text ?? string.Empty);
-    }
-
     private void OnRowMenu(object? sender, RoutedEventArgs e)
     {
         if (sender is Control { DataContext: RosterRow row } control) OpenMenu(control, row);
@@ -126,9 +117,7 @@ public sealed partial class RoomsPage : UserControl, MabiTool.Desktop.Infrastruc
         var items = new List<Control>
         {
             Item(Text(row.Selected ? "R.MenuDeselect" : "R.MenuSelect"), () => page.EditCell(row, "selected", row.Selected ? "false" : "true"), page.CanSelect),
-            Item(Text("R.MenuConductor"), () => page.SetConductor(row), page.CanSelectConductor && row.Id != page.Data.Room?.LeaderId),
-            Item(Text(row.Member.Initiator ? "R.MenuJoiner" : "R.MenuInitiator"),
-                () => page.EditCell(row, "role", row.Member.Initiator ? "joiner" : "initiator"), editable)
+            Item(Text("R.MenuConductor"), () => page.SetConductor(row), page.CanSelectConductor && row.Id != page.Data.Room?.LeaderId)
         };
         var characters = new MenuItem { Header = Text("R.MenuCharacter") };
         var choices = page.Characters.Select(character => (Control)Item(UiText.Pick($"{character.Nickname} · 区服 {character.RealmId}",
@@ -137,16 +126,11 @@ public sealed partial class RoomsPage : UserControl, MabiTool.Desktop.Infrastruc
         choices.Add(Item(Text("R.MenuUnbind"), () => page.BindCharacter(row, null)));
         characters.ItemsSource = choices;
         items.Add(characters);
-        var same = page.Rows.Where(item => item.Member.Group == row.Member.Group).OrderBy(item => item.Member.Order).ToList();
+        // 加入同一个人的几位之间可以调整先后。
+        var same = page.Rows.Where(item => item.Member.Group == row.Member.Group && !item.Member.Initiator).OrderBy(item => item.Member.Order).ToList();
         var index = same.FindIndex(item => item.Id == row.Id);
         if (index > 0) items.Add(Item(Text("R.MenuUp"), () => page.MoveInGroup(row, -1), editable));
         if (index >= 0 && index < same.Count - 1) items.Add(Item(Text("R.MenuDown"), () => page.MoveInGroup(row, 1), editable));
-        var existing = page.Rows.Select(item => item.Member.Group).Distinct().Order().ToList();
-        var groups = existing.Select(group => (Control)Item(UiText.Pick($"第 {group} 组（排在末尾）", $"第 {group} 組（排在末尾）"),
-            () => page.MoveToGroup(row, group), group != row.Member.Group)).ToList();
-        var next = Enumerable.Range(1, 24).FirstOrDefault(group => !existing.Contains(group));
-        if (next != 0) groups.Add(Item(UiText.Pick($"新建第 {next} 组", $"新建第 {next} 組"), () => page.MoveToGroup(row, next)));
-        items.Add(new MenuItem { Header = Text("R.MenuGroups"), IsEnabled = editable, ItemsSource = groups });
         if (!row.IsSelf)
         {
             items.Add(new Separator());

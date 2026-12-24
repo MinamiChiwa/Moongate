@@ -96,6 +96,7 @@ public sealed class RoomLocalInputController : IInputExecutor
             if (selectedMode is not ("emote" or "independent" or "ensemble")) throw new RoomInputException("request.invalid");
             if (timing.ValidateForPreparation("readiness", roomClock, request.TimingOffsetMs) is { } quality) throw new RoomInputException(quality);
             if (started) throw new RoomInputException("room.activityActive");
+            ForgetIdleSession();
             if (lease is not null && binding == current && frozen?.Revision == value.Revision && mode == selectedMode &&
                 offset == request.TimingOffsetMs && chatConfirmed == request.ChatDraftConfirmed)
             {
@@ -433,7 +434,17 @@ public sealed class RoomLocalInputController : IInputExecutor
     public void WithdrawReadiness() { lock (gate) if ((lease is not null || detachedArmed) && !started && sessionId is null && actions.Count == 0) ReleaseCore("unready"); }
     public void Release(string preparationId)
     { lock (gate) { if (id != preparationId) throw new RoomInputException("room.planStale"); ReleaseCore("user-released"); } }
-    public void Forget(string actionId) { lock (gate) actions.Remove(actionId); }
+    public void Forget(string actionId) { lock (gate) { actions.Remove(actionId); ForgetIdleSession(); } }
+
+    /// <summary>
+    /// 本轮在开始前被取消后不再有任何动作：解除准备与该轮的关联，准备本身保留，可直接用于下一轮。
+    /// 不解除时下一轮的动作会因轮次标识不同被判为 room.planStale，之后每一轮都无法开始。
+    /// </summary>
+    private void ForgetIdleSession()
+    {
+        if (started || sessionId is null || actions.Count > 0 || cliInFlight is not null || state != "armed") return;
+        sessionId = null; state = "prepared"; revision++;
+    }
     public void ReleaseSession(string actionSessionId) { lock (gate) if (sessionId == actionSessionId) ReleaseCore("session-cancelled"); }
     public void ReleaseAll() { lock (gate) if (lease is not null || detachedArmed || actions.Count > 0) ReleaseCore("interrupted"); }
     public void CancelPendingForStop(string actionSessionId)

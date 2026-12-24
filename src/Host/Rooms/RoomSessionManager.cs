@@ -48,6 +48,11 @@ public sealed partial class RoomSessionManager : BackgroundService, IAsyncDispos
         public ulong ScoreRevision { get; set; }
         public bool MappingPending { get; set; }
         public bool ScoreWithdrawalPending { get; set; }
+        // 本机角色包里的乐器名（读不到为空），以及下一次读取的时刻与读取时的指定乐器。
+        public volatile IReadOnlyList<string>? Instruments;
+        public volatile bool InstrumentsReading;
+        public string? InstrumentsStamp;
+        public double InstrumentsDueMs;
     }
 
     private readonly Func<string, IInputExecutor>? inputFactory;
@@ -56,6 +61,7 @@ public sealed partial class RoomSessionManager : BackgroundService, IAsyncDispos
     private readonly Func<string, bool> authorized;
     private readonly Func<InputBindingPreference, bool>? shortcutConflict;
     private readonly MusicScoreReader? scoreReader;
+    private readonly Func<CancellationToken, Task<IReadOnlyList<string>?>>? ownedInstruments;
 
     private readonly ConcurrentDictionary<string, Entry> entries = new(StringComparer.Ordinal);
     // “操作游戏”开关按配对客户端保存在内存中；与原工具相同，每次启动默认开启。
@@ -68,7 +74,8 @@ public sealed partial class RoomSessionManager : BackgroundService, IAsyncDispos
     public RoomSessionManager(TimeProvider? timeProvider = null, Func<string, IInputExecutor>? inputFactory = null,
         ActivityBarrier? activityBarrier = null, RoomInputPorts? inputPorts = null,
         Func<string, RoomPreferences>? preferences = null, Func<string, bool>? authorized = null,
-        Func<InputBindingPreference, bool>? shortcutConflict = null, string? backendEpoch = null, MusicScoreReader? scoreReader = null)
+        Func<InputBindingPreference, bool>? shortcutConflict = null, string? backendEpoch = null, MusicScoreReader? scoreReader = null,
+        Func<CancellationToken, Task<IReadOnlyList<string>?>>? ownedInstruments = null)
     {
         this.timeProvider = timeProvider ?? TimeProvider.System;
         this.inputFactory = inputFactory;
@@ -77,6 +84,7 @@ public sealed partial class RoomSessionManager : BackgroundService, IAsyncDispos
         this.authorized = authorized ?? (_ => true);
         this.shortcutConflict = shortcutConflict;
         this.scoreReader = scoreReader;
+        this.ownedInstruments = ownedInstruments;
         activities = activityBarrier ?? new();
         this.backendEpoch = backendEpoch ?? Guid.NewGuid().ToString("N");
     }
@@ -537,7 +545,7 @@ public sealed partial class RoomSessionManager : BackgroundService, IAsyncDispos
         var state = identity is null ? "disconnected" : connected ? "connected" : "reconnecting";
         return new(state, identity?.Endpoint, identity?.Code, identity?.MemberId, entry.Client.IsRoomOwner,
             entry.CloseStatus, entry.Client.UnconfirmedRoomExits, entry.Client.Room, entry.LocalInput?.Snapshot, OperateGame(entry.Owner),
-            identity is null ? entry.ExitReason : null);
+            identity is null ? entry.ExitReason : null, identity is null ? null : KnownInstruments(entry, identity.MemberId));
     }
 
     private static void ValidateEndpoint(string endpoint)

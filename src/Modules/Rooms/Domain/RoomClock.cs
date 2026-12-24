@@ -7,7 +7,9 @@ public sealed class StopwatchClock : IMonotonicClock
 {
     public double NowMs => Stopwatch.GetTimestamp() * (1000.0 / Stopwatch.Frequency);
 }
-public sealed record ClockEstimate(double OffsetMs, double RoundTripMs, double UncertaintyMs, double AgeMs);
+/// <param name="AgeMs">估计所用的那个样本（往返最短）的年龄，用于漂移估算与显示。</param>
+/// <param name="LatestSampleAgeMs">最近一次收到校时样本距今多久，用于判断校时是否仍在进行。</param>
+public sealed record ClockEstimate(double OffsetMs, double RoundTripMs, double UncertaintyMs, double AgeMs, double LatestSampleAgeMs);
 
 public sealed class RoomClock(IMonotonicClock clock)
 {
@@ -42,7 +44,8 @@ public sealed class RoomClock(IMonotonicClock clock)
                 var sample = best.MinBy(s => s.Rtt);
                 var age = Math.Max(0, now - sample.Received);
                 // Network asymmetry plus a stated drift allowance, not an OS/game precision claim.
-                return new(offset, sample.Rtt, sample.Rtt / 2 + age * .0002 + offsets.Select(o=>Math.Abs(o-offset)).Order().ElementAt(offsets.Length/2), age);
+                return new(offset, sample.Rtt, sample.Rtt / 2 + age * .0002 + offsets.Select(o=>Math.Abs(o-offset)).Order().ElementAt(offsets.Length/2), age,
+                    Math.Max(0, now - _samples.Max(s => s.Received)));
             }
         }
     }

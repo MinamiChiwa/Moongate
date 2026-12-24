@@ -58,6 +58,11 @@ public sealed partial class RoomClient : IAsyncDisposable
     public bool SupportsFirstCycleTail { get; private set; }
     public bool SupportsRosterEditing { get; private set; }
     public bool SupportsScoreDraft { get; private set; }
+    public bool SupportsMemberInstruments { get; private set; }
+    private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _memberInstruments = new(StringComparer.Ordinal);
+    private string? _reportedInstruments;
+    /// <summary>房主收到的各成员包里的乐器名，键为成员标识；没有上报或读不到的成员不在其中。</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> MemberInstruments => _memberInstruments;
     public string Endpoint { get; private set; } = "ws://127.0.0.1:3132/";
     public SessionIdentity? Session => Volatile.Read(ref _session);
     public JsonElement? Room => Volatile.Read(ref _snapshot)?.Value;
@@ -97,6 +102,15 @@ public sealed partial class RoomClient : IAsyncDisposable
     {
         if(!SupportsRosterEditing)throw new InvalidOperationException("房间服务需更新后才能直接编辑成员列表。");
         await ConfirmAsync(new{type,memberId,group,order,musicRole,instrument,selected}).ConfigureAwait(false);
+    }
+    /// <summary>成员把自己包里的乐器名报给房主（为空表示读不到）；内容与上次相同时不发送。</summary>
+    public async Task ReportInstrumentsAsync(IReadOnlyList<string>? names, CancellationToken token = default)
+    {
+        if (!SupportsMemberInstruments || Session is not { } session) return;
+        var key = session.MemberId + "\n" + (names is null ? "-" : "+" + string.Join('\n', names));
+        if (key == _reportedInstruments || names is null && _reportedInstruments?.StartsWith(session.MemberId, StringComparison.Ordinal) != true) return;
+        await ConfirmAsync(new { type = "report-instruments", names }, token).ConfigureAwait(false);
+        _reportedInstruments = key;
     }
     public Task SetRoomModeAsync(string mode)=>ConfirmAsync(new{type="set-room-mode",mode});
     /// <summary>房间服务按数字读取 realmId；取消关联须显式发送 characterId:null，否则被当作缺少角色。</summary>
@@ -377,6 +391,7 @@ public sealed partial class RoomClient : IAsyncDisposable
                 SupportsFirstCycleTail = features.ValueKind == JsonValueKind.Object && features.TryGetProperty("firstCycleTail", out var tail) && tail.ValueKind == JsonValueKind.Number && tail.TryGetInt32(out var tailVersion) && tailVersion == 1;
                 SupportsRosterEditing=features.ValueKind==JsonValueKind.Object && features.TryGetProperty("rosterEditing",out var edit) && edit.ValueKind==JsonValueKind.Number && edit.GetInt32()==1;
                 SupportsScoreDraft = features.ValueKind == JsonValueKind.Object && features.TryGetProperty("roundScoreDraft", out var draft) && draft.ValueKind == JsonValueKind.Number && draft.TryGetInt32(out var draftVersion) && draftVersion == 1;
+                SupportsMemberInstruments = features.ValueKind == JsonValueKind.Object && features.TryGetProperty("memberInstruments", out var instruments) && instruments.ValueKind == JsonValueKind.Number && instruments.TryGetInt32(out var instrumentsVersion) && instrumentsVersion == 1;
                 var epoch = root.GetProperty("serverEpoch").GetString()!;
                 if (!Guid.TryParse(epoch, out _)) throw new InvalidDataException("服务器返回的信息不完整，请重新连接。");
                 if (_epoch != epoch)
@@ -385,7 +400,7 @@ public sealed partial class RoomClient : IAsyncDisposable
                     _epoch = epoch; _scheduler.ChangeEpoch(epoch); _prepared.Clear(); _committed.Clear(); _activeSession = null; _snapshot = null;
                     if (_session?.ServerEpoch != epoch) _session = null;
                 }
-                await SendAsync(new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { roundScoreDraft = 1 } }).ConfigureAwait(false); break;
+                await SendAsync(new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { roundScoreDraft = 1, memberInstruments = 1 } }).ConfigureAwait(false); break;
             }
             case "hello-accepted":
                 if (root.GetProperty("serverEpoch").GetString() != _epoch) throw new InvalidDataException("服务器刚刚重启，请重新连接。");
@@ -414,6 +429,12 @@ public sealed partial class RoomClient : IAsyncDisposable
                     FireChanged();
                 }
                 break;
+            case "member-instruments":
+                if (root.GetProperty("serverEpoch").GetString() != _epoch || root.GetProperty("memberId").GetString() is not { } reporter) break;
+                if (root.TryGetProperty("names", out var owned) && owned.ValueKind == JsonValueKind.Array)
+                    _memberInstruments[reporter] = [.. owned.EnumerateArray().Select(item => item.GetString() ?? string.Empty).Where(name => name.Length > 0)];
+                else _memberInstruments.TryRemove(reporter, out _);
+                FireChanged(); break;
             case "prepare-action":
             {
                 var action = root.GetProperty("action").Deserialize<ScheduledAction>(Json)! with { Mode = root.GetProperty("mode").GetString()! };

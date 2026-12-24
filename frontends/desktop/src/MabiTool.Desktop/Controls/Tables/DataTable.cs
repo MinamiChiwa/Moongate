@@ -256,11 +256,6 @@ public sealed class DataTable : Border
     /// <summary>行内选择框（<see cref="TableChoice"/>）整表共用的选择浮层；第一次打开时建立。</summary>
     internal TableChoicePopup ChoicePopup => choicePopup ??= new TableChoicePopup();
 
-    private TableInputEditor? inputEditor;
-
-    /// <summary>行内输入（<see cref="TableInput"/>）整表共用的输入框；第一次编辑时建立。</summary>
-    internal TableInputEditor InputEditor => inputEditor ??= new TableInputEditor();
-
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -602,10 +597,6 @@ public sealed class DataTable : Border
                 break;
             case Key.A when ctrl:
                 list.Selection.SelectAll();
-                e.Handled = true;
-                break;
-            case Key.F2 when e.Source is TableInput input:
-                input.BeginEdit();
                 e.Handled = true;
                 break;
             case Key.F2:

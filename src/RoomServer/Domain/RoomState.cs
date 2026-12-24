@@ -16,6 +16,7 @@ internal sealed class RoomConnection(IRoomPeer peer)
     internal IRoomPeer Peer { get; } = peer;
     internal bool Accepted { get; set; }
     internal bool SupportsScoreDraft { get; set; }
+    internal bool SupportsMemberInstruments { get; set; }
     internal double RateStart { get; set; }
     internal int RateCount { get; set; }
     internal RoomState? Room { get; set; }
@@ -55,6 +56,7 @@ internal sealed class RoomMemberState(string id, string nickname, string token, 
     internal int Position { get; set; } = 1000;
     internal bool Selected { get; set; } = true;
     internal string Instrument { get; set; } = "";
+    internal string[]? OwnedInstruments { get; set; }
     internal RoomScoreMemberMapping? ScoreMapping { get; set; }
     internal RoomObservation? Observation { get; set; }
     internal string? ObservationGeneration { get; set; }

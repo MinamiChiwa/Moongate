@@ -97,18 +97,19 @@ public static class RoomFlow
         // 身份摘要（Workflow.RefreshRoleLayout）。
         var roleSummary = !inRoom ? Pick("创建房间，或接受好友邀请", "建立房間，或接受好友邀請")
             : mode == "ensemble" && self is not null
-                ? Pick($"{(host ? "房主" : "成员")} · 第 {self.Group} 组 · {(self.Initiator ? "乐谱使用者" : "参与者")} · 第 {self.Order} 位 · 乐器：{InstrumentText(self.Instrument)}",
-                    $"{(host ? "房主" : "成員")} · 第 {self.Group} 組 · {(self.Initiator ? "樂譜使用者" : "參與者")} · 第 {self.Order} 位 · 樂器：{InstrumentText(self.Instrument)}")
+                ? Pick($"{(host ? "房主" : "成员")} · {RosterPlan.Current(room!.Members, self).Text} · 乐器：{InstrumentText(self.Instrument)}",
+                    $"{(host ? "房主" : "成員")} · {RosterPlan.Current(room!.Members, self).Text} · 樂器：{InstrumentText(self.Instrument)}")
                 : host ? Pick("房主 · 管理本轮参与者与开始时间", "房主 · 管理本輪參與者與開始時間") : Pick("成员 · 准备本机动作", "成員 · 準備本機動作");
 
         // 本机动作卡的身份说明（Ensemble.RefreshEnsembleRoster）。
         var roleLine = mode != "ensemble" ? string.Empty
-            : !inRoom ? Pick("入房后由房主分组。", "入房後由房主分組。")
+            : !inRoom ? Pick("入房后由房主安排用谁的乐谱。", "入房後由房主安排用誰的樂譜。")
             : self is null ? Pick("等待房间成员信息。", "等待房間成員資訊。")
-            : joiner ? Pick($"第 {self.Group} 组 · 第 {self.Order} 位加入。设好停止键后点「就绪」。",
-                $"第 {self.Group} 組 · 第 {self.Order} 位加入。設好停止鍵後點「就緒」。")
-            : Pick($"第 {self.Group} 组 · 乐谱使用者。设好乐谱按钮与停止键。",
-                $"第 {self.Group} 組 · 樂譜使用者。設好樂譜按鈕與停止鍵。");
+            : joiner ? RosterPlan.LeaderOf(room!.Members, self) is { } leader
+                ? Pick($"第 {self.Order - 1} 个加入 {leader.Nickname} 的演奏。设好停止键后点「就绪」。",
+                    $"第 {self.Order - 1} 個加入 {leader.Nickname} 的演奏。設好停止鍵後點「就緒」。")
+                : Pick("还没有选择加入谁的演奏，请房主在成员表里选择。", "還沒有選擇加入誰的演奏，請房主在成員表裡選擇。")
+            : Pick("用自己的乐谱。设好乐谱按钮与停止键。", "用自己的樂譜。設好樂譜按鈕與停止鍵。");
 
         // 阶段（RefreshStatusView）。本轮结束或没有本轮时显示就绪情况。
         string phase;
@@ -136,7 +137,7 @@ public static class RoomFlow
             {
                 "committed" or "performing" when wrapUp is { } wrap => wrap.Text,
                 "preparing" => Pick("正在准备", "正在準備"),
-                "committed" or "performing" when joiner => Pick("等待组内加入", "等待組內加入"),
+                "committed" or "performing" when joiner => Pick("等待加入演奏", "等待加入演奏"),
                 "committed" when receipt is not null => receipt.Status switch
                 {
                     "executed" => Pick("本机操作已执行", "本機操作已執行"),
@@ -174,7 +175,7 @@ public static class RoomFlow
                 : round!.Phase == "interrupted"
                     ? host ? Pick("请选择全员停止或继续", "請選擇全員停止或繼續") : Pick("等待房主决定停止或继续", "等待房主決定停止或繼續")
                     : joiner
-                        ? Pick("按列表顺序加入本组演奏", "按列表順序加入本組演奏")
+                        ? Pick("请在游戏里按列表的先后加入", "請在遊戲裡按列表的先後加入")
                         : data.Simulation ? Pick("正在模拟，结果见执行记录", "正在模擬，結果見執行紀錄")
                             : Pick("请保持游戏在前台", "請保持遊戲在前景");
         }
@@ -317,6 +318,40 @@ public static class RoomFlow
 
     public static string InstrumentText(string instrument) => instrument.Length == 0 ? Pick("未指定", "未指定") : instrument;
 
+    /// <summary>
+    /// 本机指定的乐器需要自己留意时的提示，不需要时为空：包里没有；或 CLI 工具没在用、不会自动换。没有 CLI 工具只是不自动换乐器，就绪与演奏照常。
+    /// 没有指定乐器时使用手上的乐器，不提示。
+    /// </summary>
+    public static string InstrumentNotice(RoomsPageData data)
+    {
+        if (data.Room is not { Mode: "ensemble" } || data.Simulation || data.Self is not { Instrument: { Length: > 0 } instrument } self) return string.Empty;
+        var connected = data.Connector == Backend.ConnectorState.Connected;
+        if (RoomInstruments.Missing(data.OwnedInstruments?.GetValueOrDefault(self.Id), instrument))
+            return !connected
+                ? Pick($"你包里没有指定的「{instrument}」，合奏时会用你手上的乐器。", $"你包裡沒有指定的「{instrument}」，合奏時會用你手上的樂器。")
+                : self.IsHost
+                    ? Pick($"你包里没有指定的「{instrument}」，会无法开始：请把自己的乐器改成你有的，或改为“未指定”用手上的乐器。",
+                        $"你包裡沒有指定的「{instrument}」，會無法開始：請把自己的樂器改成你有的，或改為「未指定」用手上的樂器。")
+                    : Pick($"你包里没有指定的「{instrument}」，会无法就绪：请房主改成你有的，或改为“未指定”用手上的乐器。",
+                        $"你包裡沒有指定的「{instrument}」，會無法就緒：請房主改成你有的，或改為「未指定」用手上的樂器。");
+        return data.Connector is Backend.ConnectorState.Disabled or Backend.ConnectorState.Expired or Backend.ConnectorState.Unavailable or Backend.ConnectorState.GameNotRunning
+            ? Pick($"你的乐器指定为「{instrument}」。CLI 工具没在用，不会自动换，请在游戏里手动换上；不换也能合奏，会用你手上的乐器。",
+                $"你的樂器指定為「{instrument}」。CLI 工具沒在用，不會自動換，請在遊戲裡手動換上；不換也能合奏，會用你手上的樂器。")
+            : string.Empty;
+    }
+
+    /// <summary>房主看到的提示：参与的成员里，已知包里没有指定乐器的人；没有时为空。</summary>
+    public static string MissingInstrumentNotice(RoomsPageData data)
+    {
+        if (!data.IsHost || data.Room is not { Mode: "ensemble" } room) return string.Empty;
+        var missing = room.Members.Where(member => member.Selected && member.Id != data.SelfId &&
+            RoomInstruments.Missing(data.OwnedInstruments?.GetValueOrDefault(member.Id), member.Instrument)).ToList();
+        if (missing.Count == 0) return string.Empty;
+        var names = string.Join("、", missing.Select(member => $"{member.Nickname}（{member.Instrument}）"));
+        return Pick($"包里没有指定乐器的成员：{names}。请改成没有“无”标签的乐器，或改为“未指定”用手上的乐器。",
+            $"包裡沒有指定樂器的成員：{names}。請改成沒有「無」標籤的樂器，或改為「未指定」用手上的樂器。");
+    }
+
     private static string CycleWaitingText(string? status) => status switch
     {
         "too-late" => Pick("来不及自动停止，请房主手动全停", "來不及自動停止，請房主手動全停"),
@@ -334,16 +369,17 @@ public static class RoomFlow
         var reason = detail.Source switch
         {
             "tool-connection" or "tool-session-replaced" => Pick("工具连接中断", "工具連線中斷"),
-            "participant-not-ready" => Pick("按键或按钮尚未设置好", "按鍵或按鈕尚未設定好"),
+            "participant-not-ready" => Pick("本机准备没有完成", "本機準備沒有完成"),
             "input-failure" => Pick("操作失败或未能按时执行", "操作失敗或未能按時執行"),
             "not-ready" => Pick("取消就绪", "取消就緒"),
             "local-stop" => Pick("执行本机停止", "執行本機停止"),
             "prepare-timeout" or "prepare-too-late" => Pick("未能及时准备好", "未能及時準備好"),
             "host-cancel" => Pick("房主取消", "房主取消"),
             "member-left" => Pick("离开房间", "離開房間"),
+            "member-kicked" => Pick("被移出房间", "被移出房間"),
             "game-observation" => Pick("报告演奏中断", "回報演奏中斷"),
             _ => Pick("本轮已取消或中断", "本輪已取消或中斷")
         };
-        return who + Pick("：", "：") + reason + (Localization.CodeText.Readable(detail.Detail) is { } extra ? " · " + extra : string.Empty);
+        return who + Pick("：", "：") + reason + (Backend.RoomReadinessText.Detail(detail.Detail) is { } extra ? " · " + extra : string.Empty);
     }
 }

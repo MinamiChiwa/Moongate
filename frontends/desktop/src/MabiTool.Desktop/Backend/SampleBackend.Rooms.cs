@@ -64,6 +64,12 @@ public sealed partial class SampleBackend
         new("m5", "艾菈", 2, false, "", true, Selected: false)
     ];
 
+    // 芙蕾雅的清单读不到；北境旅人包里没有指定的小鼓。
+    private static readonly Dictionary<string, IReadOnlyList<string>> SampleOwned = new(StringComparer.Ordinal)
+    {
+        ["m1"] = ["魯特琴", "長笛"], ["m3"] = ["長笛"], ["m4"] = ["曼陀林", "魯特琴"], ["m5"] = ["2和弦天鵝絨鋼琴", "小提琴"]
+    };
+
     private string roomMode = "ensemble";
     private string roomLeader = LocalMemberId;
     private string? roundPhase;
@@ -137,7 +143,8 @@ public sealed partial class SampleBackend
             samplePreferences, ETagOf(samplePreferences), !operateGame, new(100, 50, 1600, 900, 144), BoundWindowLabel(), "F9", roomFeedback,
             InRoom && roundPhase is "preparing" or "committed" ? "prep-1" : null, SampleCaptureView().Nickname,
             ["魯特琴", "長笛", "小提琴", "曼陀林", "豎琴", "小鼓", "烏克麗麗"], InRoom ? fallbackInvitation : null, InRoom && invitationCopied,
-            InRoom && !RoomDisconnected ? roomTiming ??= SampleTiming() : null, operateGame, InRoom ? null : ExitReason, SampleCaptureView());
+            InRoom && !RoomDisconnected ? roomTiming ??= SampleTiming() : null, operateGame, InRoom ? null : ExitReason, SampleCaptureView(),
+            Connector: ConnectorView.State, OwnedInstruments: InRoom ? SampleOwned.Where(item => IsRoomOwner || item.Key == SelfId).ToDictionary() : null);
     }
 
     // 房间协议同样的 JSON：成员、总指挥、识别到的角色与本轮。
@@ -296,13 +303,42 @@ public sealed partial class SampleBackend
                 roundPhase = "performing";
                 break;
             case "rooms.roster" when index >= 0 && IsRoomOwner:
-                EditSampleMember(index, Part(1), Part(2));
+                if (Part(1) == "score")
+                {
+                    var members = GetRooms().Room!.Members;
+                    var member = members.First(item => item.Id == Part(0));
+                    var plan = RosterPlan.Choose(members, member, Part(2).Length == 0 ? null : Part(2)) ?? [];
+                    foreach (var item in plan) PlaceSampleMember(item);
+                    Done(RosterPlan.Describe(member, members.FirstOrDefault(item => item.Id == Part(2)), plan.Count));
+                }
+                else EditSampleMember(index, Part(1), Part(2));
                 break;
+            case "rooms.arrange" when IsRoomOwner:
+            {
+                var room = GetRooms().Room!;
+                var plan = RosterPlan.Arrange(Part(0), room.Members, room.LeaderId);
+                foreach (var item in plan) PlaceSampleMember(item);
+                Done(RosterPlan.Describe(Part(0), plan.Count, room.Members));
+                break;
+            }
             case "rooms.move" when index >= 0 && IsRoomOwner && int.TryParse(Part(1), out var group):
-                if (group != roomMembers[index].Group) EditSampleMember(index, "group", Part(1));
+                if (group != roomMembers[index].Group)
+                {
+                    var members = GetRooms().Room!.Members;
+                    var member = members.First(item => item.Id == Part(0));
+                    var leader = members.FirstOrDefault(item => item.Group == group && item.Initiator)?.Id ?? string.Empty;
+                    foreach (var item in RosterPlan.Choose(members, member, leader) ?? [new(member.Id, group, member.Initiator)]) PlaceSampleMember(item);
+                }
                 EditSampleMember(roomMembers.FindIndex(member => member.Id == Part(0)), "order", Part(2));
                 break;
         }
+    }
+
+    private void PlaceSampleMember(RosterPlacement placement)
+    {
+        int Index() => roomMembers.FindIndex(member => member.Id == placement.MemberId);
+        if (roomMembers[Index()].Group != placement.Group) EditSampleMember(Index(), "group", placement.Group.ToString(CultureInfo.InvariantCulture));
+        EditSampleMember(Index(), "role", placement.Initiator ? "initiator" : "joiner");
     }
 
     // 与房间服务相同：改组时若目标组已有乐谱使用者则改为参与者并排在末尾；设为乐谱使用者时同组原乐谱使用者改为参与者；

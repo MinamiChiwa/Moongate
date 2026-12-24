@@ -11,10 +11,12 @@ namespace MabiTool.Desktop.Backend;
 /// </summary>
 public static class RoomReadinessText
 {
-    /// <summary>原因码对应的短句；不需要说明的码返回空，其余交给共用映射。</summary>
+    /// <summary>原因码对应的短句；不需要说明的码返回空，其余交给共用映射。执行回执里已经是中文说明的内容原样显示。</summary>
     public static string? Reason(string? code) => code switch
     {
         null or "" or "unready" or "user-released" or "readiness-replaced" or "action-finished" => null,
+        // 执行回执的“已取消”自带的说明，与状态重复。
+        "本次操作已取消。" or "执行前已取消。" => null,
         "input.actionMappingUnavailable" => Pick("未设置开始或停止按键", "未設定開始或停止按鍵"),
         "input.bindingUnavailable" => Pick("尚未绑定游戏窗口", "尚未綁定遊戲視窗"),
         "input.bindingChanged" => Pick("游戏窗口已变化，请重新就绪", "遊戲視窗已變化，請重新就緒"),
@@ -39,8 +41,11 @@ public static class RoomReadinessText
         "session-cancelled" => Pick("本轮已取消", "本輪已取消"),
         "interrupted" or "cancelled" => Pick("准备被中断", "準備被中斷"),
         "preparation-failed" => Pick("准备没有完成", "準備沒有完成"),
-        _ => Localization.CodeText.Reason(code)
+        _ => Localization.CodeText.Readable(code)?.TrimEnd('。') ?? Localization.CodeText.Reason(code)
     };
+
+    /// <summary>取消或中断的具体原因；没有给出，或给出的码没有对应说明时为空。</summary>
+    public static string? Detail(string? code) => Reason(code) is { } text && text != Pick("未知原因", "未知原因") ? text : null;
 
     /// <summary>抓包识别的停止、故障或被拒原因（原工具 CaptureChannelWindow.Explain）；不是抓包相关的码返回空。</summary>
     public static string? CaptureReason(string? code) => code switch
@@ -68,7 +73,7 @@ public static class RoomReadinessText
     {
         "BAD_NICKNAME" => Pick("昵称需 1–20 字", "暱稱需 1–20 字"),
         "MEMBER_NOT_READY" => Pick("有选中的成员未就绪", "有選中的成員未就緒"),
-        "NO_ENSEMBLE_INITIATOR" => Pick("请指定并勾选至少一位乐谱使用者", "請指定並勾選至少一位樂譜使用者"),
+        "NO_ENSEMBLE_INITIATOR" => Pick("参与的成员里至少要有一位用自己的乐谱", "參與的成員裡至少要有一位用自己的樂譜"),
         "CANNOT_KICK_HOST" => Pick("房主退出请点「关闭房间」", "房主退出請點「關閉房間」"),
         "BAD_ENSEMBLE_GROUP" => Pick("组号应为 1–24", "組號應為 1–24"),
         "BAD_ENSEMBLE_ORDER" => Pick("顺序应为 1–24 且组内连续", "順序應為 1–24 且組內連續"),
@@ -85,7 +90,7 @@ public static class RoomReadinessText
         "ROOM_NOT_FOUND" or "SESSION_EXPIRED" => Pick("房间已失效，请重新创建或加入", "房間已失效，請重新建立或加入"),
         "ROOM_FULL" => Pick("房间已满", "房間已滿"),
         "RATE_LIMIT" => Pick("操作太快，请稍后再试", "操作太快，請稍後再試"),
-        "BAD_PARTICIPANTS" => Pick("成员有变化，请重新选择参与者", "成員有變化，請重新選擇參與者"),
+        "BAD_PARTICIPANTS" => Pick("成员有变化，请重新勾选参与的成员", "成員有變化，請重新勾選參與的成員"),
         "BAD_COUNTDOWN" => Pick("倒计时需 1–60 秒", "倒數需 1–60 秒"),
         "BAD_DURATION" => Pick("演奏时长需 0.001–86400 秒", "演奏時長需 0.001–86400 秒"),
         "BAD_STOP_RULE" => Pick("停止方式无效，请重新选择", "停止方式無效，請重新選擇"),
@@ -101,7 +106,7 @@ public static class RoomReadinessText
         var protocol = problem?.Details is { } details && details.TryGetValue("protocolCode", out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null;
         var code = problem?.Code ?? $"http.{status}";
-        if (code == "resource.notFound" && intent is "rooms.leader" or "rooms.kick" or "rooms.roster" or "rooms.move" or "rooms.character")
+        if (code == "resource.notFound" && intent is "rooms.leader" or "rooms.kick" or "rooms.roster" or "rooms.arrange" or "rooms.move" or "rooms.character")
             protocol ??= "MEMBER_NOT_FOUND";
         if (intent?.StartsWith("rooms.capture-", StringComparison.Ordinal) == true && CaptureReason(code) is { } capture) return capture;
         return Protocol(protocol) ?? Reason(code) ?? Pick("请求未完成", "請求未完成");

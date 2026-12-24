@@ -22,7 +22,10 @@ public sealed record RoomLocalStopResult(string LocalAction, string? StopActionI
 public sealed record RoomInvitation(string Code, string Endpoint, DateTimeOffset CreatedAt);
 public sealed record RoomLifecycleSnapshot(string State, string? Endpoint, string? Code, string? MemberId,
     bool IsOwner, string CloseStatus, int UnconfirmedRoomExits, System.Text.Json.JsonElement? Room,
-    RoomLocalPreparation? LocalPreparation = null, bool OperateGame = true, string? ExitReason = null);
+    RoomLocalPreparation? LocalPreparation = null, bool OperateGame = true, string? ExitReason = null,
+    IReadOnlyList<RoomMemberInstruments>? Instruments = null);
+/// <summary>一位成员包里的乐器名（游戏原文）。房主能看到各成员上报的，成员只看到自己的；读不到的成员没有这一项。</summary>
+public sealed record RoomMemberInstruments(string MemberId, IReadOnlyList<string> Names);
 public sealed record RoomLocalPreparation(string? Id, string State, string? GameSessionId, UInt64String? BindingRevision,
     UInt64String? PreferencesRevision, string? Mode, int TimingOffsetMs, bool Simulation, bool CanStart,
     bool CanStop, string? ActiveSessionId, OpenEnum<EffectStatus> EffectStatus, string? Reason, UInt64String Revision);

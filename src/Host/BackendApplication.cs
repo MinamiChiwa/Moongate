@@ -150,8 +150,9 @@ public static class BackendApplication
                 preferences: owner => sp.GetService<RoomPreferenceStore>()?.Read(owner) ?? RoomPreferences.Default,
                 authorized: owner => sp.GetRequiredService<LocalAuthService>().HasPermission(owner, ApiPermissions.RoomsCoordinate),
                 shortcutConflict: value => ShortcutService.Conflicts(value, sp.GetService<IGlobalShortcutSource>()), backendEpoch: info.InstanceId,
-                scoreReader: sp.GetService<MusicScoreReader>());
+                scoreReader: sp.GetService<MusicScoreReader>(), ownedInstruments: ct => sp.GetRequiredService<RoomOwnedInstruments>().ReadAsync(ct));
         });
+        builder.Services.AddSingleton<RoomOwnedInstruments>();
         AddBackground(sp => sp.GetRequiredService<RoomSessionManager>());
         // 游戏连接器（台服命令行）：状态与偏好写入、演奏控制端口、乐谱可演奏性。真实宿主（gameAutomation）才读取本机偏好与进程并常驻刷新。
         builder.Services.AddSingleton(sp => new GameConnectorSettingsStore(sp.GetService<SqliteStore>()));
