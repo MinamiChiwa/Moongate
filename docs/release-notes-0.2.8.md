@@ -7,7 +7,7 @@
 
 **下载**：Assets 中的 **`Moongate-v0.2.8-Windows-x64.zip`**（约 176 MB），完整解压后运行 `Moongate.exe`。其余文件供应用内更新与校验使用，无需下载。连不上 GitHub 时可以从国内下载源直接下载：[Moongate-v0.2.8-Windows-x64.zip](https://moongate-update-1508721710.cos.ap-shanghai.myqcloud.com/releases/v0.2.8/Moongate-v0.2.8-Windows-x64.zip)。
 
-**升级**：0.1.7 至 0.2.7 可在设置页“更新”中检查并安装，仅下载有变化的文件，从 0.2.7 更新约下载 6 MB；0.2.1 起在 GitHub 连不上时会自动改用国内源。0.1.6 及更早版本请下载正式包，关闭 Moongate 后以新包中的 `Moongate.exe`、`components`、`licenses` 替换原文件夹中的同名项目，保留 `userdata`。
+**升级**：0.1.7 至 0.2.7 可在设置页“更新”中检查并安装，仅下载有变化的文件，从 0.2.7 更新约下载 10 MB；0.2.1 起在 GitHub 连不上时会自动改用国内源。0.1.6 及更早版本请下载正式包，关闭 Moongate 后以新包中的 `Moongate.exe`、`components`、`licenses` 替换原文件夹中的同名项目，保留 `userdata`。
 <!-- release-header:end -->
 
 这一版重做了合奏的成员安排，修复合奏反复无法开始、精准寻色读不到色板位置、工具放得较深时应用内更新装不上的问题，并在打首领时显示你的输出贡献。
