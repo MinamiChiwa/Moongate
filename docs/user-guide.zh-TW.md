@@ -2,7 +2,7 @@
 
 [简体中文](user-guide.md) · [繁體中文](user-guide.zh-TW.md) · [返回首頁](../README.zh-TW.md)
 
-本說明對應 Moongate 0.2.7（測試版）。這一版的變化與已知問題見[更新說明](release-notes-0.2.7.zh-TW.md)。
+本說明對應 Moongate 0.2.8（測試版）。這一版的變化與已知問題見[更新說明](release-notes-0.2.8.zh-TW.md)。
 
 ## 1. 準備
 
@@ -14,7 +14,7 @@
 | 存放位置 | 你有寫入權限的一般資料夾，例如 `D:\Moongate`；不要放在 `C:\Program Files`、OneDrive 同步資料夾或網路磁碟 |
 | CLI 工具 | 角色、交易所、背包估價、生活的採集加工製作、樂譜庫遊戲內演奏與合奏換樂器需要；包內附帶，預設關閉，啟用方法見 [4.1](#41-cli-工具) |
 
-在 [GitHub Releases](https://github.com/MinamiChiwa/Moongate/releases) 的最新版本下方 Assets 裡下載排在最上面的 `Moongate-v0.2.7-Windows-x64.zip`（約 176 MB，解壓縮後約 444 MB），完整解壓縮後執行 `Moongate.exe`。同一發行裡的 `.sha256` 是校驗值，一般使用者不用下載。包內附帶 .NET 執行環境、染色引擎所需的 Python 環境、Tesseract 文字辨識與遊戲命令列工具，不需另外安裝。
+在 [GitHub Releases](https://github.com/MinamiChiwa/Moongate/releases) 的最新版本下方 Assets 裡下載排在最上面的 `Moongate-v0.2.8-Windows-x64.zip`（約 176 MB，解壓縮後約 444 MB），完整解壓縮後執行 `Moongate.exe`。同一發行裡的 `.sha256` 是校驗值，一般使用者不用下載。包內附帶 .NET 執行環境、染色引擎所需的 Python 環境、Tesseract 文字辨識與遊戲命令列工具，不需另外安裝。
 
 程式沒有程式碼簽章。第一次執行時 Windows 可能顯示「Windows 已保護您的電腦」，點「其他資訊」再點「仍要執行」。
 
@@ -300,6 +300,7 @@ CLI 工具是《瑪奇 Mobile》自帶的命令列工具，Moongate 透過它讀
 - 「畫面解析度無法對應」：遊戲用了低於螢幕的全螢幕解析度或解析度縮放。請改為視窗化，或把遊戲解析度設為與顯示器一致。
 - 「顯示縮放導致畫面尺寸不一致」：還原遊戲視窗後重新開始；仍出現時把 Moongate 與遊戲放在同一個顯示器上。
 - 「遊戲引擎已更新」：遊戲更新後，精準尋色要讀取的引擎內部資料位置變了，這一版 Moongate 無法確認新位置，精準尋色暫不可用，請改用截圖尋色，等待工具更新。只是引擎版本號變化、這些位置沒變時，Moongate 會自動確認並照常使用精準尋色，不會出現這則提示。
+- 「未能讀取色板位置」：讀取色板在畫面中的位置時沒有通過核對。請改用截圖尋色，或重新啟動遊戲後再試精準尋色；反覆出現時請在「診斷」頁匯出排查包回報，裡面記有是哪項核對沒有通過。
 - 「文字辨識讀不到路徑」：Moongate 資料夾的路徑裡有系統編碼不支援的字，把整個資料夾移到 `D:\Moongate` 這類純英文路徑。
 - 「缺少 Windows 媒體功能套件」：Windows N／KN 版本需要先在「設定 → 應用程式 → 選用功能 → 新增功能」中安裝「媒體功能套件」，重新開機後再開啟 Moongate。
 
