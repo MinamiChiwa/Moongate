@@ -220,10 +220,11 @@ public sealed partial class RoomSessionManager
         _ = await music.WarmAsync(title, ct);
         var result = await music.PrepareInstrumentAsync(proof, wanted, ct);
         if (result.ErrorCode is null) return;
+        entry.InstrumentsDueMs = 0;
         throw new OperationException(result.ErrorCode, result.ErrorCode switch
         {
-            "room.instrumentNotOwned" => "分配的乐器不在背包里",
-            "room.instrumentAmbiguous" => "分配的乐器名称有歧义，背包里有多件同名候选",
+            "room.instrumentNotOwned" => "包里没有指定的乐器：请房主在成员表里改成你有的，或改为“未指定”用手上的乐器",
+            "room.instrumentAmbiguous" => "背包里有多件符合的乐器，请先在游戏里换上其中一件",
             _ => "游戏没有换上分配的乐器"
         }, result.GameCode is null ? null : new Dictionary<string, JsonElement> { ["gameCode"] = JsonSerializer.SerializeToElement(result.GameCode) });
     }

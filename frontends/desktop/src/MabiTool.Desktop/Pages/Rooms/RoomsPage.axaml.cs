@@ -128,7 +128,7 @@ public sealed partial class RoomsPage : UserControl, MabiTool.Desktop.Infrastruc
             Item(Text(row.Selected ? "R.MenuDeselect" : "R.MenuSelect"), () => page.EditCell(row, "selected", row.Selected ? "false" : "true"), page.CanSelect),
             Item(Text("R.MenuConductor"), () => page.SetConductor(row), page.CanSelectConductor && row.Id != page.Data.Room?.LeaderId),
             Item(Text(row.Member.Initiator ? "R.MenuJoiner" : "R.MenuInitiator"),
-                () => page.EditCell(row, "role", row.Member.Initiator ? "joiner" : "initiator"), editable)
+                () => page.EditCell(row, row.Member.Initiator ? "role" : "takeover", row.Member.Initiator ? "joiner" : "initiator"), editable)
         };
         var characters = new MenuItem { Header = Text("R.MenuCharacter") };
         var choices = page.Characters.Select(character => (Control)Item(UiText.Pick($"{character.Nickname} · 区服 {character.RealmId}",

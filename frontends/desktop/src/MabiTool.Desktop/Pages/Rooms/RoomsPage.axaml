@@ -398,6 +398,14 @@
           <controls:Card x:Name="RosterPanel" CardId="roster" Title="{Binding RosterTitle}" Padding="16,12" IsVisible="{Binding InRoom}">
             <StackPanel Spacing="10">
               <TextBlock Classes="note" Text="{Binding RosterHint}" IsVisible="{Binding IsEnsemble}" />
+              <!-- 一键安排分组与身份：只对勾选参与的成员。 -->
+              <WrapPanel x:Name="ArrangeButtons" IsVisible="{Binding ShowArrange}">
+                <Button x:Name="ArrangeEachButton" Classes="chip" Margin="0,0,8,6" Content="{DynamicResource R.ArrangeEach}" ToolTip.Tip="{DynamicResource R.ArrangeEachTip}"
+                        Command="{Binding IntentCommand}" CommandParameter="rooms.arrange:each" IsEnabled="{Binding CanEditRoster}" />
+                <Button x:Name="ArrangeOneButton" Classes="chip" Margin="0,0,8,6" Content="{DynamicResource R.ArrangeOne}" ToolTip.Tip="{DynamicResource R.ArrangeOneTip}"
+                        Command="{Binding IntentCommand}" CommandParameter="rooms.arrange:one" IsEnabled="{Binding CanEditRoster}" />
+              </WrapPanel>
+              <TextBlock x:Name="InstrumentNoticeText" Classes="note unconfirmed" Text="{Binding InstrumentNotice}" IsVisible="{Binding HasInstrumentNotice}" />
               <!-- 成员表：行的先后代表分组与顺位，不提供排序、筛选与列顺序；可调列宽、多选与复制，行可拖动调整分组与顺序。 -->
               <!-- 合奏：组、顺序、乐器、合奏身份、参与、昵称、状态、加入状态。 -->
               <tables:DataTable x:Name="EnsembleRows" TableId="rooms.ensemble" ItemsSource="{Binding Rows}" IsVisible="{Binding IsEnsemble}"

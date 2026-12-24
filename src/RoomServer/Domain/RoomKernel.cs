@@ -32,7 +32,7 @@ internal sealed partial class RoomKernel : IDisposable
     {
         ["type"] = type, ["product"] = "MabiSync", ["protocolVersion"] = 1, ["serverEpoch"] = Epoch,
         ["features"] = new JsonObject { ["gameObservation"] = 1, ["ensembleRoster"] = 1, ["firstCycleStop"] = 1,
-            ["firstCycleTail"] = 1, ["rosterEditing"] = 1, ["roomClosure"] = 1, ["adaptiveTiming"] = 2, ["roundScoreDraft"] = 1 }
+            ["firstCycleTail"] = 1, ["rosterEditing"] = 1, ["memberInstruments"] = 1, ["roomClosure"] = 1, ["adaptiveTiming"] = 2, ["roundScoreDraft"] = 1 }
     };
     internal JsonObject Health()
     {
@@ -100,6 +100,7 @@ internal sealed partial class RoomKernel : IDisposable
         {
             if (message.Text("product") != "MabiSync" || message.Integer("protocolVersion") != 1) throw new RoomProtocolException("INCOMPATIBLE_CLIENT");
             connection.SupportsScoreDraft = message.Field("features").Integer("roundScoreDraft") == 1;
+            connection.SupportsMemberInstruments = message.Field("features").Integer("memberInstruments") == 1;
             connection.Accepted = true; Send(connection, Identity("hello-accepted")); return;
         }
         if (!connection.Accepted) throw new RoomProtocolException("INCOMPATIBLE_CLIENT");
@@ -148,6 +149,7 @@ internal sealed partial class RoomKernel : IDisposable
             case "configure-input": RequireIdle(room); member.Capabilities = Capabilities(message.Field("capabilities")); member.Ready = false; break;
             case "move-ensemble-member": case "set-ensemble-role": EditEnsemble(room, message); break;
             case "edit-ensemble-member": case "set-member-selection": EditMember(room, message); break;
+            case "report-instruments": ReportInstruments(room, member, message); break;
             case "kick-member":
                 if (message.Text("memberId") == room.HostId) throw new RoomProtocolException("CANNOT_KICK_HOST");
                 var kicked = FindMember(room, message.Text("memberId")); Interrupt(room, kicked, "member-kicked");
@@ -169,7 +171,8 @@ internal sealed partial class RoomKernel : IDisposable
             case "close-room": CloseRoom(room); return;
             default: throw new RoomProtocolException("BAD_MESSAGE");
         }
-        room.Touched = Now; Broadcast(room);
+        // 乐器清单只发给房主，不随房间状态发给全员。
+        if (type != "report-instruments") { room.Touched = Now; Broadcast(room); }
         if (message.Text("requestId") is { Length: <= 64 } request) Send(connection, new { type = "request-complete", requestId = request, serverEpoch = Epoch });
     }
 
@@ -211,6 +214,7 @@ internal sealed partial class RoomKernel : IDisposable
         connection.Room = room; connection.Member = member;
         if (old is not null && old != connection) { Interrupt(room, member, "tool-session-replaced"); old.Peer.Close(4001, "Session resumed elsewhere"); }
         room.Touched = Now; Send(connection, new { type = "session", code = room.Code, memberId = member.Id, token = member.Token, serverEpoch = Epoch }); Broadcast(room);
+        if (member.Id == room.HostId) foreach (var other in room.Members.Values) if (other.OwnedInstruments is not null) SendInstruments(room, other);
     }
     private void Detach(RoomConnection connection, bool remove = false)
     {

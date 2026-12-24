@@ -47,6 +47,8 @@ public sealed class TableChoice : Border
     private readonly ChoiceFace face;
     private List<object> items = [];
     private bool syncing;
+    // 当前值由哪个属性给出：按项（SelectedItem）还是按序号（SelectedIndex）。另一个只跟随，不反过来改写它。
+    private bool byItem;
     private bool pressed;
     private bool open;
     private TableChoicePopup? ownPopup;
@@ -103,7 +105,8 @@ public sealed class TableChoice : Border
     internal void Choose(int index)
     {
         if (index < 0 || index >= items.Count) return;
-        SelectedIndex = index;
+        if (byItem) SelectedItem = items[index];
+        else SelectedIndex = index;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -112,17 +115,23 @@ public sealed class TableChoice : Border
         if (change.Property == ItemsSourceProperty)
         {
             items = ItemsSource?.Cast<object>().ToList() ?? [];
-            // 选择可能先于可选项到达（绑定顺序）：已选的项在列表里时按项定位，否则按序号取项。
-            if (SelectedItem is not null && items.Contains(SelectedItem)) SyncIndex();
+            // 选择可能先于或晚于可选项到达（绑定顺序、行复用、各行可选项不同）：按项给出时只重新定位序号，
+            // 绝不按旧序号取一项写回，否则没有人操作也会提交修改；按序号给出时取对应的项来显示。
+            if (byItem || SelectedItem is not null && items.Contains(SelectedItem)) SyncIndex();
             else SyncItem();
             if (open) Popup.Refresh(this);
         }
         else if (change.Property == SelectedItemProperty)
         {
             face.InvalidateVisual();
+            if (!syncing) byItem = true;
             if (!syncing && SelectedItem is not null && items.Count > 0) SyncIndex();
         }
-        else if (change.Property == SelectedIndexProperty && !syncing) SyncItem();
+        else if (change.Property == SelectedIndexProperty && !syncing)
+        {
+            byItem = false;
+            SyncItem();
+        }
         else if (change.Property == IsEffectivelyEnabledProperty && !IsEffectivelyEnabled && open) Popup.Hide(this);
     }
 

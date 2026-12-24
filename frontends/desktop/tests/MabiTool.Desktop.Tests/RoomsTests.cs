@@ -204,6 +204,256 @@ public sealed class RoomsTests
         Assert.Null(RosterDrop.Resolve(groups, 0, 9));
     }
 
+    private static RoomMember Player(string id, int group, int order, bool initiator, bool selected = true) =>
+        new(id, id, id == "h", true, true, selected, group, order, initiator, string.Empty);
+
+    // 与房间服务相同的规则逐条应用：改组时目标组已有乐谱使用者则先变为参与者，设为乐谱使用者时替换同组原来的那位。
+    private static Dictionary<string, (int Group, bool Initiator)> Applied(IReadOnlyList<RoomMember> members, IEnumerable<RosterPlacement> plan)
+    {
+        var state = members.ToDictionary(member => member.Id, member => (member.Group, member.Initiator));
+        foreach (var item in plan)
+        {
+            if (item.Initiator)
+                foreach (var other in state.Where(pair => pair.Key != item.MemberId && pair.Value.Group == item.Group).ToList()) state[other.Key] = (item.Group, false);
+            state[item.MemberId] = (item.Group, item.Initiator);
+        }
+        return state;
+    }
+
+    [AvaloniaFact]
+    public void ArrangingAllMembersPutsEveryScoreUserInAnOwnGroupOrEveryoneInOne()
+    {
+        // 新房间：房主是乐谱使用者，加入的人都是第 1 组的参与者。
+        RoomMember[] fresh = [Player("h", 1, 1, true), Player("a", 1, 2, false), Player("b", 1, 3, false), Player("c", 1, 4, false, selected: false)];
+        var each = RosterPlan.EachOwnScore(fresh);
+        Assert.Equal([new("a", 2, true), new("b", 3, true)], each);
+        // 任意原来的安排（含同组换位、不参与的成员占着组）之后，参与的成员各占一组且都是乐谱使用者；再点一次不再改动。
+        RoomMember[][] cases =
+        [
+            fresh,
+            [Player("a", 1, 1, true), Player("b", 1, 2, false), Player("h", 2, 1, true), Player("c", 3, 1, true)],
+            [Player("c", 1, 1, true, selected: false), Player("h", 1, 2, false), Player("a", 5, 1, false), Player("b", 5, 2, false)]
+        ];
+        foreach (var members in cases)
+        {
+            var playing = members.Where(member => member.Selected).Select(member => member.Id).ToList();
+            var separate = Applied(members, RosterPlan.EachOwnScore(members));
+            Assert.All(playing, id => Assert.True(separate[id].Initiator));
+            Assert.Equal(playing.Count, playing.Select(id => separate[id].Group).Distinct().Count());
+            Assert.Empty(RosterPlan.EachOwnScore([.. members.Select(member => member with { Group = separate[member.Id].Group, Initiator = separate[member.Id].Initiator })]));
+
+            var together = Applied(members, RosterPlan.OneScore(members, "h"));
+            Assert.All(playing, id => Assert.Equal(1, together[id].Group));
+            Assert.Single(playing, id => together[id].Initiator);
+            Assert.Empty(RosterPlan.OneScore([.. members.Select(member => member with { Group = together[member.Id].Group, Initiator = together[member.Id].Initiator })], "h"));
+        }
+        // 只用一份乐谱：现在只有一位乐谱使用者时保持是他，几位都是时由总指挥担任。
+        Assert.True(Applied(fresh, RosterPlan.OneScore(fresh, "a"))["h"].Initiator);
+        Assert.True(Applied(cases[1], RosterPlan.OneScore(cases[1], "b")).Single(pair => pair.Value.Initiator).Key == "b");
+        Assert.Empty(RosterPlan.OneScore([Player("h", 1, 1, true, selected: false)], "h"));
+    }
+
+    [AvaloniaFact]
+    public void ChangingOneMembersRoleFindsAGroupWithoutReplacingAnyone()
+    {
+        RoomMember[] members = [Player("h", 1, 1, true), Player("a", 1, 2, false), Player("b", 3, 1, true)];
+        // 本组已有乐谱使用者：放到最小的空组。
+        Assert.Equal(new RosterPlacement("a", 2, true), RosterPlan.ChangeRole(members, members[1], true));
+        // 单独一组的人改为参与者：并入有乐谱使用者的组。
+        Assert.Equal(new RosterPlacement("b", 1, false), RosterPlan.ChangeRole(members, members[2], false));
+        // 组里还有别人时留在本组；本组没有乐谱使用者时直接担任。
+        Assert.Equal(new RosterPlacement("h", 1, false), RosterPlan.ChangeRole(members, members[0], false));
+        RoomMember[] vacant = [Player("h", 1, 1, false), Player("a", 1, 2, false)];
+        Assert.Equal(new RosterPlacement("a", 1, true), RosterPlan.ChangeRole(vacant, vacant[1], true));
+        // 没有别的组可加入时原地不动。
+        Assert.Equal(new RosterPlacement("h", 1, false), RosterPlan.ChangeRole([members[0]], members[0], false));
+    }
+
+    [AvaloniaFact]
+    public void InstrumentListComesFromTheItemCatalogWithRestyledOnesFolded()
+    {
+        CatalogInstrument[] catalog =
+        [
+            new("鋼琴", "1"), new("天鵝絨鋼琴", "1"), new("2和弦天鵝絨鋼琴", "2"), new("2和弦鋼琴", "2"), new("永恆支配鋼琴", "3"),
+            new("聖索拉長笛", "4"), new("長笛", "5"), new("聖瑪麗斯長笛", "4"), new("三和音豎琴", "6"), new("3和音配對音符豎琴", "6"), new("豎琴", "7"), new("費爾諾特豎琴", "7"),
+            new("이클립스 하프", "8"), new("[開發用]宇宙-毀滅者", "9"), new("暴風烏鴉琉特", "10"), new("緋紅之刃琉特", "10"), new("鋼琴", "1")
+        ];
+        var names = RoomInstruments.FromCatalog(catalog)!;
+        // 基础款与和弦款在前；同类型只换外观的并入基础款，没有基础款的特殊款逐件列出；未翻译与开发用的不列。
+        Assert.Equal(["鋼琴", "2和弦鋼琴"], names.Where(name => name.EndsWith("鋼琴", StringComparison.Ordinal) && name != "永恆支配鋼琴"));
+        Assert.Equal(["豎琴", "三和音豎琴"], names.Where(name => name.EndsWith("豎琴", StringComparison.Ordinal)));
+        Assert.True(names.ToList().IndexOf("長笛") < names.ToList().IndexOf("永恆支配鋼琴"));
+        Assert.Contains("聖索拉長笛", names); Assert.Contains("聖瑪麗斯長笛", names); Assert.Contains("暴風烏鴉琉特", names); Assert.Contains("緋紅之刃琉特", names);
+        Assert.DoesNotContain(names, name => name.Contains("하프", StringComparison.Ordinal) || name.Contains('['));
+        Assert.Equal(names.Count, names.Distinct().Count());
+        Assert.Null(RoomInstruments.FromCatalog([]));
+        Assert.Null(RoomInstruments.FromCatalog([new("[開發用]", "1")]));
+
+        // 没有名称目录时用内置列表；成员已指定的乐器始终在列表里。
+        var backend = new SampleBackend();
+        var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
+        try { Assert.Contains("魯特琴", ((RoomsPageModel)Page<RoomsPage>(window).DataContext!).Rows[0].Instruments); }
+        finally { window.Close(); }
+        Assert.Equal(RoomInstruments.Defaults.Count, RoomInstruments.Defaults.Distinct().Count());
+    }
+
+    [AvaloniaFact]
+    public void HostArrangesGroupsWithOneClickAndRoleChangesKeepTheOtherScoreUser()
+    {
+        var backend = new SampleBackend();
+        var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
+        try
+        {
+            var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
+            RosterRow Row(string id) => model.Rows.Single(row => row.Id == id);
+            model.EditCell(Row("m2"), "role", "initiator");
+            LayoutProbe.Settle();
+            Assert.Equal((3, true), (Row("m2").Member.Group, Row("m2").Member.Initiator));
+            Assert.True(Row("m1").Member.Initiator);
+            Assert.Equal("已将 芙蕾雅 设为乐谱使用者，单独放到第 3 组。", model.FeedbackText);
+
+            Click(window, Named<Button>(window, "ArrangeEachButton"));
+            LayoutProbe.Settle();
+            Assert.Equal(("rooms.arrange", "each"), backend.UiIntents[^1]);
+            // 艾菈没有勾选参与，不安排。
+            var playing = model.Rows.Where(row => row.Selected).ToList();
+            Assert.Equal([1, 2, 3, 4], playing.Select(row => row.Member.Group));
+            Assert.All(playing, row => Assert.True(row.Member.Initiator));
+            Assert.StartsWith("已安排好：每人单独一组", model.FeedbackText);
+
+            Click(window, Named<Button>(window, "ArrangeOneButton"));
+            LayoutProbe.Settle();
+            playing = model.Rows.Where(row => row.Selected).ToList();
+            Assert.All(playing, row => Assert.Equal(1, row.Member.Group));
+            Assert.Equal("m1", Assert.Single(playing, row => row.Member.Initiator).Id);
+            // 行菜单的替换：留在本组，原来的乐谱使用者改为参与者。
+            model.EditCell(Row("m4"), "takeover", "initiator");
+            LayoutProbe.Settle();
+            Assert.Equal("m4", Assert.Single(model.Rows, row => row.Member.Group == 1 && row.Member.Initiator).Id);
+            Assert.Empty(LayoutProbe.FindTextOverflow(window));
+        }
+        finally { window.Close(); }
+
+        // 成员看不到安排按钮。
+        var member = LayoutProbe.Open(new SampleBackend { IsRoomOwner = false }, 1280, 860, "rooms");
+        try { Assert.False(Named<WrapPanel>(member, "ArrangeButtons").IsVisible); }
+        finally { member.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void AssignedInstrumentTellsWhenItWillNotBeSwitchedAutomatically()
+    {
+        UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
+        var room = ParseSample() with { Round = null };
+        RoomsPageData View(ConnectorState state, string self = "h", bool simulation = false, params string[]? owned) => Data(room, self) with
+        {
+            Connector = state, Simulation = simulation,
+            OwnedInstruments = owned is null ? null : new Dictionary<string, IReadOnlyList<string>> { [self] = owned }
+        };
+        string Notice(ConnectorState state, string self = "h", bool simulation = false) => RoomFlow.InstrumentNotice(View(state, self, simulation, null));
+        // 没有 CLI 工具只是不自动换乐器，提示写明照样能合奏。
+        foreach (var off in new[] { ConnectorState.Disabled, ConnectorState.Unavailable, ConnectorState.GameNotRunning, ConnectorState.Expired })
+            Assert.Equal("你的乐器指定为「魯特琴」。CLI 工具没在用，不会自动换，请在游戏里手动换上；不换也能合奏，会用你手上的乐器。", Notice(off));
+        // 包里没有：连接了 CLI 工具时换不上、无法开始；没有 CLI 工具时用手上的。
+        Assert.StartsWith("你包里没有指定的「魯特琴」，会无法开始", RoomFlow.InstrumentNotice(View(ConnectorState.Connected, owned: ["長笛"])));
+        Assert.Equal("你包里没有指定的「魯特琴」，合奏时会用你手上的乐器。", RoomFlow.InstrumentNotice(View(ConnectorState.Disabled, owned: ["長笛"])));
+        Assert.Empty(RoomFlow.InstrumentNotice(View(ConnectorState.Connected, owned: ["天鵝絨魯特琴"])));
+        // 已连接会自动换；没有指定乐器时用手上的，不提示；只模拟时不提示。
+        Assert.Empty(Notice(ConnectorState.Connected));
+        Assert.Empty(Notice(ConnectorState.Disabled, "a"));
+        Assert.Empty(Notice(ConnectorState.Disabled, simulation: true));
+    }
+
+    [AvaloniaFact]
+    public void TableChoiceNeverWritesBackWhenItsOptionsChange()
+    {
+        var choice = new TableChoice { ItemsSource = new[] { "甲", "乙", "丙" }, SelectedItem = "乙" };
+        choice.ItemsSource = new[] { "甲", "乙（没有）", "丙" };
+        Assert.Equal(("乙", -1), (choice.SelectedItem, choice.SelectedIndex));
+        choice.SelectedItem = "乙（没有）";
+        Assert.Equal(1, choice.SelectedIndex);
+        choice.ItemsSource = new[] { "丙", "甲" };
+        Assert.Equal("乙（没有）", choice.SelectedItem);
+        choice.ItemsSource = new[] { "丙", "乙（没有）" };
+        Assert.Equal(1, choice.SelectedIndex);
+        choice.Choose(0);
+        Assert.Equal(("丙", 0), (choice.SelectedItem, choice.SelectedIndex));
+        // 按序号给出的（身份一列）：换可选项（切换语言）后显示同一序号的新文字。
+        var indexed = new TableChoice { ItemsSource = new[] { "参与者", "乐谱使用者" }, SelectedIndex = 1 };
+        indexed.ItemsSource = new[] { "參與者", "樂譜使用者" };
+        Assert.Equal((1, "樂譜使用者"), (indexed.SelectedIndex, indexed.Text));
+        indexed.Choose(0);
+        Assert.Equal((0, "參與者"), (indexed.SelectedIndex, indexed.Text));
+    }
+
+    [AvaloniaFact]
+    public void HostSeesWhichInstrumentsEachMemberHas()
+    {
+        UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
+        // 有的在前，没有的加标注；只换外观的款式算有；不知道对方有什么时不标注。
+        Assert.Equal(["未指定", "2和弦天鵝絨鋼琴", "2和弦鋼琴", "3和弦鋼琴（没有）", "豎琴（没有）"], RoomInstruments.Choices(["2和弦天鵝絨鋼琴"], ["3和弦鋼琴", "2和弦鋼琴", "豎琴", ""]));
+        Assert.Equal(["未指定", "鋼琴", "豎琴"], RoomInstruments.Choices(null, ["鋼琴", "豎琴", "鋼琴"]));
+        Assert.Equal(["未指定", "鋼琴（没有）"], RoomInstruments.Choices([], ["鋼琴"]));
+        Assert.False(RoomInstruments.Missing(null, "鋼琴")); Assert.False(RoomInstruments.Missing(["天鵝絨鋼琴", "黃金鋼琴"], "鋼琴")); Assert.False(RoomInstruments.Missing([], ""));
+
+        var backend = new SampleBackend();
+        var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
+        try
+        {
+            var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
+            RosterRow Row(string id) => model.Rows.Single(row => row.Id == id);
+            Assert.Empty(backend.UiIntents);
+            Assert.Equal("小鼓（没有）", Row("m4").Instrument);
+            Assert.Equal("豎琴", Row("m2").Instrument);
+            Assert.DoesNotContain(Row("m2").Instruments, name => name.EndsWith("（没有）", StringComparison.Ordinal));
+            Assert.Contains("包里没有指定乐器的成员：北境旅人（小鼓）。", model.InstrumentNotice);
+            Assert.Empty(LayoutProbe.FindTextOverflow(window));
+            // 选对方有的：提示消失；选标注“没有”的：提交的是乐器名本身。
+            Row("m4").Instrument = "曼陀林";
+            LayoutProbe.Settle();
+            Assert.Equal(("曼陀林", "曼陀林"), (Row("m4").Member.Instrument, Row("m4").Instrument));
+            Assert.DoesNotContain("北境旅人", model.InstrumentNotice);
+            Row("m4").Instrument = "長笛（没有）";
+            LayoutProbe.Settle();
+            Assert.Equal(("長笛", "長笛（没有）"), (Row("m4").Member.Instrument, Row("m4").Instrument));
+            // 同样的内容刷新时沿用原来的列表，打开中的下拉不会关闭。
+            var list = Row("m4").Instruments;
+            var intents = backend.UiIntents.Count;
+            backend.RoundPhase = null;
+            LayoutProbe.Settle();
+            Assert.Same(list, Row("m4").Instruments);
+            // 各行的可选项不同；改组让行换位、可选项更新时都不会自己提交修改。
+            model.EditCell(Row("m4"), "group", "1");
+            LayoutProbe.Settle();
+            model.EditCell(Row("m4"), "group", "5");
+            LayoutProbe.Settle();
+            Assert.Equal(intents + 2, backend.UiIntents.Count);
+            Assert.Equal(["魯特琴", "豎琴", "長笛", "未指定", "長笛（没有）"], model.Rows.Select(row => row.Instrument));
+        }
+        finally { window.Close(); }
+        // 成员只知道自己的，看不到别人缺什么。
+        Assert.Empty(RoomFlow.MissingInstrumentNotice(new SampleBackend { IsRoomOwner = false }.GetRooms()));
+    }
+
+    [AvaloniaFact]
+    public void CancelledRoundsAndReceiptsShowTheActualReason()
+    {
+        UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
+        // 执行回执里的中文说明原样显示；“已取消”的说明与状态重复，不再重复写成“未知原因”。
+        Assert.Null(RoomReadinessText.Reason("本次操作已取消。"));
+        Assert.Equal("游戏拒绝了操作", RoomReadinessText.Reason("游戏拒绝了操作。"));
+        Assert.Equal("未知原因", RoomReadinessText.Reason("room.somethingNew"));
+        Assert.Null(RoomReadinessText.Detail("room.somethingNew"));
+        var room = ParseSample();
+        string Status(string source, string? detail) => RoomFlow.Describe(Data(room with
+        {
+            Round = room.Round! with { Phase = "cancelled", Receipts = [], Interruption = new("a", null, source, detail) }
+        }), "ensemble", RoomLocalSettings.Effective(RoomPreferences.Default)).MusicStatus;
+        Assert.Contains("本轮已取消：成員甲：本机准备没有完成 · 与房间的校时未完成。", Status("participant-not-ready", "room.clockQualityInsufficient"));
+        Assert.Contains("本轮已取消：成員甲：本机准备没有完成。", Status("participant-not-ready", "room.somethingNew"));
+        Assert.Contains("本轮已取消：成員甲：取消就绪。", Status("not-ready", null));
+    }
+
     [AvaloniaFact]
     public void PickedPointBecomesClientCoordinates()
     {
@@ -225,8 +475,8 @@ public sealed class RoomsTests
         Assert.Equal("该操作由房主执行", RoomReadinessText.Failure(Problem("permission.denied"), 403));
         Assert.Equal("未知原因", RoomReadinessText.Failure(Problem("room.somethingNew"), 409));
         // 就绪前自动换乐器失败：分配的乐器不在背包里、名称有歧义。
-        Assert.Equal("分配的乐器不在背包里", RoomReadinessText.Failure(Problem("room.instrumentNotOwned"), 409));
-        Assert.Equal("分配的乐器名称有歧义", RoomReadinessText.Failure(Problem("room.instrumentAmbiguous"), 409));
+        Assert.StartsWith("包里没有指定的乐器", RoomReadinessText.Failure(Problem("room.instrumentNotOwned"), 409));
+        Assert.Equal("背包里有多件符合的乐器，请先在游戏里换上其中一件", RoomReadinessText.Failure(Problem("room.instrumentAmbiguous"), 409));
         Assert.Equal("后端内部出错", RoomReadinessText.Failure(null, 502));
 
         // 指定总指挥与移出成员。

@@ -252,6 +252,12 @@ public sealed class LiveBackendTests
             await Until(() => backend.GetRooms().Self?.Group == 2 || Notice().Contains("请求未完成"), "移到第 2 组");
             Assert.Equal(2, backend.GetRooms().Self!.Group);
             Assert.DoesNotContain("请求未完成", Notice());
+            // 一键安排：同一条请求带组号与身份，房间服务照此落位；已经是这样时不再改动。
+            await backend.SendIntentAsync("rooms.arrange", "each", token);
+            await Until(() => backend.GetRooms().Self is { Group: 1, Initiator: true } || Notice().Contains("请求未完成"), "安排到第 1 组");
+            Assert.StartsWith("已安排好", backend.GetRooms().Feedback!.Text);
+            await backend.SendIntentAsync("rooms.arrange", "one", token);
+            Assert.StartsWith("现在已经是这样安排的", backend.GetRooms().Feedback!.Text);
 
             // 染色草稿：区域卡的改动写入草稿并读回；当前草稿存为命名方案，再载入与删除。
             var color = backend.GetColor();

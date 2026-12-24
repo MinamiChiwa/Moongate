@@ -317,6 +317,40 @@ public static class RoomFlow
 
     public static string InstrumentText(string instrument) => instrument.Length == 0 ? Pick("未指定", "未指定") : instrument;
 
+    /// <summary>
+    /// 本机指定的乐器需要自己留意时的提示，不需要时为空：包里没有；或 CLI 工具没在用、不会自动换。没有 CLI 工具只是不自动换乐器，就绪与演奏照常。
+    /// 没有指定乐器时使用手上的乐器，不提示。
+    /// </summary>
+    public static string InstrumentNotice(RoomsPageData data)
+    {
+        if (data.Room is not { Mode: "ensemble" } || data.Simulation || data.Self is not { Instrument: { Length: > 0 } instrument } self) return string.Empty;
+        var connected = data.Connector == Backend.ConnectorState.Connected;
+        if (RoomInstruments.Missing(data.OwnedInstruments?.GetValueOrDefault(self.Id), instrument))
+            return !connected
+                ? Pick($"你包里没有指定的「{instrument}」，合奏时会用你手上的乐器。", $"你包裡沒有指定的「{instrument}」，合奏時會用你手上的樂器。")
+                : self.IsHost
+                    ? Pick($"你包里没有指定的「{instrument}」，会无法开始：请把自己的乐器改成你有的，或改为“未指定”用手上的乐器。",
+                        $"你包裡沒有指定的「{instrument}」，會無法開始：請把自己的樂器改成你有的，或改為「未指定」用手上的樂器。")
+                    : Pick($"你包里没有指定的「{instrument}」，会无法就绪：请房主改成你有的，或改为“未指定”用手上的乐器。",
+                        $"你包裡沒有指定的「{instrument}」，會無法就緒：請房主改成你有的，或改為「未指定」用手上的樂器。");
+        return data.Connector is Backend.ConnectorState.Disabled or Backend.ConnectorState.Expired or Backend.ConnectorState.Unavailable or Backend.ConnectorState.GameNotRunning
+            ? Pick($"你的乐器指定为「{instrument}」。CLI 工具没在用，不会自动换，请在游戏里手动换上；不换也能合奏，会用你手上的乐器。",
+                $"你的樂器指定為「{instrument}」。CLI 工具沒在用，不會自動換，請在遊戲裡手動換上；不換也能合奏，會用你手上的樂器。")
+            : string.Empty;
+    }
+
+    /// <summary>房主看到的提示：参与的成员里，已知包里没有指定乐器的人；没有时为空。</summary>
+    public static string MissingInstrumentNotice(RoomsPageData data)
+    {
+        if (!data.IsHost || data.Room is not { Mode: "ensemble" } room) return string.Empty;
+        var missing = room.Members.Where(member => member.Selected && member.Id != data.SelfId &&
+            RoomInstruments.Missing(data.OwnedInstruments?.GetValueOrDefault(member.Id), member.Instrument)).ToList();
+        if (missing.Count == 0) return string.Empty;
+        var names = string.Join("、", missing.Select(member => $"{member.Nickname}（{member.Instrument}）"));
+        return Pick($"包里没有指定乐器的成员：{names}。请换成没标“没有”的乐器，或改为“未指定”用手上的乐器。",
+            $"包裡沒有指定樂器的成員：{names}。請換成沒標「沒有」的樂器，或改為「未指定」用手上的樂器。");
+    }
+
     private static string CycleWaitingText(string? status) => status switch
     {
         "too-late" => Pick("来不及自动停止，请房主手动全停", "來不及自動停止，請房主手動全停"),
@@ -334,16 +368,17 @@ public static class RoomFlow
         var reason = detail.Source switch
         {
             "tool-connection" or "tool-session-replaced" => Pick("工具连接中断", "工具連線中斷"),
-            "participant-not-ready" => Pick("按键或按钮尚未设置好", "按鍵或按鈕尚未設定好"),
+            "participant-not-ready" => Pick("本机准备没有完成", "本機準備沒有完成"),
             "input-failure" => Pick("操作失败或未能按时执行", "操作失敗或未能按時執行"),
             "not-ready" => Pick("取消就绪", "取消就緒"),
             "local-stop" => Pick("执行本机停止", "執行本機停止"),
             "prepare-timeout" or "prepare-too-late" => Pick("未能及时准备好", "未能及時準備好"),
             "host-cancel" => Pick("房主取消", "房主取消"),
             "member-left" => Pick("离开房间", "離開房間"),
+            "member-kicked" => Pick("被移出房间", "被移出房間"),
             "game-observation" => Pick("报告演奏中断", "回報演奏中斷"),
             _ => Pick("本轮已取消或中断", "本輪已取消或中斷")
         };
-        return who + Pick("：", "：") + reason + (Localization.CodeText.Readable(detail.Detail) is { } extra ? " · " + extra : string.Empty);
+        return who + Pick("：", "：") + reason + (Backend.RoomReadinessText.Detail(detail.Detail) is { } extra ? " · " + extra : string.Empty);
     }
 }

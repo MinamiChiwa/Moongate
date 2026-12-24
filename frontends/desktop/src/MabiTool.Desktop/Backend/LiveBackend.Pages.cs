@@ -29,7 +29,8 @@ public sealed partial class LiveBackend
         InventoryResourcesView? InventoryResources = null, GameMusicLibrarySync? MusicSync = null,
         IReadOnlyList<MusicFolder>? Folders = null, UInt64String? ListsRevision = null, string? OwnedScopeKey = null,
         MusicOwnedSync? OwnedSync = null, IReadOnlyDictionary<string, string>? ScoreTitles = null, int ScoreCount = 0,
-        IReadOnlyList<string>? OwnedInstruments = null, string? OwnedInstrumentsNote = null);
+        IReadOnlyList<string>? OwnedInstruments = null, string? OwnedInstrumentsNote = null,
+        IReadOnlyList<string>? CatalogInstruments = null, string? CatalogInstrumentsStamp = null);
 
     /// <summary>所选账号的透视表；账号修订与名称目录修订都不变时沿用同一份行对象，表格不必重排。名称目录变化（自动提取完成）时重读，名称随之更新。</summary>
     private sealed record InventoryPivotCache(string AccountId, string Revision, string CatalogRevision, IReadOnlyList<InventoryCharacter> Characters,
@@ -668,6 +669,9 @@ public sealed partial class LiveBackend
         // 乐器选项：当前角色背包里的乐器（抓包）；读取失败沿用上次结果。
         var (ownedInstruments, ownedInstrumentsNote) = readMusic ? await ReadOwnedInstrumentsAsync(api, token) ?? (previous.OwnedInstruments, previous.OwnedInstrumentsNote)
             : (previous.OwnedInstruments, previous.OwnedInstrumentsNote);
+        // 合奏指定乐器的列表：名称目录里的全部乐器，目录修订不变或读取失败时沿用上次结果。
+        var (catalogInstruments, catalogInstrumentsStamp) = (readMusic ? await ReadCatalogInstrumentsAsync(api, previous.CatalogInstrumentsStamp, token) : null)
+            ?? (previous.CatalogInstruments, previous.CatalogInstrumentsStamp);
         var next = new PageState(library, playlists, scores,
             readMusic ? (await Try(() => api.GetMusicInstrumentsAsync(token)))?.Items ?? [] : previous.Instruments,
             readMusic ? (await Try(() => api.ListPerformanceSessionsAsync(token)))?.Items.FirstOrDefault(IsLive) : previous.Session,
@@ -681,7 +685,8 @@ public sealed partial class LiveBackend
                 await Try(() => api.GetCombatCapabilitiesAsync(token))),
             null, await Try(() => api.GetUpdatePolicyAsync(token)), MusicSync: musicSync,
             Folders: folders, ListsRevision: listsRevision, OwnedScopeKey: ownedScopeKey, OwnedSync: ownedSync, ScoreTitles: titles, ScoreCount: scoreCount,
-            OwnedInstruments: ownedInstruments, OwnedInstrumentsNote: ownedInstrumentsNote);
+            OwnedInstruments: ownedInstruments, OwnedInstrumentsNote: ownedInstrumentsNote,
+            CatalogInstruments: catalogInstruments, CatalogInstrumentsStamp: catalogInstrumentsStamp);
         if (readInventory)
         {
             next = await ReadInventoryPivotAsync(api, next, token);
@@ -799,6 +804,28 @@ public sealed partial class LiveBackend
             if (cursor is not { Length: > 0 }) break;
         }
         return (names, names.Count == 0 ? Pick("背包里没有乐器", "背包裡沒有樂器") : null);
+    }
+
+    /// <summary>
+    /// 名称目录（工具从本机台服客户端读出，游戏更新后重读）里的乐器，整理成合奏的乐器列表；目录没有变化或读取失败时返回空，由调用方沿用上次结果。
+    /// </summary>
+    private async Task<(IReadOnlyList<string>? Names, string? Stamp)?> ReadCatalogInstrumentsAsync(MabiToolClient api, string? known, CancellationToken token)
+    {
+        if (await Try(() => api.GetInventoryCatalogAsync(token)) is not { } summary) return null;
+        var stamp = $"{summary.Revision.Value}|{summary.Id}";
+        if (stamp == known) return null;
+        var entries = new List<Pages.Rooms.CatalogInstrument>();
+        string? cursor = null;
+        do
+        {
+            // 乐器都在装备工具一类里；目录中途更新时游标失效，读取失败，下次刷新重来。
+            if (await Try(() => api.QueryInventoryCatalogAsync(new("EquipmentTool", null, 500, cursor), token)) is not { } page) return null;
+            entries.AddRange(page.Items.Where(item => item.IsInstrument == true)
+                .Select(item => new Pages.Rooms.CatalogInstrument(item.DisplayName, item.InstrumentTypeId?.ToString() ?? item.DisplayName)));
+            cursor = page.NextCursor;
+        }
+        while (cursor is { Length: > 0 });
+        return (Pages.Rooms.RoomInstruments.FromCatalog(entries), stamp);
     }
 
     /// <summary>把游戏提供的乐谱列表同步进乐谱库；被拒绝（模块未启用等）时按间隔再试，旧宿主没有该接口时不再尝试。</summary>

@@ -11,10 +11,12 @@ namespace MabiTool.Desktop.Backend;
 /// </summary>
 public static class RoomReadinessText
 {
-    /// <summary>原因码对应的短句；不需要说明的码返回空，其余交给共用映射。</summary>
+    /// <summary>原因码对应的短句；不需要说明的码返回空，其余交给共用映射。执行回执里已经是中文说明的内容原样显示。</summary>
     public static string? Reason(string? code) => code switch
     {
         null or "" or "unready" or "user-released" or "readiness-replaced" or "action-finished" => null,
+        // 执行回执的“已取消”自带的说明，与状态重复。
+        "本次操作已取消。" or "执行前已取消。" => null,
         "input.actionMappingUnavailable" => Pick("未设置开始或停止按键", "未設定開始或停止按鍵"),
         "input.bindingUnavailable" => Pick("尚未绑定游戏窗口", "尚未綁定遊戲視窗"),
         "input.bindingChanged" => Pick("游戏窗口已变化，请重新就绪", "遊戲視窗已變化，請重新就緒"),
@@ -39,8 +41,11 @@ public static class RoomReadinessText
         "session-cancelled" => Pick("本轮已取消", "本輪已取消"),
         "interrupted" or "cancelled" => Pick("准备被中断", "準備被中斷"),
         "preparation-failed" => Pick("准备没有完成", "準備沒有完成"),
-        _ => Localization.CodeText.Reason(code)
+        _ => Localization.CodeText.Readable(code)?.TrimEnd('。') ?? Localization.CodeText.Reason(code)
     };
+
+    /// <summary>取消或中断的具体原因；没有给出，或给出的码没有对应说明时为空。</summary>
+    public static string? Detail(string? code) => Reason(code) is { } text && text != Pick("未知原因", "未知原因") ? text : null;
 
     /// <summary>抓包识别的停止、故障或被拒原因（原工具 CaptureChannelWindow.Explain）；不是抓包相关的码返回空。</summary>
     public static string? CaptureReason(string? code) => code switch
@@ -101,7 +106,7 @@ public static class RoomReadinessText
         var protocol = problem?.Details is { } details && details.TryGetValue("protocolCode", out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null;
         var code = problem?.Code ?? $"http.{status}";
-        if (code == "resource.notFound" && intent is "rooms.leader" or "rooms.kick" or "rooms.roster" or "rooms.move" or "rooms.character")
+        if (code == "resource.notFound" && intent is "rooms.leader" or "rooms.kick" or "rooms.roster" or "rooms.arrange" or "rooms.move" or "rooms.character")
             protocol ??= "MEMBER_NOT_FOUND";
         if (intent?.StartsWith("rooms.capture-", StringComparison.Ordinal) == true && CaptureReason(code) is { } capture) return capture;
         return Protocol(protocol) ?? Reason(code) ?? Pick("请求未完成", "請求未完成");

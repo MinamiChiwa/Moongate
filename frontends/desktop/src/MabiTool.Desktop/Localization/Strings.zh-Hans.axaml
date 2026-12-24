@@ -446,6 +446,10 @@
   <sys:String x:Key="R.PickButtonTip">工具会暂时隐藏，点击游戏按钮来记录位置；右键或 Esc 取消。窗口尺寸或缩放改变后请重新记录。</sys:String>
   <sys:String x:Key="R.PickOverlay">点击要记录的游戏按钮 · 右键 / Esc 取消</sys:String>
   <sys:String x:Key="R.JoinerHint">参与者不触发 · 设置会保留，改为乐谱使用者后生效</sys:String>
+  <sys:String x:Key="R.ArrangeEach">每人各用乐谱</sys:String>
+  <sys:String x:Key="R.ArrangeEachTip">参与的成员每人单独一组，各自使用自己的乐谱同时开始</sys:String>
+  <sys:String x:Key="R.ArrangeOne">只用一份乐谱</sys:String>
+  <sys:String x:Key="R.ArrangeOneTip">参与的成员都在第 1 组，由一人使用乐谱，其余在游戏里加入</sys:String>
   <sys:String x:Key="R.ColGroup">组</sys:String>
   <sys:String x:Key="R.ColOrder">顺序</sys:String>
   <sys:String x:Key="R.ColInstrument">乐器</sys:String>

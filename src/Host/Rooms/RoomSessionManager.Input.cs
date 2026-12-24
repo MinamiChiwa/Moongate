@@ -86,7 +86,11 @@ public sealed partial class RoomSessionManager
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200), timeProvider);
             while (await timer.WaitForNextTickAsync(stoppingToken))
-                foreach (var pair in entries) RefreshLocal(pair.Value, pair.Key);
+                foreach (var pair in entries)
+                {
+                    RefreshLocal(pair.Value, pair.Key);
+                    RefreshInstruments(pair.Value, pair.Key, stoppingToken);
+                }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         finally { EmergencyStop(); }

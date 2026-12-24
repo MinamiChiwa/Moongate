@@ -136,6 +136,23 @@ public sealed class RoomLocalInputControllerTests
     }
 
     [Fact]
+    public void RoundCancelledBeforeStartLeavesThePreparationUsableForTheNextRound()
+    {
+        var f = new Fixture(); f.Arm();
+        // 房主免就绪，准备跨轮次保留：第一轮在开始前取消后，同一份准备直接用于第二轮。
+        var first = f.Action("start"); Assert.True(f.Input.Prepare(first).Ready); f.Input.Forget(first.Id);
+        var second = f.Action("start") with { SessionId = "second" };
+        var prepared = f.Input.Prepare(second); Assert.True(prepared.Ready, prepared.Error);
+        f.Input.Forget(second.Id);
+        // 重新就绪后同样可用；旧轮次的动作不会混进新一轮。
+        f.Arm(); var third = f.Action("start") with { SessionId = "third" };
+        prepared = f.Input.Prepare(third); Assert.True(prepared.Ready, prepared.Error);
+        Assert.Equal("room.planStale", f.Input.Prepare(f.Action("start") with { SessionId = "second" }).Error);
+        Assert.Equal("sent", f.Input.Execute(third, CancellationToken.None).Status);
+        Assert.Equal(["down:Space", "up:Space"], f.Device.Commands);
+    }
+
+    [Fact]
     public async Task ImmediateStopPreservesPreparedMusicAuthorityUntilStopDispatch()
     {
         var f = new Fixture(); using var scheduler = new ActionScheduler(f.Time, f.Clock, f.Input);

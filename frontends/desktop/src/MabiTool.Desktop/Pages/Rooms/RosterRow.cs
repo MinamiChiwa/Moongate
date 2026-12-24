@@ -108,14 +108,16 @@ public sealed class RosterRow : MabiTool.Desktop.Infrastructure.ObservableObject
         }
     }
 
-    /// <summary>乐器下拉：第一项“未指定”提交空字符串；改变即提交。</summary>
+    /// <summary>乐器下拉：第一项“未指定”提交空字符串，其余提交去掉“（没有）”标注的名称；改变即提交。</summary>
     public string Instrument
     {
-        get => Member.Instrument.Length == 0 ? Instruments[0] : Member.Instrument;
+        get => Member.Instrument.Length == 0 ? Instruments[0]
+            : Instruments.Contains(Member.Instrument + RoomInstruments.MissingMark) ? Member.Instrument + RoomInstruments.MissingMark : Member.Instrument;
         set
         {
             if (value is null) return;
-            var next = value == Instruments[0] ? string.Empty : value;
+            var mark = RoomInstruments.MissingMark;
+            var next = value == Instruments[0] ? string.Empty : value.EndsWith(mark, StringComparison.Ordinal) ? value[..^mark.Length] : value;
             if (next != Member.Instrument) edit(this, "instrument", next);
         }
     }

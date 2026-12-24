@@ -176,6 +176,42 @@ public sealed class RoomServerScoreDraftTests
         room.Send(room.Host, message); Assert.Equal("BAD_SCORE_DRAFT", room.LastCode(room.Host)); Assert.Null(room.State.ScoreDraft);
     }
 
+    [Fact]
+    public void MemberInstrumentsReachOnlyTheHostAndLeaveTheRoomStateAndReadinessAlone()
+    {
+        using var room = new Fixture(); room.Publish(); room.Map(room.Host); room.Map(room.Member); room.Ready(room.Member);
+        Assert.True(room.Member.Member!.Ready);
+        var states = room.MemberPeer.Messages.Count;
+        room.Send(room.Member, new { type = "report-instruments", names = new[] { "鋼琴", "2和弦天鵝絨鋼琴" }, requestId = "r1" });
+        var report = room.HostPeer.Messages.Last();
+        Assert.Equal(("member-instruments", room.Member.Member.Id), (report.Text("type"), report.Text("memberId")));
+        Assert.Equal(["鋼琴", "2和弦天鵝絨鋼琴"], report.Field("names").EnumerateArray().Select(item => item.GetString()!));
+        Assert.Equal("request-complete", Assert.Single(room.MemberPeer.Messages.Skip(states)).Text("type"));
+        Assert.True(room.Member.Member.Ready);
+        // 相同内容不重复转发；超出数量、过长或非文字的清单被拒绝，保留原来的。
+        var sent = room.HostPeer.Messages.Count;
+        room.Send(room.Member, new { type = "report-instruments", names = new[] { "鋼琴", "2和弦天鵝絨鋼琴" } });
+        foreach (var bad in new object[] { Enumerable.Repeat("鋼琴", 65).ToArray(), new[] { new string('琴', 41) }, new object[] { 1 }, "鋼琴" })
+        {
+            room.Send(room.Member, new { type = "report-instruments", names = bad });
+            Assert.Equal("BAD_INSTRUMENT", room.LastCode(room.Member));
+        }
+        Assert.Equal(sent, room.HostPeer.Messages.Count);
+        Assert.Equal(2, room.Member.Member.OwnedInstruments!.Length);
+        // 房主重新连接后补发；读不到时通知房主清除；旧版房主收不到这条消息。
+        var peer = new Peer(); var again = room.Kernel.Connect(peer)!;
+        room.Send(again, new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { roundScoreDraft = 1, memberInstruments = 1 } });
+        room.Send(again, new { type = "resume", code = room.State.Code, token = room.Host.Member!.Token });
+        Assert.Contains(peer.Messages, item => item.Text("type") == "member-instruments");
+        room.Send(room.Member, new { type = "report-instruments" });
+        Assert.True(peer.Messages.Last().Field("names").MissingOrNull());
+        var old = new Peer(); var legacy = room.Kernel.Connect(old)!;
+        room.Send(legacy, new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { roundScoreDraft = 1 } });
+        room.Send(legacy, new { type = "resume", code = again.Room!.Code, token = again.Member!.Token });
+        room.Send(room.Member, new { type = "report-instruments", names = new[] { "鋼琴" } });
+        Assert.DoesNotContain(old.Messages, item => item.Text("type") == "member-instruments");
+    }
+
     private sealed class Fixture : IDisposable
     {
         internal const string Hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -189,7 +225,7 @@ public sealed class RoomServerScoreDraftTests
         internal Fixture(bool memberSupportsDraft = true)
         {
             Kernel = new(new(), Time); Host = Kernel.Connect(HostPeer)!; Member = Kernel.Connect(MemberPeer)!;
-            Send(Host, new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { roundScoreDraft = 1 } });
+            Send(Host, new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { roundScoreDraft = 1, memberInstruments = 1 } });
             Send(Member, new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { roundScoreDraft = memberSupportsDraft ? 1 : 0 } });
             Send(Host, new { type = "create", nickname = "房主" }); Send(Member, new { type = "join", code = State.Code, nickname = "成员" });
         }
