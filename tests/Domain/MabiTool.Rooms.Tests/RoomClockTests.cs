@@ -49,6 +49,26 @@ public sealed class RoomClockTests
         Assert.Null(roomClock.Estimate);
     }
 
+    [Fact]
+    public void PreparationQualityFollowsTheLatestSampleRatherThanTheLowestLatencyOne()
+    {
+        var clock = new FakeClock(0);
+        var roomClock = new RoomClock(clock);
+        var quality = new RoomClockInputTimingQuality();
+        // 往返最短的样本最早到，之后每 0.5 秒一次、往返略长：连接正常，不能因为最好的样本旧了就拒绝开始。
+        for (var i = 0; i <= 16; i++)
+        {
+            clock.NowMs = i * 500;
+            var trip = i == 0 ? 10 : 24;
+            Assert.True(roomClock.AddSample(clock.NowMs - trip, clock.NowMs - trip / 2d, clock.NowMs - trip / 2d, clock.NowMs));
+            Assert.Null(quality.ValidateForPreparation("round", roomClock, 0));
+        }
+        Assert.Equal((8000d, 0d), (roomClock.Estimate!.AgeMs, roomClock.Estimate.LatestSampleAgeMs));
+        // 校时停了 3 秒以上才算中断。
+        clock.NowMs += 3001;
+        Assert.Equal("room.clockQualityInsufficient", quality.ValidateForPreparation("round", roomClock, 0));
+    }
+
     private sealed class FakeClock(double nowMs) : IMonotonicClock
     {
         public double NowMs { get; set; } = nowMs;

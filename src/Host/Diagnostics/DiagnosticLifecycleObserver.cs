@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using MabiTool.Contracts;
 using MabiTool.Host.Game;
 using MabiTool.Host.Rooms;
@@ -6,13 +8,14 @@ using MabiTool.ModuleSdk;
 
 namespace MabiTool.Host.Diagnostics;
 
-/// <summary>把游戏绑定变化与房间连接变化记为 info 生命周期事件，只记录固定状态码与数值。</summary>
-internal sealed class DiagnosticLifecycleObserver(DiagnosticTrace trace, GameControlContext controls, RoomSessionManager rooms,
+/// <summary>把游戏绑定变化、房间连接变化、合奏轮次与本机准备的变化记为 info 生命周期事件，只记录固定状态码与数值。</summary>
+internal sealed partial class DiagnosticLifecycleObserver(DiagnosticTrace trace, GameControlContext controls, RoomSessionManager rooms,
     TimeProvider? clock = null) : IHostedService
 {
     /// <summary>同一游戏会话内只有窗口位置、尺寸或 DPI 变化的修订，至多每 10 秒记一条，期间的修订并入下一条的 merged。</summary>
     internal static readonly TimeSpan GeometryInterval = TimeSpan.FromSeconds(10);
     private readonly Dictionary<string, string> roomStates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Round, string Preparation)> roomProgress = new(StringComparer.Ordinal);
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly object bindingGate = new();
     private GameWindowBinding? lastBinding;
@@ -78,6 +81,7 @@ internal sealed class DiagnosticLifecycleObserver(DiagnosticTrace trace, GameCon
     private void OnRoom(string owner)
     {
         var snapshot = rooms.Get(owner);
+        OnRoomProgress(owner, snapshot);
         lock (roomStates)
         {
             if (roomStates.TryGetValue(owner, out var previous) && previous == snapshot.State) return;
@@ -87,4 +91,42 @@ internal sealed class DiagnosticLifecycleObserver(DiagnosticTrace trace, GameCon
         }
         trace.Emit(DiagnosticEvents.RoomConnection, new DiagnosticFields().Value("state", snapshot.State).Flag("roomOwner", snapshot.IsOwner));
     }
+
+    // 房间内容每次变化都会通知；只在轮次阶段、取消或中断原因、本机准备状态变化时各记一条。
+    private void OnRoomProgress(string owner, RoomLifecycleSnapshot snapshot)
+    {
+        var round = Field(snapshot.Room, "performance");
+        var interruption = Field(round, "interruption");
+        var preparation = snapshot.LocalPreparation;
+        var roundKey = round is null ? string.Empty : string.Join('|', Text(round, "id"), Text(round, "phase"), Text(interruption, "source"), Text(interruption, "detail"));
+        var preparationKey = preparation is null ? string.Empty : preparation.State + "|" + preparation.Reason;
+        bool roundChanged, preparationChanged;
+        lock (roomProgress)
+        {
+            var previous = roomProgress.GetValueOrDefault(owner, (string.Empty, string.Empty));
+            roundChanged = roundKey.Length > 0 && roundKey != previous.Item1;
+            preparationChanged = preparationKey.Length > 0 && preparationKey != previous.Item2;
+            if (roomProgress.Count >= 64 && !roomProgress.ContainsKey(owner)) roomProgress.Remove(roomProgress.Keys.First());
+            roomProgress[owner] = (roundKey, preparationKey);
+        }
+        if (preparationChanged)
+            trace.Emit(DiagnosticEvents.RoomPreparation, new DiagnosticFields().Value("state", preparation!.State).Value("reason", Code(preparation.Reason))
+                .Flag("simulation", preparation.Simulation));
+        if (!roundChanged) return;
+        var fields = new DiagnosticFields().Value("phase", Code(Text(round, "phase"))).Value("mode", Code(Text(round, "mode"))).Value("stopRule", Code(Text(round, "stopRule")))
+            .Count("participants", Length(round, "participantIds")).Count("startExecutors", Length(round, "startParticipantIds"));
+        if (interruption is not null)
+            fields.Value("source", Code(Text(interruption, "source"))).Value("reason", Code(Text(interruption, "detail")))
+                .Flag("fromSelf", Text(interruption, "memberId") is { } member && member == snapshot.MemberId);
+        trace.Emit(DiagnosticEvents.RoomRound, fields);
+    }
+
+    private static JsonElement? Field(JsonElement? value, string name) => value is { ValueKind: JsonValueKind.Object } row &&
+        row.TryGetProperty(name, out var field) && field.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) ? field : null;
+    private static string? Text(JsonElement? value, string name) => Field(value, name) is { ValueKind: JsonValueKind.String } field ? field.GetString() : null;
+    private static int Length(JsonElement? value, string name) => Field(value, name) is { ValueKind: JsonValueKind.Array } field ? field.GetArrayLength() : 0;
+    // 房间内容来自其他成员：只记录形如原因码的短文本，其余不写入诊断。
+    private static string? Code(string? value) => value is { Length: > 0 and <= 64 } && CodePattern().IsMatch(value) ? value : null;
+    [GeneratedRegex("^[A-Za-z][A-Za-z0-9.-]*$")]
+    private static partial Regex CodePattern();
 }

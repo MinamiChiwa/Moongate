@@ -85,6 +85,12 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
             if (value is string rule && Status.CanEditHostSettings)
                 _ = SaveAsync(current => current with { MusicStopRule = new OpenEnum<MusicStopRule>(rule) }, false);
         });
+        ArrangeCommand = new RelayCommand(value =>
+        {
+            if (value is not string arrangement || !CanEditRoster) return;
+            RoomsPreference.SetArrangement(arrangement);
+            Send("rooms.arrange", arrangement);
+        });
         ResetOffsetCommand = new RelayCommand(_ => SetOffset(0));
         ReadyCommand = new RelayCommand(_ => _ = ReadyAsync());
         StartCommand = new RelayCommand(_ => _ = StartAsync());
@@ -123,6 +129,7 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
     public ICommand CancelRecordCommand { get; }
     public ICommand PickCommand { get; }
     public ICommand StopRuleCommand { get; }
+    public ICommand ArrangeCommand { get; }
     public ICommand ResetOffsetCommand { get; }
     public ICommand ReadyCommand { get; }
     public ICommand StartCommand { get; }
@@ -152,7 +159,7 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
     ];
 
     public string FlowHint => IsEmote ? Pick("各成员准备好动作后，由房主统一开始。", "各成員準備好動作後，由房主統一開始。")
-        : Pick("各组乐谱使用者使用自己的乐谱同步开始，组员依序在游戏中加入。", "各組樂譜使用者使用自己的樂譜同步開始，組員依序在遊戲中加入。");
+        : Pick("用自己乐谱的人同时开始，其他人在游戏里依次加入。", "用自己樂譜的人同時開始，其他人在遊戲裡依次加入。");
 
     /// <summary>房间服务让本机退出时的提示（原工具的“你已被房主移出房间。”与“房主已关闭房间，你已退出。”），重新建房或加入后消失。</summary>
     public bool RemovedByHost => !Data.InRoom && Data.ExitReason == "kicked";
@@ -511,11 +518,26 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
     public string RosterTitle => IsEnsemble
         ? Pick($"合奏成员 · {Rows.Count} 人 · 本轮 {Rows.Count(row => row.Selected)} 人", $"合奏成員 · {Rows.Count} 人 · 本輪 {Rows.Count(row => row.Selected)} 人")
         : Pick($"本轮成员 · {Rows.Count} 人 · 本轮 {Rows.Count(row => row.Selected)} 人", $"本輪成員 · {Rows.Count} 人 · 本輪 {Rows.Count(row => row.Selected)} 人");
-    public string RosterHint => !IsEnsemble ? string.Empty : Data.IsHost
-        ? Pick("房主可编辑分组、顺序、身份与乐器，也可拖动行调整分组。每组一位乐谱使用者，指定新成员会把原成员改为参与者。修改后请重新就绪。",
-            "房主可編輯分組、順序、身分與樂器，也可拖動行調整分組。每組一位樂譜使用者，指定新成員會把原成員改為參與者。修改後請重新就緒。")
-        : Pick("找到自己的组别、顺序与乐器；乐谱使用者开始后，依序在游戏中加入。", "找到自己的組別、順序與樂器；樂譜使用者開始後，依序在遊戲中加入。");
+    /// <summary>加入的先后只在有两位以上加入同一个人时需要留意；房主另写明怎样调整。</summary>
+    public string RosterHint => !IsEnsemble || !Rows.Where(row => !row.Member.Initiator).GroupBy(row => row.Member.Group).Any(group => group.Count() > 1) ? string.Empty
+        : Data.IsHost ? Pick("加入同一个人的几位，按列表的先后在游戏里加入；按住行可以拖动调整。", "加入同一個人的幾位，按列表的先後在遊戲裡加入；按住行可以拖動調整。")
+        : Pick("加入同一个人的几位，按列表的先后在游戏里加入。", "加入同一個人的幾位，按列表的先後在遊戲裡加入。");
+    public bool HasRosterHint => RosterHint.Length > 0;
     public bool CanEditRoster => Status.CanEditRoster;
+    /// <summary>
+    /// 房主对整个房间的乐谱安排：点选后立即按它安排，之后进房的人也照此安排。选中项取名单现在的样子，
+    /// 单独调整过、两种都不是时不选中任何一项；房间里只有房主时显示记住的选择。
+    /// </summary>
+    public bool ShowArrange => IsEnsemble && Data.IsHost;
+    public string? Arrangement => Data.Room is { Members.Count: > 1 } room ? RosterPlan.Arrangement(room.Members) : RoomsPreference.Arrangement;
+    public IReadOnlyList<RoomChoice> Arrangements =>
+    [
+        new(RosterPlan.Each, Pick("每人用自己的乐谱", "每人用自己的樂譜"), Arrangement == RosterPlan.Each),
+        new(RosterPlan.One, Pick("一人用乐谱，其他人加入", "一人用樂譜，其他人加入"), Arrangement == RosterPlan.One)
+    ];
+    /// <summary>本机指定了乐器但 CLI 工具不可用，不会自动换乐器。</summary>
+    public string InstrumentNotice => string.Join('\n', new[] { RoomFlow.InstrumentNotice(Data), RoomFlow.MissingInstrumentNotice(Data) }.Where(text => text.Length > 0));
+    public bool HasInstrumentNotice => InstrumentNotice.Length > 0;
     public bool CanSelect => Data.IsHost && Data.RoomConnected && !Status.Active;
     public IReadOnlyList<RoomCharacter> Characters => Data.Room?.Characters ?? [];
     /// <summary>
@@ -534,43 +556,27 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
     public bool CanSelectConductor => Data.IsHost && Data.RoomConnected && !Status.Active;
     public string LeaderPurpose => RoomFlow.LeaderPurpose(Settings?.MusicStopRule.RawValue ?? "first-cycle");
 
-    /// <summary>单元格编辑：一次提交一个字段；组号与顺序先在这里检查 1–24。</summary>
+    /// <summary>单元格编辑：一次提交一项选择（score、instrument、selected）。</summary>
     public void EditCell(RosterRow row, string field, string value)
     {
         if (field != "selected" ? !CanEditRoster : !CanSelect) return;
-        if (field is "group" or "order")
-        {
-            if (!int.TryParse(value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number is < 1 or > 24)
-            {
-                ShowLocal(new(field == "group" ? Pick("合奏组请输入 1–24。", "合奏組請輸入 1–24。")
-                    : Pick("顺序请输入 1–24；组内会自动连续排列。", "順序請輸入 1–24；組內會自動連續排列。"), RoomTone.Error));
-                row.ResetInputs();
-                return;
-            }
-            if (number == (field == "group" ? row.Member.Group : row.Member.Order))
-            {
-                // “02”“ 2”等与当前值相同的写法不发送，格里改回规范写法。
-                row.ResetInputs();
-                return;
-            }
-            value = number.ToString(CultureInfo.InvariantCulture);
-        }
         Send("rooms.roster", $"{row.Id}\n{field}\n{value}");
     }
 
-    /// <summary>拖动落位或 Alt+↑/↓：按落点提交分组与组内顺序。</summary>
+    /// <summary>拖动落位或 Alt+↑/↓：拖到别人那几行里是加入他，在同一个人下面是调整先后。</summary>
     public bool MoveRow(int from, int target)
     {
         if (!CanEditRoster || RosterDrop.Resolve(Rows.Select(row => row.Member.Group).ToList(), from, target) is not { } place) return false;
+        // 用自己乐谱的人始终排在加入他的人前面，在自己这几行里拖动没有意义。
+        if (Rows[from].Member.Initiator && place.Group == Rows[from].Member.Group) return false;
         Send("rooms.move", $"{Rows[from].Id}\n{place.Group}\n{place.Order}");
         return true;
     }
 
-    /// <summary>行菜单里的组内上移、下移与移到分组，换成对应的分组与顺序。</summary>
+    /// <summary>行菜单里调整加入的先后。</summary>
     public void MoveInGroup(RosterRow row, int delta) =>
         Send("rooms.move", $"{row.Id}\n{row.Member.Group}\n{Math.Clamp(row.Member.Order + delta, 1, 24)}");
 
-    public void MoveToGroup(RosterRow row, int group) => Send("rooms.roster", $"{row.Id}\ngroup\n{group}");
     public void BindCharacter(RosterRow row, RoomCharacter? character) =>
         Send("rooms.character", $"{row.Id}\n{character?.CharacterId}\n{character?.RealmId}");
 
@@ -818,17 +824,13 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
         status = null;
         liveTiming = Data.Timing;
         AbsorbKnown();
-        var rejected = false;
         if (!ReferenceEquals(Data.Feedback, seenFeedback) && Data.Feedback != seenFeedback)
         {
             seenFeedback = Data.Feedback;
             localFeedback = null;
-            rejected = Data.Feedback?.Tone == RoomTone.Error;
         }
         if (!Status.CanEditLocal) recording = null;
         RebuildRows();
-        // 后端拒绝时成员数据不变，已提交的组号与顺序文字还原为当前值。
-        if (rejected) foreach (var row in Rows) row.ResetInputs();
     }
 
     private void RebuildRows()
@@ -843,12 +845,7 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
         if (Data.Room is not { } room) { if (Rows.Count > 0) Rows = []; return; }
         var ensemble = room.Mode == "ensemble";
         var members = ensemble ? room.Members.OrderBy(member => member.Group).ThenBy(member => member.Order).ToList() : room.Members.ToList();
-        IReadOnlyList<string> instruments =
-        [
-            Pick("未指定", "未指定"),
-            .. (Data.Instruments ?? RoomInstruments.Defaults).Concat(room.Members.Select(member => member.Instrument))
-                .Where(name => name.Length > 0).Distinct(StringComparer.Ordinal)
-        ];
+        IReadOnlyList<string> names = [.. (Data.Instruments ?? RoomInstruments.Defaults).Concat(room.Members.Select(member => member.Instrument))];
         var canEdit = Status.CanEditRoster;
         // 页面每次后端通知都整页重读并通知全部绑定（含每秒的例行刷新）。成员行按成员标识沿用原来的行对象并就地更新，
         // 成员与顺序都没变时保留原列表：表格不替换行，打开中的行菜单与行内下拉不会因刷新被关闭（替换行会让菜单出现后立即消失）。
@@ -857,12 +854,28 @@ public sealed class RoomsPageModel : BackendPageModel<RoomsPageData>, IPageLifec
         {
             var self = member.Id == Data.SelfId;
             var conductor = member.Id == room.LeaderId;
+            var instruments = InstrumentChoices(member.Id, names);
+            var scores = RosterPlan.Choices(members, member);
+            var score = RosterPlan.Current(members, member);
             if (!known.TryGetValue(member.Id, out var row))
-                return new RosterRow(member, index, self, conductor, canEdit, ensemble, instruments, EditCell);
-            row.Update(member, index, self, conductor, canEdit, ensemble, instruments);
+                return new RosterRow(member, index, self, conductor, canEdit, ensemble, instruments, scores, score, EditCell);
+            row.Update(member, index, self, conductor, canEdit, ensemble, instruments, scores, score);
             return row;
         }).ToList();
         if (!next.SequenceEqual(Rows)) Rows = next;
+    }
+
+    // 每位成员的乐器下拉按对方包里有没有排列；清单、名称与语言都没变时沿用上次结果，不在每秒的刷新里重算。
+    private readonly Dictionary<string, (IReadOnlyList<string>? Owned, IReadOnlyList<string> Names, string Tag, IReadOnlyList<InstrumentChoice> Choices)> instrumentChoices = new(StringComparer.Ordinal);
+    private IReadOnlyList<InstrumentChoice> InstrumentChoices(string memberId, IReadOnlyList<string> names)
+    {
+        var owned = Data.OwnedInstruments?.GetValueOrDefault(memberId);
+        var tag = RoomInstruments.MissingTag;
+        if (instrumentChoices.TryGetValue(memberId, out var last) && last.Tag == tag && last.Names.SequenceEqual(names) &&
+            (owned is null ? last.Owned is null : last.Owned?.SequenceEqual(owned) == true)) return last.Choices;
+        var choices = RoomInstruments.Choices(owned, names);
+        instrumentChoices[memberId] = (owned, names, tag, choices);
+        return choices;
     }
 
     private IReadOnlyList<string> lanEndpoints = [];
@@ -895,15 +908,3 @@ public sealed record RoomConductorChoice(string Id, string Nickname);
 
 /// <summary>昵称来源下拉里的一项：抓包昵称或自定义昵称。</summary>
 public sealed record NicknameSourceOption(string Value, string Label);
-
-/// <summary>抓包识别网卡下拉里的一项：网卡说明与它的本机地址。</summary>
-
-/// <summary>后端没有乐器目录时使用的乐器列表（原工具 InstrumentCatalog.Defaults）；名称是游戏里的乐器名。</summary>
-public static class RoomInstruments
-{
-    public static IReadOnlyList<string> Defaults { get; } =
-    [
-        "鲁特琴", "2和弦鲁特琴", "3和弦鲁特琴", "长笛", "小提琴", "夏卢莫管", "曼陀林",
-        "2和弦曼陀林", "3和弦曼陀林", "木琴", "钢琴", "2和弦钢琴", "3和弦钢琴", "大鼓"
-    ];
-}

@@ -405,20 +405,17 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     public string RoomScoreProgressText => RoomStatus.ScoreProgress?.Text ?? string.Empty;
 
     /// <summary>
-    /// 成员按组分块：合奏按组号与顺位排列，每组标题“第 N 组”；表情动作没有分组，整体一块“成员”。
-    /// 每位成员是“顺位 · 昵称 · 身份 · 乐器”，状态（已就绪、未就绪、已离线；房主免就绪显示“房主”）单独一列。
+    /// 成员列表：合奏里用同一份乐谱的人排在一起，加入的人前面是加入的先后。
+    /// 每位成员是“昵称 · 用自己的乐谱或加入谁 · 乐器”，状态（已就绪、未就绪、已离线；房主免就绪显示“房主”）单独一列。
     /// </summary>
     public IReadOnlyList<ReadinessGroup> RoomGroups
     {
         get
         {
             if (Rooms.Room is not { } room) return [];
-            if (room.Mode != "ensemble")
-                return [new(UiText.Pick("成员", "成員"), room.Members.Select(member => Member(room, member, ensemble: false)).ToList())];
-            return room.Members.GroupBy(member => member.Group).OrderBy(group => group.Key)
-                .Select(group => new ReadinessGroup(UiText.Pick($"第 {group.Key} 组", $"第 {group.Key} 組"),
-                    group.OrderBy(member => member.Order).Select(member => Member(room, member, ensemble: true)).ToList()))
-                .ToList();
+            var ensemble = room.Mode == "ensemble";
+            var members = ensemble ? room.Members.OrderBy(member => member.Group).ThenBy(member => member.Order) : room.Members.AsEnumerable();
+            return [new(UiText.Pick("成员", "成員"), members.Select(member => Member(room, member, ensemble)).ToList())];
         }
     }
 
@@ -435,9 +432,9 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
             _ => UiText.Pick("未就绪", "未就緒")
         };
         var role = ensemble
-            ? member.Initiator ? UiText.Pick("乐谱使用者", "樂譜使用者") : UiText.Pick("参与者", "參與者")
+            ? RosterPlan.Current(room.Members, member).Text
             : member.IsHost ? UiText.Pick("房主", "房主") : UiText.Pick("成员", "成員");
-        return new ReadinessMember(ensemble ? member.Order.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty,
+        return new ReadinessMember(ensemble && RosterPlan.LeaderOf(room.Members, member) is not null ? (member.Order - 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty,
             member.Nickname, role, ensemble && member.Id == room.LeaderId, ensemble ? RoomFlow.InstrumentText(member.Instrument) : string.Empty,
             state, tone);
     }

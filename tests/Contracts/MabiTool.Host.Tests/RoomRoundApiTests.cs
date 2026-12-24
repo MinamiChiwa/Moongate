@@ -174,8 +174,9 @@ public sealed class RoomRoundApiTests
         await Terminal(client, cancel.Id); Assert.Empty(area.Device.Commands);
         await RoomInputApiTests.Ready(client); var before = await Read(client);
         var next = await Post(client, ApiContract.PrepareRoomRound.Path, request, "new-round", before.ETag); await Terminal(client, next.Id);
-        // 新一轮同样在准备操作完成后才离开 preparing，等其落定再用其修订验证旧轮次命令。
+        // 新一轮同样在准备操作完成后才离开 preparing，等其安排好再用其修订验证旧轮次命令；上一轮取消不影响这一轮开始。
         var current = await WaitRound(client, snapshot => snapshot.Id != first.Snapshot.Id && snapshot.Phase != "preparing");
+        Assert.Equal("committed", current.Snapshot.Phase);
         Assert.NotEqual(first.Snapshot.Id, current.Snapshot.Id);
         await Error(client, Command(first.Snapshot.Id!), new RoomRoundControlRequest(RoomRoundControl.StopAll), "stop-old-round", current.ETag,
             HttpStatusCode.Conflict, "room.planStale");

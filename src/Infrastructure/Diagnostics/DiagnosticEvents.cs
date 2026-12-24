@@ -102,6 +102,13 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition ColorRunStarted = new("color.run.started", "color", "color.run", DiagnosticLevel.Info, []);
     public static readonly DiagnosticEventDefinition ColorRunEnded = new("color.run.ended", "color", "color.run", DiagnosticLevel.Info, ["state", "reason", "detail", "stage", "problem", "failure", "workerExitCode"]);
     public static readonly DiagnosticEventDefinition RoomConnection = new("room.connection.changed", "rooms", "rooms.session", DiagnosticLevel.Info, ["state", "roomOwner"]);
+    /// <summary>合奏一轮的阶段变化：phase 为房间协议的阶段；取消或中断时 source 为来源、reason 为原因码（不是原因码的说明文字不记录），
+    /// fromSelf 表示由本机引起。participants 为参与人数，startExecutors 为按下开始的人数；不含昵称、成员标识与乐谱。</summary>
+    public static readonly DiagnosticEventDefinition RoomRound = new("room.round.changed", "rooms", "rooms.round", DiagnosticLevel.Info,
+        ["phase", "mode", "stopRule", "source", "reason", "fromSelf", "participants", "startExecutors"]);
+    /// <summary>本机合奏准备的变化：state 为 armed/prepared/released 等，reason 为释放原因码。</summary>
+    public static readonly DiagnosticEventDefinition RoomPreparation = new("room.preparation.changed", "rooms", "rooms.input", DiagnosticLevel.Info,
+        ["state", "reason", "simulation"]);
     public static readonly DiagnosticEventDefinition DebugCaptureStarted = new("diagnostics.capture.started", "core", "diagnostics.capture", DiagnosticLevel.Info,
         ["level", "modules", "durationSeconds", "includeDetail"]);
     public static readonly DiagnosticEventDefinition DebugCaptureEnded = new("diagnostics.capture.ended", "core", "diagnostics.capture", DiagnosticLevel.Info,
@@ -178,7 +185,7 @@ public static class DiagnosticEvents
         ["section", "reason", "failures"]);
 
     public static IReadOnlyList<DiagnosticEventDefinition> All { get; } = [BindingChanged, GameBuildChecked, AutomationChanged, ChannelSelected, CaptureSummary, CaptureParse, CaptureReassembly, CaptureConnections, CapturePrimary, CaptureDevice, WorkerStarted, WorkerStopped, WorkerFaulted, CaptureStarted,
-        CaptureEnded, InventorySynced, InventoryFrameState, InventoryFrameRejected, SegmentStarted, SegmentEnded, CombatDungeonSignal, CombatDungeonRunEnded, CombatFrameRejected, CombatDisplayLatency, HostLog, ColorRunStarted, ColorRunEnded, RoomConnection, DebugCaptureStarted, DebugCaptureEnded, LegacyDataImported, HostPortFallback,
+        CaptureEnded, InventorySynced, InventoryFrameState, InventoryFrameRejected, SegmentStarted, SegmentEnded, CombatDungeonSignal, CombatDungeonRunEnded, CombatFrameRejected, CombatDisplayLatency, HostLog, ColorRunStarted, ColorRunEnded, RoomConnection, RoomRound, RoomPreparation, DebugCaptureStarted, DebugCaptureEnded, LegacyDataImported, HostPortFallback,
         FrameRejected, CaptureGap, InterestsChanged, SubscriptionChanged, ConnectionChanged, InventoryFrame,
         ChannelConnected, ChannelRequest, ChannelFault, ChannelClosed,
         GameCliCall, GameCliCallFailed, GameCliState, GameCliAction, GameCliPerformance, GameCliRoom, GameCliData, LifeFishingCapability, LifeFishingEnded, LifeFishingVision, LifeReadFailed];

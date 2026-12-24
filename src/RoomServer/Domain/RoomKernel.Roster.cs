@@ -60,8 +60,7 @@ internal sealed partial class RoomKernel
         if (message.Has("group") && message.Integer("group") is null or < 1 or > 24) throw new RoomProtocolException("BAD_ENSEMBLE_GROUP");
         if (message.Has("order") && message.Integer("order") is null or < 1 or > 24) throw new RoomProtocolException("BAD_ENSEMBLE_ORDER");
         if (message.Has("musicRole") && message.Text("musicRole") is not ("initiator" or "joiner")) throw new RoomProtocolException("BAD_CAPABILITIES");
-        if (message.Has("instrument") && (message.Text("instrument") is not { } instrument || instrument.Trim().EnumerateRunes().Count() > 40 ||
-            instrument.EnumerateRunes().Any(rune => System.Text.Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format))) throw new RoomProtocolException("BAD_INSTRUMENT");
+        if (message.Has("instrument") && !InstrumentName(message.Text("instrument"))) throw new RoomProtocolException("BAD_INSTRUMENT");
         if (!new[] { "group", "order", "musicRole", "instrument" }.Any(name => message.Has(name))) throw new RoomProtocolException("BAD_MESSAGE");
         if (message.Has("group") && message.Integer("group") != member.Group)
         {
@@ -80,6 +79,28 @@ internal sealed partial class RoomKernel
         }
         if (message.Has("instrument")) member.Instrument = message.Text("instrument")!.Trim();
         RevokeEnsembleReadiness(room);
+    }
+
+    private static bool InstrumentName(string? name) => name is not null && name.Trim().EnumerateRunes().Count() <= 40 &&
+        !name.EnumerateRunes().Any(rune => System.Text.Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format);
+
+    /// <summary>成员上报自己包里的乐器名（缺省为读不到），供房主指定乐器时参考；只转给房主，不影响就绪。</summary>
+    private void ReportInstruments(RoomState room, RoomMemberState member, JsonElement message)
+    {
+        string[]? names = null;
+        if (message.Field("names") is var value && !value.MissingOrNull())
+        {
+            if (value.ValueKind != JsonValueKind.Array || value.GetArrayLength() > 64 ||
+                value.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String || !InstrumentName(item.GetString()))) throw new RoomProtocolException("BAD_INSTRUMENT");
+            names = [.. value.EnumerateArray().Select(item => item.GetString()!)];
+        }
+        if (names is null ? member.OwnedInstruments is null : member.OwnedInstruments?.SequenceEqual(names, StringComparer.Ordinal) == true) return;
+        member.OwnedInstruments = names; SendInstruments(room, member);
+    }
+    private void SendInstruments(RoomState room, RoomMemberState member)
+    {
+        if (member.Id != room.HostId && room.Members[room.HostId].Connection is { SupportsMemberInstruments: true } host)
+            Send(host, new { type = "member-instruments", memberId = member.Id, names = member.OwnedInstruments, serverEpoch = Epoch });
     }
 
     private JsonObject View(RoomState room)

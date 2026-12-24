@@ -519,6 +519,7 @@
     <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
   <Style Selector="FlyoutPresenter.tablepopup">
+    <Setter Property="FontFamily" Value="{DynamicResource UiFont}" />
     <Setter Property="Background" Value="{DynamicResource PopupBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource PanelEdgeBrush}" />
     <Setter Property="CornerRadius" Value="16" />
@@ -543,43 +544,55 @@
   <Style Selector="Border.tablechoice:disabled">
     <Setter Property="Opacity" Value="0.55" />
   </Style>
+  <!-- 只有里面的列表滚动，浮层自己不留滚动条槽位。 -->
   <Style Selector="FlyoutPresenter.tablechoice">
     <Setter Property="Padding" Value="6" />
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
   </Style>
   <Style Selector="ListBox.tablechoicelist">
     <Setter Property="Background" Value="Transparent" />
-  </Style>
-  <!-- 行内输入（TableInput，不用每格一个 TextBox）：平时只有底色、边框与文字，外观取输入框的主题色；编辑时整表共用的输入框放进格里，外框不变。 -->
-  <Style Selector="Border.tableinput">
-    <Setter Property="MinHeight" Value="32" />
-    <Setter Property="Padding" Value="6,0" />
-    <Setter Property="CornerRadius" Value="10" />
-    <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Background" Value="{DynamicResource TextControlBackground}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrush}" />
-  </Style>
-  <Style Selector="Border.tableinput:pointerover">
-    <Setter Property="Background" Value="{DynamicResource TextControlBackgroundPointerOver}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushPointerOver}" />
-  </Style>
-  <Style Selector="Border.tableinput:editing, Border.tableinput:focus-visible">
-    <Setter Property="Background" Value="{DynamicResource TextControlBackgroundFocused}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushFocused}" />
-  </Style>
-  <Style Selector="Border.tableinput:disabled">
-    <Setter Property="Opacity" Value="0.55" />
-  </Style>
-  <Style Selector="TextBox.tableinputeditor">
-    <Setter Property="MinHeight" Value="0" />
-    <Setter Property="MinWidth" Value="0" />
     <Setter Property="Padding" Value="0" />
-    <Setter Property="Margin" Value="0" />
-    <Setter Property="BorderThickness" Value="0" />
-    <Setter Property="Background" Value="Transparent" />
   </Style>
-  <Style Selector="TextBox.tableinputeditor /template/ Border#PART_BorderElement, TextBox.tableinputeditor:pointerover /template/ Border#PART_BorderElement, TextBox.tableinputeditor:focus /template/ Border#PART_BorderElement">
-    <Setter Property="Background" Value="Transparent" />
+  <!-- 浮层在逻辑树上仍属于表格，表格行的无内距与分隔线在这里还原。 -->
+  <Style Selector="ListBox.tablechoicelist ListBoxItem">
+    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="MinHeight" Value="32" />
+    <Setter Property="CornerRadius" Value="8" />
     <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="ListBox.tablechoicelist ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SubRowBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+  </Style>
+  <Style Selector="ListBox.tablechoicelist ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+  </Style>
+  <Style Selector="ListBox.tablechoicelist ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+  </Style>
+  <Style Selector="ListBox.tablechoicelist ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+  </Style>
+  <Style Selector="ListBox.tablechoicelist ListBoxItem:selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+  </Style>
+  <!-- 选择浮层里名称后的彩色标签（乐器“无”）；行内当前值的同一标签由 TableChoice 自绘。 -->
+  <Style Selector="Border.missingtag">
+    <Setter Property="Background" Value="{DynamicResource MissingTagBrush}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="6,2" />
+  </Style>
+  <Style Selector="Border.missingtag > TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource ErrorBrush}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Bold" />
   </Style>
   <Style Selector="Border.listrow">
     <Setter Property="Padding" Value="12,9" />
@@ -619,6 +632,11 @@
     <Setter Property="Background" Value="{DynamicResource ControlHoverBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource InkBrush}" />
     <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="TextBox.field.tablechoicesearch">
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="Padding" Value="12,5" />
+    <Setter Property="CornerRadius" Value="10" />
   </Style>
 
   <Style Selector="Button.stop">

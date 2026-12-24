@@ -578,8 +578,8 @@ public static class CodeText
         ("room.timingOffsetInvalid", "时间微调超出范围", "時間微調超出範圍"),
         ("room.chatDraftUnconfirmed", "预填指令未确认", "預填指令未確認"),
         ("room.preparationCapacityExceeded", "准备数量已达上限", "準備數量已達上限"),
-        ("room.instrumentNotOwned", "分配的乐器不在背包里", "分配的樂器不在背包裡"),
-        ("room.instrumentAmbiguous", "分配的乐器名称有歧义", "分配的樂器名稱有歧義"),
+        ("room.instrumentNotOwned", "包里没有指定的乐器：请房主在成员表里改成你有的，或改为“未指定”用手上的乐器", "包裡沒有指定的樂器：請房主在成員表裡改成你有的，或改為「未指定」用手上的樂器"),
+        ("room.instrumentAmbiguous", "背包里有多件符合的乐器，请先在游戏里换上其中一件", "背包裡有多件符合的樂器，請先在遊戲裡換上其中一件"),
         // CLI 工具（台服游戏自带的命令行工具）：状态与能力不可用的原因
         ("gameCli.disabled", "CLI 工具未启用", "CLI 工具未啟用"),
         ("gameCli.gameNotRunning", "游戏未运行", "遊戲未執行"),

@@ -83,7 +83,8 @@ public static partial class GameMusicNames
     }
 
     /// <summary>
-    /// 在持有乐器里找房间/清单指定的乐器：先按规范化全名，再按“唯一一个名称包含指定名称”；多个候选时不选择。
+    /// 在持有乐器里找房间/清单指定的乐器：先按规范化全名，再按“唯一一个名称包含指定名称”。只换外观的款式把款名写在和弦数与乐器之间
+    /// （“2和弦天鵝絨鋼琴”之于“2和弦鋼琴”），所以和弦数与乐器分开比较，和弦数相同的优先；仍有多个候选时，手上拿着的那件符合就用它，否则不选择。
     /// </summary>
     public static GameInstrument? MatchInstrument(IReadOnlyList<GameInstrument> owned, string wanted, out bool ambiguous)
     {
@@ -92,9 +93,26 @@ public static partial class GameMusicNames
         if (key.Length == 0) return null;
         var exact = owned.Where(x => InstrumentKey(x.Name) == key).ToArray();
         if (exact.Length > 0) return exact.FirstOrDefault(x => x.Equipped) ?? exact[0];
-        var contains = owned.Where(x => InstrumentKey(x.Name).Contains(key, StringComparison.Ordinal)).ToArray();
-        if (contains.Length == 1) return contains[0];
-        ambiguous = contains.Length > 1;
+        var (chord, core) = Chord(key);
+        var candidates = owned.Select(x => (Instrument: x, Key: InstrumentKey(x.Name))).Select(x => (x.Instrument, x.Key, Chord: Chord(x.Key)))
+            .Where(x => x.Key.Contains(key, StringComparison.Ordinal) ||
+                core.Length > 0 && x.Chord.Count == chord && x.Chord.Core.Contains(core, StringComparison.Ordinal)).ToArray();
+        if (candidates.Any(x => x.Chord.Count == chord)) candidates = [.. candidates.Where(x => x.Chord.Count == chord)];
+        if (candidates.Length == 1) return candidates[0].Instrument;
+        if (candidates.FirstOrDefault(x => x.Instrument.Equipped).Instrument is { } held) return held;
+        ambiguous = candidates.Length > 1;
         return null;
     }
+
+    // 名称开头的“2和弦”“三和音”“二重音”是和弦数，没有时按 1；其余是乐器本身。
+    private static (int Count, string Core) Chord(string key)
+    {
+        var match = ChordPrefix().Match(key);
+        if (!match.Success) return (1, key);
+        var digit = match.Groups[1].Value[0];
+        return (char.IsAsciiDigit(digit) ? digit - '0' : "一二三四五六七八九".IndexOf(digit) + 1, key[match.Length..]);
+    }
+
+    [GeneratedRegex("^([1-9一二三四五六七八九])(?:和弦|和音|重音)")]
+    private static partial Regex ChordPrefix();
 }

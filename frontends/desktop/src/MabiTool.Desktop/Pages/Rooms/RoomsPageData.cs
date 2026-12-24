@@ -33,6 +33,8 @@ public sealed record RoomCapture(CaptureStatusView Status, string? Nickname, Obs
 /// <see cref="Feedback"/> 是最近一次合奏操作的结果；<see cref="FallbackInvitation"/> 在剪贴板不可用时给出完整邀请。
 /// <see cref="ExitReason"/> 是房间服务让本机退出的原因（<c>kicked</c> 被房主移出、<c>roomClosed</c> 房主关闭房间），重新建房或加入后为空。
 /// <see cref="Timing"/> 是读取时的时间基准（没有校时样本时为空），之后按本机单调时钟递减；更新的值由 <c>IDesktopBackend.GetRoomTiming</c> 给出。
+/// <see cref="Instruments"/> 是由名称目录生成的乐器列表，没有目录时为空；<see cref="Connector"/> 是 CLI 工具的状态，自动换乐器需要它已连接。
+/// <see cref="OwnedInstruments"/> 是已知的各成员包里的乐器名（键为成员标识，房主能看到成员上报的，成员只有自己的），读不到的成员不在其中；
 /// <see cref="Capture"/> 是抓包识别的状态；<see cref="RoundBusy"/> 表示开始或就绪请求正在等待后端执行结果，期间不重复发送。
 /// </summary>
 public sealed record RoomsPageData(bool Connected, string SessionState, string? SelfId, RoomState? Room,
@@ -40,7 +42,8 @@ public sealed record RoomsPageData(bool Connected, string SessionState, string? 
     RoomGameWindow? GameWindow, string? GameWindowName, string? StopKey, RoomFeedback? Feedback,
     string? LocalPreparationId = null, string? ObservedNickname = null, IReadOnlyList<string>? Instruments = null,
     string? FallbackInvitation = null, bool InvitationCopied = false, RoomTiming? Timing = null, bool OperateGame = true, string? ExitReason = null,
-    RoomCapture? Capture = null, bool RoundBusy = false)
+    RoomCapture? Capture = null, bool RoundBusy = false, ConnectorState Connector = ConnectorState.Unknown,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? OwnedInstruments = null)
 {
     public bool InRoom => Room is not null;
     public bool IsHost => Room is { HostId: { } host } && host == SelfId;

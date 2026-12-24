@@ -55,6 +55,7 @@
       <BoxShadows x:Key="DragShadow">0 4 12 0 #3328325A</BoxShadows>
       <!-- 合奏反馈横幅与阶段文字的错误语气（StopBrush 在深色面板上对比不足，文字另用这一色）。 -->
       <SolidColorBrush x:Key="ErrorBrush" Color="#B3261E" />
+      <SolidColorBrush x:Key="MissingTagBrush" Color="#24B3261E" />
       <!-- 通用表格的检索匹配行与当前匹配行。 -->
       <SolidColorBrush x:Key="TableMatchBrush" Color="#3DFFBE50" />
       <SolidColorBrush x:Key="TableMatchCurrentBrush" Color="#8CFFBE50" />
@@ -107,6 +108,7 @@
       <BoxShadows x:Key="PanelShadow">inset 0 1 0 0 #38FFFFFF, inset 0 -1 0 0 #59000000, 0 10 28 0 #73000000</BoxShadows>
       <BoxShadows x:Key="DragShadow">0 4 12 0 #80000000</BoxShadows>
       <SolidColorBrush x:Key="ErrorBrush" Color="#FF8A80" />
+      <SolidColorBrush x:Key="MissingTagBrush" Color="#33FF8A80" />
       <SolidColorBrush x:Key="TableMatchBrush" Color="#33F2B84B" />
       <SolidColorBrush x:Key="TableMatchCurrentBrush" Color="#66F2B84B" />
     </ResourceDictionary>

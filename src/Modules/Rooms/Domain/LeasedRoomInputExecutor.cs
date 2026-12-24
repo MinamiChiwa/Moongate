@@ -35,7 +35,8 @@ public sealed class RoomClockInputTimingQuality(double maximumRoundTripMs = 250,
         _ = actionSessionId;
         var estimate = roomClock.Estimate;
         if (estimate is null) return "room.clockUnavailable";
-        if (estimate.RoundTripMs > maximumRoundTripMs || estimate.UncertaintyMs > maximumUncertaintyMs || estimate.AgeMs > maximumAgeMs)
+        // 校时是否中断看最近一次采样。往返最短的样本在正常连接上也常常是几秒前的，用它的年龄判断会随机拒绝开始。
+        if (estimate.RoundTripMs > maximumRoundTripMs || estimate.UncertaintyMs > maximumUncertaintyMs || estimate.LatestSampleAgeMs > maximumAgeMs)
             return "room.clockQualityInsufficient";
         return null;
     }

@@ -154,4 +154,26 @@ public sealed class TwCliMusicControlTests
         Assert.Null(GameMusicNames.MatchInstrument(twins, "提琴", out ambiguous));
         Assert.True(ambiguous);
     }
+
+    [Fact]
+    public void InstrumentMatchingFindsRestyledInstrumentsWithTheSameChordCount()
+    {
+        static GameInstrument[] Owned(string? equipped, params string[] names) => [.. names.Select(name => new GameInstrument(name, name == equipped, null))];
+        static string? Match(GameInstrument[] owned, string wanted, out bool ambiguous) => GameMusicNames.MatchInstrument(owned, wanted, out ambiguous)?.Name;
+        // 只换外观的款式：和弦数写在最前面，款名在和弦数与乐器之间。
+        var pianos = Owned(null, "天鵝絨鋼琴", "2和弦天鵝絨鋼琴", "三和音豎琴");
+        Assert.Equal("天鵝絨鋼琴", Match(pianos, "鋼琴", out _));
+        Assert.Equal("2和弦天鵝絨鋼琴", Match(pianos, "2和弦鋼琴", out _));
+        Assert.Equal("三和音豎琴", Match(pianos, "3和弦豎琴", out _));
+        Assert.Null(Match(pianos, "3和弦鋼琴", out var ambiguous));
+        Assert.False(ambiguous);
+        // 指定单音而只有和弦款时仍可用。
+        Assert.Equal("三和音豎琴", Match(pianos, "豎琴", out _));
+        // 多件符合：手上拿着的那件符合就不换，否则由玩家自己选。
+        Assert.Null(Match(Owned(null, "天鵝絨鋼琴", "海岸祭典鋼琴"), "鋼琴", out ambiguous));
+        Assert.True(ambiguous);
+        Assert.Equal("海岸祭典鋼琴", Match(Owned("海岸祭典鋼琴", "天鵝絨鋼琴", "海岸祭典鋼琴"), "鋼琴", out ambiguous));
+        Assert.False(ambiguous);
+        Assert.Equal("天鵝絨鋼琴", Match(Owned("2和弦鋼琴", "天鵝絨鋼琴", "2和弦鋼琴"), "鋼琴", out _));
+    }
 }

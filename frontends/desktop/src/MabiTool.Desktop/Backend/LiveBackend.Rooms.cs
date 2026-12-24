@@ -76,6 +76,7 @@ public sealed partial class LiveBackend
             if (await Try(() => api.GetRoomPreferencesAsync(token, metadata => tag = metadata.ETag)) is { } read)
                 (preferences, etag) = (read, tag ?? string.Empty);
         }
+        await PlaceNewcomersAsync(api, session, token);
         // 抓包状态由 RefreshCaptureAsync 读取；在房间内时登记音乐识别需求。
         await SyncMusicDemandAsync(api, session, token);
         await RefreshBoundWindowAsync(api, token);
@@ -84,6 +85,7 @@ public sealed partial class LiveBackend
         lock (gate) { capture = captureSnapshot; window = BoundWindowText(); }
         // 时间基准只在有无变化时通知界面；数值由界面定时经 GetRoomTiming 取用。
         var next = string.Join('|', session?.State, session?.ExitReason, session?.Room?.GetRawText(), session?.LocalPreparation?.Revision, session?.OperateGame,
+            string.Join(';', session?.Instruments?.Select(item => item.MemberId + ":" + string.Join(',', item.Names)) ?? []),
             server?.Revision, server?.State.RawValue, server?.Tunnel.State.RawValue, preferences?.Revision, etag,
             timing is null, timing?.StartRemainingMs is null, timing?.StopRemainingMs is null,
             capture?.BackendEpoch, capture?.Revision, capture?.State, capture?.Reason,
@@ -107,7 +109,7 @@ public sealed partial class LiveBackend
         var (current, page, _, _) = ReadPages();
         object?[] key;
         lock (gate) key = [current.Connected, current.Binding, current.Simulation, page, roomExtras, roomFeedback, fallbackInvitation, invitationCopied,
-            roomRoundBusy, captureRuntime, captureSnapshot, BoundWindowText(), Localization.UiText.Language];
+            roomRoundBusy, captureRuntime, captureSnapshot, BoundWindowText(), Localization.UiText.Language, connector?.State];
         return roomsMemo.Get(key, MapRooms);
     }
 
@@ -120,8 +122,10 @@ public sealed partial class LiveBackend
         bool copied, busy;
         RoomCapture capture;
         string? windowName;
+        ConnectorState connectorState;
         lock (gate)
         {
+            connectorState = connector?.State ?? ConnectorState.Unknown;
             extras = roomExtras;
             feedback = roomFeedback;
             fallback = fallbackInvitation;
@@ -137,14 +141,13 @@ public sealed partial class LiveBackend
         var binding = current.Binding?.Binding;
         var window = binding is null ? null
             : new RoomGameWindow(binding.Bounds.X, binding.Bounds.Y, binding.Bounds.Width, binding.Bounds.Height, (uint)Math.Round(binding.DpiX));
-        var instruments = page.Instruments.Select(item => item.DisplayNames.GetValueOrDefault("zh-TW") ?? item.DisplayNames.Values.FirstOrDefault())
-            .OfType<string>().Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         return new(true, session?.State ?? "disconnected", inRoom ? session!.MemberId : null, room, ServerView(extras.Server),
             extras.Preferences, extras.PreferencesETag, Simulation(session, current), window,
             binding is null ? null : windowName ?? BoundWindowFallback(binding.Session), StopKey(page), feedback,
             session?.LocalPreparation is { State: not "released" } local ? local.Id : null, capture.Nickname,
-            instruments.Count > 0 ? instruments : null, inRoom ? fallback : null, inRoom && copied, inRoom ? extras.Timing : null, session?.OperateGame ?? true,
-            inRoom ? null : session?.ExitReason, capture, busy);
+            page.CatalogInstruments, inRoom ? fallback : null, inRoom && copied, inRoom ? extras.Timing : null, session?.OperateGame ?? true,
+            inRoom ? null : session?.ExitReason, capture, busy, connectorState,
+            inRoom ? session!.Instruments?.ToDictionary(item => item.MemberId, item => item.Names, StringComparer.Ordinal) : null);
     }
 
     // 调用方持有 gate。昵称取全局抓包状态的本机角色（CaptureStatusView.Character），与窗口左上角是同一个状态源。
@@ -424,7 +427,7 @@ public sealed partial class LiveBackend
                 // 关闭“操作游戏”时就绪带 simulation: true，开启时带 false（与房间会话的 operateGame 一致）。
                 await api.SetRoomReadinessAsync(RoomRequests.Readiness(Part(0) == "on", role,
                     Simulation(session, current), current.Binding?.Binding?.Session.BindingRevision, preferences), token);
-                return Part(0) == "on" ? Pick("已就绪", "已就緒") : Pick("已取消就绪", "已取消就緒");
+                return Part(0) == "on" ? WithInstrumentNotice(Pick("已就绪", "已就緒")) : Pick("已取消就绪", "已取消就緒");
             }
             case "rooms.start":
             {
@@ -434,9 +437,9 @@ public sealed partial class LiveBackend
                 await api.GetCurrentRoomRoundAsync(token, metadata => tag = metadata.ETag);
                 var accepted = await api.PrepareRoomRoundAsync(RoomRequests.Round(room, preferences), key, tag ?? string.Empty, token);
                 if (await RoundOutcomeAsync(api, accepted, intent, token) is { } refused) return refused;
-                return room.Mode != "emote" && preferences.MusicStopRule.RawValue == "first-cycle"
+                return WithInstrumentNotice(room.Mode != "emote" && preferences.MusicStopRule.RawValue == "first-cycle"
                     ? Pick("等待识别总指挥本轮的乐谱，识别后会安排全员停止。", "等待辨識總指揮本輪的樂譜，辨識後會安排全員停止。")
-                    : Pick("已开始本轮倒计时。", "已開始本輪倒數。");
+                    : Pick("已开始本轮倒计时。", "已開始本輪倒數。"));
             }
             case "rooms.cancel" or "rooms.stop-all" or "rooms.continue" or "rooms.interrupt":
             {
@@ -480,43 +483,53 @@ public sealed partial class LiveBackend
                 await api.KickRoomMemberAsync(new(member.Id), token);
                 return Pick($"已将 {member.Nickname} 移出房间。", $"已將 {member.Nickname} 移出房間。");
             }
+            case "rooms.arrange" when Part(0) is "each" or "one":
+            {
+                // 一次安排全部成员：每位一条请求，同时带组号与身份；中途失败时已改的保留，再点一次会补齐其余。
+                var room = Room();
+                var plan = RosterPlan.Arrange(Part(0), room.Members, room.LeaderId);
+                await PlaceAsync(api, plan, token);
+                return RosterPlan.Describe(Part(0), plan.Count, room.Members);
+            }
             case "rooms.roster":
             {
                 var member = Room().Members.FirstOrDefault(item => item.Id == Part(0))
                     ?? throw new InvalidOperationException(Pick("该成员已离开房间，请刷新后重试。", "該成員已離開房間，請重新整理後重試。"));
                 var value = Part(2);
-                int Number(string name)
+                switch (Part(1))
                 {
-                    if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is >= 1 and <= 24) return number;
-                    throw new InvalidOperationException(name == "group"
-                        ? Pick("合奏组请输入 1–24。", "合奏組請輸入 1–24。")
-                        : Pick("顺序请输入 1–24；组内会自动连续排列。", "順序請輸入 1–24；組內會自動連續排列。"));
+                    case "score":
+                    {
+                        var members = Room().Members;
+                        var plan = RosterPlan.Choose(members, member, value.Length == 0 ? null : value)
+                            ?? throw new InvalidOperationException(Pick("那位成员已不再用自己的乐谱，请重新选择。", "那位成員已不再用自己的樂譜，請重新選擇。"));
+                        await PlaceAsync(api, plan, token);
+                        return RosterPlan.Describe(member, members.FirstOrDefault(item => item.Id == value), plan.Count);
+                    }
+                    case "instrument":
+                        await api.EditRoomRosterAsync(new(member.Id, Instrument: value), token);
+                        return Pick($"已为 {member.Nickname} 设置乐器：{RoomFlow.InstrumentText(value)}。", $"已為 {member.Nickname} 設定樂器：{RoomFlow.InstrumentText(value)}。");
+                    case "selected":
+                        await api.EditRoomRosterAsync(new(member.Id, Selected: value == "true"), token);
+                        return Pick($"已更新 {member.Nickname} 的本轮参与状态。", $"已更新 {member.Nickname} 的本輪參與狀態。");
+                    default:
+                        throw new InvalidOperationException(Pick("成员配置无效", "成員設定無效"));
                 }
-                var (request, message) = Part(1) switch
-                {
-                    "group" => (new RoomRosterEditRequest(member.Id, Group: Number("group")), Pick($"已更新 {member.Nickname} 的分组，列表已同步。", $"已更新 {member.Nickname} 的分組，列表已同步。")),
-                    "order" => (new RoomRosterEditRequest(member.Id, Order: Number("order")), Pick($"已更新 {member.Nickname} 的顺序，列表已同步。", $"已更新 {member.Nickname} 的順序，列表已同步。")),
-                    "role" => (new RoomRosterEditRequest(member.Id, MusicRole: value == "initiator" ? "initiator" : "joiner"),
-                        value == "initiator" ? Pick($"已将 {member.Nickname} 设为乐谱使用者，列表已同步。", $"已將 {member.Nickname} 設為樂譜使用者，列表已同步。")
-                            : Pick($"已将 {member.Nickname} 设为参与者，列表已同步。", $"已將 {member.Nickname} 設為參與者，列表已同步。")),
-                    "instrument" => (new RoomRosterEditRequest(member.Id, Instrument: value),
-                        Pick($"已为 {member.Nickname} 设置乐器：{RoomFlow.InstrumentText(value)}。", $"已為 {member.Nickname} 設定樂器：{RoomFlow.InstrumentText(value)}。")),
-                    "selected" => (new RoomRosterEditRequest(member.Id, Selected: value == "true"), Pick($"已更新 {member.Nickname} 的本轮参与状态。", $"已更新 {member.Nickname} 的本輪參與狀態。")),
-                    _ => throw new InvalidOperationException(Pick("成员配置无效", "成員設定無效"))
-                };
-                await api.EditRoomRosterAsync(request, token);
-                return message;
             }
             case "rooms.move":
             {
-                // 拖动落位：先改分组（每次只提交一个字段），再改组内顺序；结果以后端重读为准。
-                var member = Room().Members.FirstOrDefault(item => item.Id == Part(0))
+                // 拖动落位：拖到别人那几行里是加入他（原来加入自己的人一起过去），再调整加入的先后；结果以后端重读为准。
+                var members = Room().Members;
+                var member = members.FirstOrDefault(item => item.Id == Part(0))
                     ?? throw new InvalidOperationException(Pick("该成员已离开房间，请刷新后重试。", "該成員已離開房間，請重新整理後重試。"));
                 if (!int.TryParse(Part(1), out var group) || group is < 1 or > 24 || !int.TryParse(Part(2), out var order) || order is < 1 or > 24)
-                    throw new InvalidOperationException(Pick("合奏组与顺序应为 1–24。", "合奏組與順序應為 1–24。"));
-                if (group != member.Group) await api.EditRoomRosterAsync(new(member.Id, Group: group), token);
+                    throw new InvalidOperationException(Pick("成员配置无效", "成員設定無效"));
+                var leader = members.FirstOrDefault(item => item.Group == group && item.Initiator);
+                var moved = group == member.Group ? [] : RosterPlan.Choose(members, member, leader?.Id ?? string.Empty) ?? [new(member.Id, group, member.Initiator)];
+                await PlaceAsync(api, moved, token);
                 await api.EditRoomRosterAsync(new(member.Id, Order: order), token);
-                return Pick($"已把 {member.Nickname} 排到第 {group} 组第 {order} 位，列表已同步。", $"已把 {member.Nickname} 排到第 {group} 組第 {order} 位，列表已同步。");
+                return moved.Count > 0 && leader is not null ? RosterPlan.Describe(member, leader, moved.Count)
+                    : Pick($"已调整 {member.Nickname} 的位置。", $"已調整 {member.Nickname} 的位置。");
             }
             case "rooms.character":
             {
@@ -525,6 +538,40 @@ public sealed partial class LiveBackend
             }
         }
         throw new InvalidOperationException(Pick($"后端没有对应这个操作的接口：{intent}", $"後端沒有對應這個操作的介面：{intent}"));
+    }
+
+    private static async Task PlaceAsync(MabiToolClient api, IEnumerable<RosterPlacement> plan, CancellationToken token)
+    {
+        foreach (var item in plan)
+            await api.EditRoomRosterAsync(new(item.MemberId, Group: item.Group, MusicRole: item.Initiator ? "initiator" : "joiner"), token);
+    }
+
+    // 本机是房主时已经见过的成员，按房间码区分；没有读过房间会话时为空引用。
+    private string? seenRoom;
+    private readonly HashSet<string> seenMembers = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 刚进房的成员按房主记住的乐谱安排落位，只处理一次，之后由房主自己调整。界面启动时已经在房间里的人不动；
+    /// 本轮进行中不改，结束后补上。没有改成时不重试，房主仍可在成员表里选择。
+    /// </summary>
+    private async Task PlaceNewcomersAsync(MabiToolClient api, RoomLifecycleSnapshot? session, CancellationToken token)
+    {
+        if (session is null) return;
+        if (session.State == "disconnected") { seenRoom = string.Empty; seenMembers.Clear(); return; }
+        if (session.State != "connected" || RoomJson.Parse(session.Room, session.Code) is not { } room || room.HostId != session.MemberId) return;
+        if (seenRoom != room.Code)
+        {
+            seenMembers.Clear();
+            if (seenRoom is null) seenMembers.UnionWith(room.Members.Select(member => member.Id));
+            else seenMembers.Add(session.MemberId!);
+            seenRoom = room.Code;
+        }
+        if (room.Mode != "ensemble" || room.Round is { Active: true }) return;
+        var arrived = room.Members.Where(member => !seenMembers.Contains(member.Id)).Select(member => member.Id).ToList();
+        if (arrived.Count == 0) return;
+        seenMembers.UnionWith(arrived);
+        try { await PlaceAsync(api, RosterPlan.Newcomers(RoomsPreference.Arrangement, room.Members, arrived), token); }
+        catch (MabiToolApiException) { }
     }
 
     // 服务器直连的入口取后端按发行身份给出的 communityEndpoint；没有登记时不发请求。
@@ -537,6 +584,10 @@ public sealed partial class LiveBackend
         !string.IsNullOrEmpty(community) && Uri.TryCreate(shared, UriKind.Absolute, out var room) && Uri.TryCreate(community, UriKind.Absolute, out var direct) &&
         Uri.Compare(room, direct, UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0
             ? code : RoomInvitationText.Format(shared, code);
+
+    // 本机指定了乐器但 CLI 工具不可用时，就绪或开始不会自动换乐器：在结果里写明，提示手动换。
+    private RoomReply WithInstrumentNotice(string done) =>
+        RoomFlow.InstrumentNotice(GetRooms()) is { Length: > 0 } notice ? new RoomReply(done.TrimEnd('。') + "。" + notice, RoomTone.Warning) : new RoomReply(done);
 
     private void ResetInvitation()
     {

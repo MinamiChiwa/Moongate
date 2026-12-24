@@ -52,7 +52,7 @@ public sealed record DesktopPreferences(UiLanguage Language, UiThemeChoice Theme
     IReadOnlyDictionary<string, TableSettings>? Tables = null, string? InventoryAccount = null,
     IReadOnlyList<string>? InventoryHiddenGroups = null, WindowPlacement? InventoryWindow = null,
     IReadOnlyDictionary<string, CardState>? Cards = null, WindowPlacement? CombatWindow = null,
-    string? RoomsNicknameSource = null, bool CombatCompactNumbers = true)
+    string? RoomsNicknameSource = null, bool CombatCompactNumbers = true, string? RoomsArrangement = null)
 {
     /// <summary>简体中文、主题跟随系统、动效未选择（跟随系统的动画设置）。</summary>
     public static DesktopPreferences Default { get; } = new(UiLanguage.SimplifiedChinese, UiThemeChoice.System, null);
@@ -63,7 +63,7 @@ public sealed record DesktopPreferences(UiLanguage Language, UiThemeChoice Theme
         InventoryPreference.Account, InventoryPreference.HiddenGroups.Count == 0 ? null : InventoryPreference.HiddenGroups,
         InventoryPreference.Window,
         CardStateStore.All.Count == 0 ? null : CardStateStore.All, Pages.Combat.CombatDetailPreference.Window,
-        Pages.Rooms.RoomsPreference.NicknameSource, Pages.Combat.CombatNumberFormat.Compact);
+        Pages.Rooms.RoomsPreference.NicknameSource, Pages.Combat.CombatNumberFormat.Compact, Pages.Rooms.RoomsPreference.Arrangement);
 }
 
 /// <summary>
@@ -101,6 +101,7 @@ public sealed class DesktopPreferenceStore
         public List<string>? DiagnosticsCollapsed { get; set; }
         public List<string>? RoomsCollapsed { get; set; }
         public string? RoomsNicknameSource { get; set; }
+        public string? RoomsArrangement { get; set; }
         public bool? CombatCompactNumbers { get; set; }
     }
 
@@ -131,7 +132,8 @@ public sealed class DesktopPreferenceStore
                 Cards(document, LegacyCardHeightsPath),
                 document.CombatWindow is { Width: > 0, Height: > 0 } combat ? combat : null,
                 document.RoomsNicknameSource,
-                document.CombatCompactNumbers ?? true);
+                document.CombatCompactNumbers ?? true,
+                document.RoomsArrangement);
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -215,7 +217,8 @@ public sealed class DesktopPreferenceStore
                 Cards = preferences.Cards is { Count: > 0 } cards ? new Dictionary<string, CardState>(cards) : null,
                 CombatWindow = preferences.CombatWindow,
                 RoomsNicknameSource = preferences.RoomsNicknameSource,
-                CombatCompactNumbers = preferences.CombatCompactNumbers
+                CombatCompactNumbers = preferences.CombatCompactNumbers,
+                RoomsArrangement = preferences.RoomsArrangement
             }, Json));
             File.Move(temporary, path, true);
             // 旧版拖高已随 Cards 写入偏好文件，旧文件不再需要。
@@ -238,7 +241,7 @@ public sealed class DesktopPreferenceStore
         CardStateStore.Restore(preferences.Cards);
         // 迁移了旧版效果卡片拖高时立即保存一次，旧文件随之删除。
         if (LegacyCardHeightsPath is { } legacy && File.Exists(legacy)) Save(DesktopPreferences.Current);
-        Pages.Rooms.RoomsPreference.Restore(preferences.RoomsNicknameSource);
+        Pages.Rooms.RoomsPreference.Restore(preferences.RoomsNicknameSource, preferences.RoomsArrangement);
         Pages.Combat.CombatDetailPreference.Restore(preferences.CombatWindow);
         Pages.Combat.CombatNumberFormat.Restore(preferences.CombatCompactNumbers);
         EventHandler save = (_, _) => Save(DesktopPreferences.Current);
