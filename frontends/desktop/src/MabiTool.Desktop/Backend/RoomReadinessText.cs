@@ -73,7 +73,7 @@ public static class RoomReadinessText
     {
         "BAD_NICKNAME" => Pick("昵称需 1–20 字", "暱稱需 1–20 字"),
         "MEMBER_NOT_READY" => Pick("有选中的成员未就绪", "有選中的成員未就緒"),
-        "NO_ENSEMBLE_INITIATOR" => Pick("请指定并勾选至少一位乐谱使用者", "請指定並勾選至少一位樂譜使用者"),
+        "NO_ENSEMBLE_INITIATOR" => Pick("参与的成员里至少要有一位用自己的乐谱", "參與的成員裡至少要有一位用自己的樂譜"),
         "CANNOT_KICK_HOST" => Pick("房主退出请点「关闭房间」", "房主退出請點「關閉房間」"),
         "BAD_ENSEMBLE_GROUP" => Pick("组号应为 1–24", "組號應為 1–24"),
         "BAD_ENSEMBLE_ORDER" => Pick("顺序应为 1–24 且组内连续", "順序應為 1–24 且組內連續"),
@@ -90,7 +90,7 @@ public static class RoomReadinessText
         "ROOM_NOT_FOUND" or "SESSION_EXPIRED" => Pick("房间已失效，请重新创建或加入", "房間已失效，請重新建立或加入"),
         "ROOM_FULL" => Pick("房间已满", "房間已滿"),
         "RATE_LIMIT" => Pick("操作太快，请稍后再试", "操作太快，請稍後再試"),
-        "BAD_PARTICIPANTS" => Pick("成员有变化，请重新选择参与者", "成員有變化，請重新選擇參與者"),
+        "BAD_PARTICIPANTS" => Pick("成员有变化，请重新勾选参与的成员", "成員有變化，請重新勾選參與的成員"),
         "BAD_COUNTDOWN" => Pick("倒计时需 1–60 秒", "倒數需 1–60 秒"),
         "BAD_DURATION" => Pick("演奏时长需 0.001–86400 秒", "演奏時長需 0.001–86400 秒"),
         "BAD_STOP_RULE" => Pick("停止方式无效，请重新选择", "停止方式無效，請重新選擇"),

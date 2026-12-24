@@ -56,7 +56,7 @@ public sealed class RosterReorder
     private RosterRow? RowAt(object? source, bool allowInteractive)
     {
         var chain = (source as Visual)?.GetSelfAndVisualAncestors().TakeWhile(visual => visual != list).ToList() ?? [];
-        if (!allowInteractive && chain.Any(visual => visual is TextBox or TableInput or ComboBox or TableChoice or CheckBox or Button)) return null;
+        if (!allowInteractive && chain.Any(visual => visual is TextBox or ComboBox or TableChoice or CheckBox or Button)) return null;
         return chain.OfType<Control>().Select(control => control.DataContext).OfType<RosterRow>().FirstOrDefault();
     }
 

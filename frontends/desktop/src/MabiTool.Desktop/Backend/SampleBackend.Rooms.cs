@@ -303,26 +303,32 @@ public sealed partial class SampleBackend
                 roundPhase = "performing";
                 break;
             case "rooms.roster" when index >= 0 && IsRoomOwner:
-                if (Part(1) == "role")
+                if (Part(1) == "score")
                 {
                     var members = GetRooms().Room!.Members;
                     var member = members.First(item => item.Id == Part(0));
-                    var placement = RosterPlan.ChangeRole(members, member, Part(2) == "initiator");
-                    PlaceSampleMember(placement);
-                    Done(RosterPlan.Describe(member, placement));
+                    var plan = RosterPlan.Choose(members, member, Part(2).Length == 0 ? null : Part(2)) ?? [];
+                    foreach (var item in plan) PlaceSampleMember(item);
+                    Done(RosterPlan.Describe(member, members.FirstOrDefault(item => item.Id == Part(2)), plan.Count));
                 }
-                else EditSampleMember(index, Part(1) == "takeover" ? "role" : Part(1), Part(2));
+                else EditSampleMember(index, Part(1), Part(2));
                 break;
             case "rooms.arrange" when IsRoomOwner:
             {
                 var room = GetRooms().Room!;
-                var plan = Part(0) == "each" ? RosterPlan.EachOwnScore(room.Members) : RosterPlan.OneScore(room.Members, room.LeaderId);
+                var plan = RosterPlan.Arrange(Part(0), room.Members, room.LeaderId);
                 foreach (var item in plan) PlaceSampleMember(item);
                 Done(RosterPlan.Describe(Part(0), plan.Count, room.Members));
                 break;
             }
             case "rooms.move" when index >= 0 && IsRoomOwner && int.TryParse(Part(1), out var group):
-                if (group != roomMembers[index].Group) EditSampleMember(index, "group", Part(1));
+                if (group != roomMembers[index].Group)
+                {
+                    var members = GetRooms().Room!.Members;
+                    var member = members.First(item => item.Id == Part(0));
+                    var leader = members.FirstOrDefault(item => item.Group == group && item.Initiator)?.Id ?? string.Empty;
+                    foreach (var item in RosterPlan.Choose(members, member, leader) ?? [new(member.Id, group, member.Initiator)]) PlaceSampleMember(item);
+                }
                 EditSampleMember(roomMembers.FindIndex(member => member.Id == Part(0)), "order", Part(2));
                 break;
         }

@@ -246,16 +246,31 @@ public sealed class LiveBackendTests
             Assert.StartsWith("MabiSync/1|ws", copied);
             Assert.EndsWith("|" + backend.GetRooms().Room!.Code, copied);
             Assert.Contains("邀请已复制", Notice());
-            // 成员编辑：房主把自己移到第 2 组，名单由后端重读。
-            var selfId = backend.GetRooms().SelfId!;
-            await backend.SendIntentAsync("rooms.roster", $"{selfId}\ngroup\n2", token);
-            await Until(() => backend.GetRooms().Self?.Group == 2 || Notice().Contains("请求未完成"), "移到第 2 组");
-            Assert.Equal(2, backend.GetRooms().Self!.Group);
-            Assert.DoesNotContain("请求未完成", Notice());
-            // 一键安排：同一条请求带组号与身份，房间服务照此落位；已经是这样时不再改动。
+            // 乐谱安排：先选“每人用自己的乐谱”，之后进房的人自动落位；已经是这样时不再改动。
+            var room = backend.GetRooms().Room!;
+            MabiTool.Desktop.Pages.Rooms.RoomMember Member(string name) => backend.GetRooms().Room!.Members.Single(item => item.Nickname == name);
+            ScoreChoice Score(string name) => RosterPlan.Current(backend.GetRooms().Room!.Members, Member(name));
+            Task Joined(string name) => Until(() => backend.GetRooms().Room!.Members.Any(item => item.Nickname == name), name + "进房");
+            RoomsPreference.SetArrangement(RosterPlan.Each);
             await backend.SendIntentAsync("rooms.arrange", "each", token);
-            await Until(() => backend.GetRooms().Self is { Group: 1, Initiator: true } || Notice().Contains("请求未完成"), "安排到第 1 组");
-            Assert.StartsWith("已安排好", backend.GetRooms().Feedback!.Text);
+            Assert.StartsWith("已记住：之后进房的人都用自己的乐谱", backend.GetRooms().Feedback!.Text);
+            await using var first = await RoomGuest.JoinAsync(backend.GetRooms().Server.LocalEndpoint!, room.Code, "芙蕾雅", token);
+            await using var second = await RoomGuest.JoinAsync(backend.GetRooms().Server.LocalEndpoint!, room.Code, "小麥田", token);
+            await Joined("芙蕾雅"); await Joined("小麥田");
+            await Until(() => backend.GetRooms().Room!.Members.All(item => item.Initiator), "进房的人自动用自己的乐谱");
+            Assert.Equal(3, backend.GetRooms().Room!.Members.Select(item => item.Group).Distinct().Count());
+            // 单独改一位：加入房主；再由房主去加入另一位，跟着他的人一起过去。
+            await backend.SendIntentAsync("rooms.roster", $"{Member("芙蕾雅").Id}\nscore\n{backend.GetRooms().SelfId}", token);
+            await Until(() => Score("芙蕾雅").LeaderId == backend.GetRooms().SelfId, "芙蕾雅加入房主");
+            await backend.SendIntentAsync("rooms.roster", $"{backend.GetRooms().SelfId}\nscore\n{Member("小麥田").Id}", token);
+            await Until(() => Score("琉特").LeaderId == Member("小麥田").Id && Score("芙蕾雅").LeaderId == Member("小麥田").Id, "两人一起加入小麥田");
+            Assert.DoesNotContain("请求未完成", Notice());
+            // 改过的人不会被自动安排改回去；改为一人用乐谱后，进房的人加入现在用乐谱的那位。
+            RoomsPreference.SetArrangement(RosterPlan.One);
+            await using var third = await RoomGuest.JoinAsync(backend.GetRooms().Server.LocalEndpoint!, room.Code, "艾菈", token);
+            await Joined("艾菈");
+            await Until(() => Score("艾菈") != ScoreChoice.None, "艾菈有乐谱可加入");
+            Assert.Equal(RosterPlan.One, RosterPlan.Arrangement(backend.GetRooms().Room!.Members));
             await backend.SendIntentAsync("rooms.arrange", "one", token);
             Assert.StartsWith("现在已经是这样安排的", backend.GetRooms().Feedback!.Text);
 
@@ -825,6 +840,30 @@ public sealed class LiveBackendTests
         {
             if (deadline.Elapsed > TimeSpan.FromSeconds(60)) Assert.Fail($"等待超时：{what}");
             await Task.Delay(200, TestContext.Current.CancellationToken);
+        }
+    }
+
+    // 用房间协议直接进房的成员，只用来看房主这边怎样安排。
+    private sealed class RoomGuest(System.Net.WebSockets.ClientWebSocket socket) : IAsyncDisposable
+    {
+        public static async Task<RoomGuest> JoinAsync(string endpoint, string code, string nickname, CancellationToken token)
+        {
+            var socket = new System.Net.WebSockets.ClientWebSocket();
+            await socket.ConnectAsync(new Uri(endpoint), token);
+            var guest = new RoomGuest(socket);
+            await guest.SendAsync(new { type = "hello", product = "MabiSync", protocolVersion = 1, features = new { } }, token);
+            await guest.SendAsync(new { type = "join", code, nickname }, token);
+            return guest;
+        }
+
+        private Task SendAsync(object message, CancellationToken token) =>
+            socket.SendAsync(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(message), System.Net.WebSockets.WebSocketMessageType.Text, true, token);
+
+        public ValueTask DisposeAsync()
+        {
+            socket.Abort();
+            socket.Dispose();
+            return ValueTask.CompletedTask;
         }
     }
 

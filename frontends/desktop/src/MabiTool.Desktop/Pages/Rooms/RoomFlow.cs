@@ -97,18 +97,19 @@ public static class RoomFlow
         // 身份摘要（Workflow.RefreshRoleLayout）。
         var roleSummary = !inRoom ? Pick("创建房间，或接受好友邀请", "建立房間，或接受好友邀請")
             : mode == "ensemble" && self is not null
-                ? Pick($"{(host ? "房主" : "成员")} · 第 {self.Group} 组 · {(self.Initiator ? "乐谱使用者" : "参与者")} · 第 {self.Order} 位 · 乐器：{InstrumentText(self.Instrument)}",
-                    $"{(host ? "房主" : "成員")} · 第 {self.Group} 組 · {(self.Initiator ? "樂譜使用者" : "參與者")} · 第 {self.Order} 位 · 樂器：{InstrumentText(self.Instrument)}")
+                ? Pick($"{(host ? "房主" : "成员")} · {RosterPlan.Current(room!.Members, self).Text} · 乐器：{InstrumentText(self.Instrument)}",
+                    $"{(host ? "房主" : "成員")} · {RosterPlan.Current(room!.Members, self).Text} · 樂器：{InstrumentText(self.Instrument)}")
                 : host ? Pick("房主 · 管理本轮参与者与开始时间", "房主 · 管理本輪參與者與開始時間") : Pick("成员 · 准备本机动作", "成員 · 準備本機動作");
 
         // 本机动作卡的身份说明（Ensemble.RefreshEnsembleRoster）。
         var roleLine = mode != "ensemble" ? string.Empty
-            : !inRoom ? Pick("入房后由房主分组。", "入房後由房主分組。")
+            : !inRoom ? Pick("入房后由房主安排用谁的乐谱。", "入房後由房主安排用誰的樂譜。")
             : self is null ? Pick("等待房间成员信息。", "等待房間成員資訊。")
-            : joiner ? Pick($"第 {self.Group} 组 · 第 {self.Order} 位加入。设好停止键后点「就绪」。",
-                $"第 {self.Group} 組 · 第 {self.Order} 位加入。設好停止鍵後點「就緒」。")
-            : Pick($"第 {self.Group} 组 · 乐谱使用者。设好乐谱按钮与停止键。",
-                $"第 {self.Group} 組 · 樂譜使用者。設好樂譜按鈕與停止鍵。");
+            : joiner ? RosterPlan.LeaderOf(room!.Members, self) is { } leader
+                ? Pick($"第 {self.Order - 1} 个加入 {leader.Nickname} 的演奏。设好停止键后点「就绪」。",
+                    $"第 {self.Order - 1} 個加入 {leader.Nickname} 的演奏。設好停止鍵後點「就緒」。")
+                : Pick("还没有选择加入谁的演奏，请房主在成员表里选择。", "還沒有選擇加入誰的演奏，請房主在成員表裡選擇。")
+            : Pick("用自己的乐谱。设好乐谱按钮与停止键。", "用自己的樂譜。設好樂譜按鈕與停止鍵。");
 
         // 阶段（RefreshStatusView）。本轮结束或没有本轮时显示就绪情况。
         string phase;
@@ -136,7 +137,7 @@ public static class RoomFlow
             {
                 "committed" or "performing" when wrapUp is { } wrap => wrap.Text,
                 "preparing" => Pick("正在准备", "正在準備"),
-                "committed" or "performing" when joiner => Pick("等待组内加入", "等待組內加入"),
+                "committed" or "performing" when joiner => Pick("等待加入演奏", "等待加入演奏"),
                 "committed" when receipt is not null => receipt.Status switch
                 {
                     "executed" => Pick("本机操作已执行", "本機操作已執行"),
@@ -174,7 +175,7 @@ public static class RoomFlow
                 : round!.Phase == "interrupted"
                     ? host ? Pick("请选择全员停止或继续", "請選擇全員停止或繼續") : Pick("等待房主决定停止或继续", "等待房主決定停止或繼續")
                     : joiner
-                        ? Pick("按列表顺序加入本组演奏", "按列表順序加入本組演奏")
+                        ? Pick("请在游戏里按列表的先后加入", "請在遊戲裡按列表的先後加入")
                         : data.Simulation ? Pick("正在模拟，结果见执行记录", "正在模擬，結果見執行紀錄")
                             : Pick("请保持游戏在前台", "請保持遊戲在前景");
         }
@@ -347,8 +348,8 @@ public static class RoomFlow
             RoomInstruments.Missing(data.OwnedInstruments?.GetValueOrDefault(member.Id), member.Instrument)).ToList();
         if (missing.Count == 0) return string.Empty;
         var names = string.Join("、", missing.Select(member => $"{member.Nickname}（{member.Instrument}）"));
-        return Pick($"包里没有指定乐器的成员：{names}。请换成没标“没有”的乐器，或改为“未指定”用手上的乐器。",
-            $"包裡沒有指定樂器的成員：{names}。請換成沒標「沒有」的樂器，或改為「未指定」用手上的樂器。");
+        return Pick($"包里没有指定乐器的成员：{names}。请改成没有“无”标签的乐器，或改为“未指定”用手上的乐器。",
+            $"包裡沒有指定樂器的成員：{names}。請改成沒有「無」標籤的樂器，或改為「未指定」用手上的樂器。");
     }
 
     private static string CycleWaitingText(string? status) => status switch

@@ -35,6 +35,11 @@
               Command="{Binding $parent[UserControl].((rooms:RoomsPageModel)DataContext).StopRuleCommand}"
               IsEnabled="{Binding $parent[UserControl].((rooms:RoomsPageModel)DataContext).Status.CanEditHostSettings}" />
     </DataTemplate>
+    <DataTemplate x:Key="ArrangementOption" DataType="rooms:RoomChoice">
+      <Button Classes="segment" Classes.active="{Binding Selected}" Content="{Binding Label}" CommandParameter="{Binding Value}"
+              Command="{Binding $parent[UserControl].((rooms:RoomsPageModel)DataContext).ArrangeCommand}"
+              IsEnabled="{Binding $parent[UserControl].((rooms:RoomsPageModel)DataContext).CanEditRoster}" />
+    </DataTemplate>
     <DataTemplate x:Key="ServerModeOption" DataType="rooms:RoomChoice">
       <Button Classes="segment" Classes.active="{Binding Selected}" Content="{Binding Label}" CommandParameter="{Binding Value}"
               Command="{Binding $parent[UserControl].((rooms:RoomsPageModel)DataContext).ServerModeCommand}" />
@@ -397,55 +402,16 @@
           <!-- 3 成员表（原工具 RosterCard）：只在房间里。 -->
           <controls:Card x:Name="RosterPanel" CardId="roster" Title="{Binding RosterTitle}" Padding="16,12" IsVisible="{Binding InRoom}">
             <StackPanel Spacing="10">
-              <TextBlock Classes="note" Text="{Binding RosterHint}" IsVisible="{Binding IsEnsemble}" />
-              <!-- 一键安排分组与身份：只对勾选参与的成员。 -->
-              <WrapPanel x:Name="ArrangeButtons" IsVisible="{Binding ShowArrange}">
-                <Button x:Name="ArrangeEachButton" Classes="chip" Margin="0,0,8,6" Content="{DynamicResource R.ArrangeEach}" ToolTip.Tip="{DynamicResource R.ArrangeEachTip}"
-                        Command="{Binding IntentCommand}" CommandParameter="rooms.arrange:each" IsEnabled="{Binding CanEditRoster}" />
-                <Button x:Name="ArrangeOneButton" Classes="chip" Margin="0,0,8,6" Content="{DynamicResource R.ArrangeOne}" ToolTip.Tip="{DynamicResource R.ArrangeOneTip}"
-                        Command="{Binding IntentCommand}" CommandParameter="rooms.arrange:one" IsEnabled="{Binding CanEditRoster}" />
-              </WrapPanel>
+              <!-- 整个房间的乐谱安排：一次点选，之后进房的人也照此安排。 -->
+              <controls:SelectionBorder x:Name="ArrangeSwitch" Classes="segmented" HorizontalAlignment="Left" IsVisible="{Binding ShowArrange}">
+                <ItemsControl controls:StableItems.Source="{Binding Arrangements}" ItemTemplate="{StaticResource ArrangementOption}" ItemsPanel="{StaticResource Wrap}" />
+              </controls:SelectionBorder>
+              <TextBlock x:Name="RosterHintText" Classes="note" Text="{Binding RosterHint}" IsVisible="{Binding HasRosterHint}" />
               <TextBlock x:Name="InstrumentNoticeText" Classes="note unconfirmed" Text="{Binding InstrumentNotice}" IsVisible="{Binding HasInstrumentNotice}" />
               <!-- 成员表：行的先后代表分组与顺位，不提供排序、筛选与列顺序；可调列宽、多选与复制，行可拖动调整分组与顺序。 -->
-              <!-- 合奏：组、顺序、乐器、合奏身份、参与、昵称、状态、加入状态。 -->
+              <!-- 合奏：参与、昵称、乐谱（用自己的或加入谁）、乐器、状态。用同一份乐谱的人排在一起、同一种颜色，加入的人缩进。 -->
               <tables:DataTable x:Name="EnsembleRows" TableId="rooms.ensemble" ItemsSource="{Binding Rows}" IsVisible="{Binding IsEnsemble}"
                                 AllowSort="False" AllowFilter="False" AllowReorder="False" AllowColumnMenu="False" BodyMaxHeight="Infinity" Virtualize="False">
-                <tables:TableColumn Id="group" HeaderKey="R.ColGroup" Path="GroupText" Width="84" MinWidth="64" Kind="Number">
-                  <tables:TableColumn.CellTemplate>
-                    <DataTemplate DataType="rooms:RosterRow">
-                      <Grid Margin="0,4">
-                        <Border Background="{Binding GroupBrush}" CornerRadius="10" Margin="0,-2" />
-                        <Border Width="4" HorizontalAlignment="Left" Background="{Binding GroupStripe}" CornerRadius="2" Margin="4,2" />
-                        <tables:TableInput Margin="14,0,4,0" Tag="group" Text="{Binding GroupText}" IsReadOnly="{Binding ReadOnly}" TextAlignment="Center"
-                                           Committed="OnCellCommitted" AutomationProperties.Name="{DynamicResource R.ColGroup}" />
-                      </Grid>
-                    </DataTemplate>
-                  </tables:TableColumn.CellTemplate>
-                </tables:TableColumn>
-                <tables:TableColumn Id="order" HeaderKey="R.ColOrder" Path="OrderText" Width="64" MinWidth="56" Kind="Number">
-                  <tables:TableColumn.CellTemplate>
-                    <DataTemplate DataType="rooms:RosterRow">
-                      <tables:TableInput Margin="2,4" Tag="order" Text="{Binding OrderText}" IsReadOnly="{Binding ReadOnly}" TextAlignment="Center"
-                                         Committed="OnCellCommitted" AutomationProperties.Name="{DynamicResource R.ColOrder}" />
-                    </DataTemplate>
-                  </tables:TableColumn.CellTemplate>
-                </tables:TableColumn>
-                <tables:TableColumn Id="instrument" HeaderKey="R.ColInstrument" Path="Instrument" Width="160" MinWidth="90">
-                  <tables:TableColumn.CellTemplate>
-                    <DataTemplate DataType="rooms:RosterRow">
-                      <tables:TableChoice ItemsSource="{Binding Instruments}" SelectedItem="{Binding Instrument}" IsEnabled="{Binding CanEdit}"
-                                          AutomationProperties.Name="{DynamicResource R.ColInstrument}" />
-                    </DataTemplate>
-                  </tables:TableColumn.CellTemplate>
-                </tables:TableColumn>
-                <tables:TableColumn Id="role" HeaderKey="R.ColRole" Path="Role" Width="140" MinWidth="90">
-                  <tables:TableColumn.CellTemplate>
-                    <DataTemplate DataType="rooms:RosterRow">
-                      <tables:TableChoice ItemsSource="{Binding Roles}" SelectedIndex="{Binding RoleIndex}" IsEnabled="{Binding CanEdit}"
-                                          AutomationProperties.Name="{DynamicResource R.ColRole}" />
-                    </DataTemplate>
-                  </tables:TableColumn.CellTemplate>
-                </tables:TableColumn>
                 <tables:TableColumn Id="selected" HeaderKey="R.ColSelected" Path="SelectedText" Width="64" MinWidth="52">
                   <tables:TableColumn.CellTemplate>
                     <DataTemplate DataType="rooms:RosterRow">
@@ -455,15 +421,34 @@
                     </DataTemplate>
                   </tables:TableColumn.CellTemplate>
                 </tables:TableColumn>
-                <tables:TableColumn Id="name" HeaderKey="R.ColName" Path="Nickname" Width="200" MinWidth="100" Fill="True">
+                <tables:TableColumn Id="name" HeaderKey="R.ColName" Path="Nickname" Width="200" MinWidth="110" Fill="True">
                   <tables:TableColumn.CellTemplate>
                     <DataTemplate DataType="rooms:RosterRow">
-                      <DockPanel Margin="6,0" VerticalAlignment="Center" ToolTip.Tip="{Binding Tip}">
-                        <Border DockPanel.Dock="Right" Classes="state" IsVisible="{Binding IsSelf}">
-                          <TextBlock FontSize="12" FontWeight="Bold" Text="{DynamicResource R.Self}" />
-                        </Border>
-                        <TextBlock Classes="name" Classes.strong="{Binding IsSelf}" Text="{Binding Nickname}" />
-                      </DockPanel>
+                      <Grid ToolTip.Tip="{Binding Tip}">
+                        <Border Width="4" HorizontalAlignment="Left" Background="{Binding GroupStripe}" CornerRadius="2" Margin="2,4" />
+                        <DockPanel Margin="14,0,6,0" VerticalAlignment="Center">
+                          <Border DockPanel.Dock="Right" Classes="state" IsVisible="{Binding IsSelf}">
+                            <TextBlock FontSize="12" FontWeight="Bold" Text="{DynamicResource R.Self}" />
+                          </Border>
+                          <TextBlock Classes="name" Classes.strong="{Binding IsSelf}" Margin="{Binding NameMargin}" Text="{Binding Nickname}" />
+                        </DockPanel>
+                      </Grid>
+                    </DataTemplate>
+                  </tables:TableColumn.CellTemplate>
+                </tables:TableColumn>
+                <tables:TableColumn Id="score" HeaderKey="R.ColScore" Path="Score" Width="190" MinWidth="120">
+                  <tables:TableColumn.CellTemplate>
+                    <DataTemplate DataType="rooms:RosterRow">
+                      <tables:TableChoice Name="ScoreCell" ItemsSource="{Binding Scores}" SelectedItem="{Binding Score}" IsEnabled="{Binding CanEdit}"
+                                          AutomationProperties.Name="{DynamicResource R.ColScore}" />
+                    </DataTemplate>
+                  </tables:TableColumn.CellTemplate>
+                </tables:TableColumn>
+                <tables:TableColumn Id="instrument" HeaderKey="R.ColInstrument" Path="Instrument" Width="190" MinWidth="110">
+                  <tables:TableColumn.CellTemplate>
+                    <DataTemplate DataType="rooms:RosterRow">
+                      <tables:TableChoice Name="InstrumentCell" ItemsSource="{Binding Instruments}" SelectedItem="{Binding Instrument}" IsEnabled="{Binding CanEdit}"
+                                          Searchable="True" AutomationProperties.Name="{DynamicResource R.ColInstrument}" />
                     </DataTemplate>
                   </tables:TableColumn.CellTemplate>
                 </tables:TableColumn>

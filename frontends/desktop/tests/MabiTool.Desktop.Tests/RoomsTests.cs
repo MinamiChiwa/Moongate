@@ -220,53 +220,89 @@ public sealed class RoomsTests
         return state;
     }
 
-    [AvaloniaFact]
-    public void ArrangingAllMembersPutsEveryScoreUserInAnOwnGroupOrEveryoneInOne()
+    private static RoomMember[] After(IReadOnlyList<RoomMember> members, IEnumerable<RosterPlacement> plan)
     {
-        // 新房间：房主是乐谱使用者，加入的人都是第 1 组的参与者。
+        var state = Applied(members, plan);
+        return [.. members.Select(member => member with { Group = state[member.Id].Group, Initiator = state[member.Id].Initiator })];
+    }
+
+    [AvaloniaFact]
+    public void OneChoiceForTheWholeRoomFitsEveryStartingPoint()
+    {
+        // 新房间：房主用乐谱，进房的人默认都加入他。
         RoomMember[] fresh = [Player("h", 1, 1, true), Player("a", 1, 2, false), Player("b", 1, 3, false), Player("c", 1, 4, false, selected: false)];
-        var each = RosterPlan.EachOwnScore(fresh);
-        Assert.Equal([new("a", 2, true), new("b", 3, true)], each);
-        // 任意原来的安排（含同组换位、不参与的成员占着组）之后，参与的成员各占一组且都是乐谱使用者；再点一次不再改动。
+        Assert.Equal(RosterPlan.One, RosterPlan.Arrangement(fresh));
+        Assert.Equal([new("a", 2, true), new("b", 3, true), new("c", 4, true)], RosterPlan.Arrange(RosterPlan.Each, fresh, "h"));
         RoomMember[][] cases =
         [
             fresh,
             [Player("a", 1, 1, true), Player("b", 1, 2, false), Player("h", 2, 1, true), Player("c", 3, 1, true)],
-            [Player("c", 1, 1, true, selected: false), Player("h", 1, 2, false), Player("a", 5, 1, false), Player("b", 5, 2, false)]
+            [Player("c", 1, 1, true, selected: false), Player("h", 1, 2, false), Player("a", 5, 1, false), Player("b", 5, 2, false)],
+            [Player("h", 1, 1, false), Player("a", 1, 2, false)]
         ];
         foreach (var members in cases)
-        {
-            var playing = members.Where(member => member.Selected).Select(member => member.Id).ToList();
-            var separate = Applied(members, RosterPlan.EachOwnScore(members));
-            Assert.All(playing, id => Assert.True(separate[id].Initiator));
-            Assert.Equal(playing.Count, playing.Select(id => separate[id].Group).Distinct().Count());
-            Assert.Empty(RosterPlan.EachOwnScore([.. members.Select(member => member with { Group = separate[member.Id].Group, Initiator = separate[member.Id].Initiator })]));
-
-            var together = Applied(members, RosterPlan.OneScore(members, "h"));
-            Assert.All(playing, id => Assert.Equal(1, together[id].Group));
-            Assert.Single(playing, id => together[id].Initiator);
-            Assert.Empty(RosterPlan.OneScore([.. members.Select(member => member with { Group = together[member.Id].Group, Initiator = together[member.Id].Initiator })], "h"));
-        }
-        // 只用一份乐谱：现在只有一位乐谱使用者时保持是他，几位都是时由总指挥担任。
-        Assert.True(Applied(fresh, RosterPlan.OneScore(fresh, "a"))["h"].Initiator);
-        Assert.True(Applied(cases[1], RosterPlan.OneScore(cases[1], "b")).Single(pair => pair.Value.Initiator).Key == "b");
-        Assert.Empty(RosterPlan.OneScore([Player("h", 1, 1, true, selected: false)], "h"));
+            foreach (var arrangement in new[] { RosterPlan.Each, RosterPlan.One })
+            {
+                var arranged = After(members, RosterPlan.Arrange(arrangement, members, "h"));
+                Assert.Equal(arrangement, RosterPlan.Arrangement(arranged));
+                Assert.All(arranged, member => Assert.NotEqual(ScoreChoice.None, RosterPlan.Current(arranged, member)));
+                Assert.Equal(arrangement == RosterPlan.Each ? members.Length : 1, arranged.Select(member => member.Group).Distinct().Count());
+                Assert.Empty(RosterPlan.Arrange(arrangement, arranged, "h"));
+            }
+        // 一人用乐谱：现在参与的人里只有一位在用时仍是他，几位都在用时取总指挥；没有参与的人不当选。
+        string Playing(RoomMember[] members, string conductor) => After(members, RosterPlan.Arrange(RosterPlan.One, members, conductor)).Single(member => member.Initiator).Id;
+        Assert.Equal("h", Playing(fresh, "a"));
+        Assert.Equal("h", Playing(cases[1], "h"));
+        Assert.Equal("a", Playing(cases[1], "a"));
+        Assert.Equal("h", Playing(cases[2], "c"));
+        // 单独调整过的名单两种都不是；只有一个人时不下结论。
+        Assert.Null(RosterPlan.Arrangement(cases[1]));
+        Assert.Null(RosterPlan.Arrangement([fresh[0]]));
+        Assert.Empty(RosterPlan.Arrange(RosterPlan.Each, [fresh[0]], "h"));
     }
 
     [AvaloniaFact]
-    public void ChangingOneMembersRoleFindsAGroupWithoutReplacingAnyone()
+    public void ChoosingAScoreNeverLeavesAnyoneWithoutOne()
     {
-        RoomMember[] members = [Player("h", 1, 1, true), Player("a", 1, 2, false), Player("b", 3, 1, true)];
-        // 本组已有乐谱使用者：放到最小的空组。
-        Assert.Equal(new RosterPlacement("a", 2, true), RosterPlan.ChangeRole(members, members[1], true));
-        // 单独一组的人改为参与者：并入有乐谱使用者的组。
-        Assert.Equal(new RosterPlacement("b", 1, false), RosterPlan.ChangeRole(members, members[2], false));
-        // 组里还有别人时留在本组；本组没有乐谱使用者时直接担任。
-        Assert.Equal(new RosterPlacement("h", 1, false), RosterPlan.ChangeRole(members, members[0], false));
-        RoomMember[] vacant = [Player("h", 1, 1, false), Player("a", 1, 2, false)];
-        Assert.Equal(new RosterPlacement("a", 1, true), RosterPlan.ChangeRole(vacant, vacant[1], true));
-        // 没有别的组可加入时原地不动。
-        Assert.Equal(new RosterPlacement("h", 1, false), RosterPlan.ChangeRole([members[0]], members[0], false));
+        UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
+        RoomMember[] members = [Player("h", 1, 1, true), Player("a", 1, 2, false), Player("d", 1, 3, false), Player("b", 3, 1, true)];
+        Assert.Equal(["用自己的乐谱", "加入 b"], RosterPlan.Choices(members, members[0]).Select(choice => choice.Text));
+        Assert.Equal(["用自己的乐谱", "加入 h", "加入 b"], RosterPlan.Choices(members, members[1]).Select(choice => choice.Text));
+        Assert.Equal(("用自己的乐谱", "加入 h"), (RosterPlan.Current(members, members[0]).Text, RosterPlan.Current(members, members[1]).Text));
+        // 用自己的乐谱：放到空的组，不影响别人；已经是时不改。
+        Assert.Equal([new("a", 2, true)], RosterPlan.Choose(members, members[1], null)!);
+        Assert.Empty(RosterPlan.Choose(members, members[0], null)!);
+        Assert.Equal([new("a", 3, false)], RosterPlan.Choose(members, members[1], "b")!);
+        // 有人加入自己时一起跟过去。
+        Assert.Equal([new("h", 3, false), new("a", 3, false), new("d", 3, false)], RosterPlan.Choose(members, members[0], "b")!);
+        // 选的人已不用自己的乐谱、是自己或已离开：不改。
+        Assert.Null(RosterPlan.Choose(members, members[0], "a")); Assert.Null(RosterPlan.Choose(members, members[0], "h")); Assert.Null(RosterPlan.Choose(members, members[0], "gone"));
+        // 用乐谱的人离开后，加入他的人显示未选择，可以直接改为用自己的。
+        RoomMember[] left = [Player("a", 1, 1, false), Player("h", 2, 1, true)];
+        Assert.Equal("未选择", RosterPlan.Current(left, left[0]).Text);
+        Assert.Equal([new("a", 1, true)], RosterPlan.Choose(left, left[0], null)!);
+        // 任意名单里改任意一位，都没有人落空。
+        foreach (var member in members)
+            foreach (var choice in RosterPlan.Choices(members, member))
+            {
+                var after = After(members, RosterPlan.Choose(members, member, choice.LeaderId)!);
+                Assert.Equal(choice, RosterPlan.Current(after, after.Single(item => item.Id == member.Id)));
+                Assert.All(after, item => Assert.NotEqual(ScoreChoice.None, RosterPlan.Current(after, item)));
+            }
+    }
+
+    [AvaloniaFact]
+    public void NewcomersFollowTheRememberedArrangement()
+    {
+        RoomMember[] members = [Player("h", 1, 1, true), Player("a", 2, 1, true), Player("n", 1, 2, false), Player("m", 1, 3, false)];
+        Assert.Equal([new("n", 3, true), new("m", 4, true)], RosterPlan.Newcomers(RosterPlan.Each, members, ["n", "m"]));
+        // 只处理刚进房的人：m 是房主先前安排的，不动。
+        Assert.Equal([new("n", 3, true)], RosterPlan.Newcomers(RosterPlan.Each, members, ["n"]));
+        Assert.Empty(RosterPlan.Newcomers(RosterPlan.One, members, ["n", "m"]));
+        // 默认进入的第 1 组没有人用乐谱：加入现在用乐谱的人；谁都没有用时不动。
+        RoomMember[] elsewhere = [Player("h", 2, 2, false), Player("a", 2, 1, true), Player("n", 1, 1, false)];
+        Assert.Equal([new("n", 2, false)], RosterPlan.Newcomers(RosterPlan.One, elsewhere, ["n"]));
+        Assert.Empty(RosterPlan.Newcomers(RosterPlan.One, [Player("h", 1, 1, false), Player("n", 1, 2, false)], ["n"]));
     }
 
     [AvaloniaFact]
@@ -292,52 +328,168 @@ public sealed class RoomsTests
         // 没有名称目录时用内置列表；成员已指定的乐器始终在列表里。
         var backend = new SampleBackend();
         var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
-        try { Assert.Contains("魯特琴", ((RoomsPageModel)Page<RoomsPage>(window).DataContext!).Rows[0].Instruments); }
+        try { Assert.Contains("魯特琴", ((RoomsPageModel)Page<RoomsPage>(window).DataContext!).Rows[0].Instruments.Select(choice => choice.Name)); }
         finally { window.Close(); }
         Assert.Equal(RoomInstruments.Defaults.Count, RoomInstruments.Defaults.Distinct().Count());
     }
 
     [AvaloniaFact]
-    public void HostArrangesGroupsWithOneClickAndRoleChangesKeepTheOtherScoreUser()
+    public void HostArrangesScoresWithOneChoicePerMemberAndNoGroupNumbers()
     {
+        UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
+        RoomsPreference.Restore();
         var backend = new SampleBackend();
         var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
         try
         {
             var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
             RosterRow Row(string id) => model.Rows.Single(row => row.Id == id);
-            model.EditCell(Row("m2"), "role", "initiator");
-            LayoutProbe.Settle();
-            Assert.Equal((3, true), (Row("m2").Member.Group, Row("m2").Member.Initiator));
-            Assert.True(Row("m1").Member.Initiator);
-            Assert.Equal("已将 芙蕾雅 设为乐谱使用者，单独放到第 3 组。", model.FeedbackText);
+            string? Active() => model.Arrangements.SingleOrDefault(choice => choice.Selected)?.Label;
+            Button Segment(string label) => Named<SelectionBorder>(window, "ArrangeSwitch").GetVisualDescendants().OfType<Button>().Single(button => (string?)button.Content == label);
+            // 表里只有参与、昵称、乐谱、乐器、状态，没有组号、顺序与身份。
+            Assert.Equal(["参与", "昵称", "乐谱", "乐器", "状态"], Named<DataTable>(window, "EnsembleRows").Columns.Select(column => column.Id).Take(5).Select(id => id switch
+            { "selected" => "参与", "name" => "昵称", "score" => "乐谱", "instrument" => "乐器", "state" => "状态", _ => id }));
+            Assert.Equal(["用自己的乐谱", "加入 琉特", "加入 琉特", "用自己的乐谱", "加入 北境旅人"], model.Rows.Select(row => row.Score.Text));
+            Assert.Null(Active());
 
-            Click(window, Named<Button>(window, "ArrangeEachButton"));
+            // 一次选择就改好一位：不用知道组号，也不影响别人。
+            Row("m2").Score = Row("m2").Scores[0];
+            LayoutProbe.Settle();
+            Assert.Equal(("rooms.roster", "m2\nscore\n"), backend.UiIntents[^1]);
+            Assert.Equal("芙蕾雅 改为用自己的乐谱。", model.FeedbackText);
+            Assert.Equal(["用自己的乐谱", "加入 琉特", "用自己的乐谱"], new[] { "m1", "m3", "m2" }.Select(id => Row(id).Score.Text));
+            // 有人加入的那位改去加入别人：原来加入他的人一起过去。
+            Row("m1").Score = Row("m1").Scores.Single(choice => choice.LeaderId == "m2");
+            LayoutProbe.Settle();
+            Assert.Equal(["加入 芙蕾雅", "加入 芙蕾雅", "用自己的乐谱"], new[] { "m1", "m3", "m2" }.Select(id => Row(id).Score.Text));
+            Assert.Equal("琉特 改为加入 芙蕾雅，原来加入 琉特 的 1 人也一起过去。", model.FeedbackText);
+            var count = backend.UiIntents.Count;
+            Row("m1").Score = Row("m1").Score;
+            Assert.Equal(count, backend.UiIntents.Count);
+
+            // 整个房间：点一次全部排好，并记住给之后进房的人。
+            Click(window, Segment("每人用自己的乐谱"));
             LayoutProbe.Settle();
             Assert.Equal(("rooms.arrange", "each"), backend.UiIntents[^1]);
-            // 艾菈没有勾选参与，不安排。
-            var playing = model.Rows.Where(row => row.Selected).ToList();
-            Assert.Equal([1, 2, 3, 4], playing.Select(row => row.Member.Group));
-            Assert.All(playing, row => Assert.True(row.Member.Initiator));
-            Assert.StartsWith("已安排好：每人单独一组", model.FeedbackText);
-
-            Click(window, Named<Button>(window, "ArrangeOneButton"));
+            Assert.All(model.Rows, row => Assert.Equal(ScoreChoice.Own, row.Score));
+            Assert.Equal(("每人用自己的乐谱", RosterPlan.Each), (Active(), RoomsPreference.Arrangement));
+            Assert.False(model.HasRosterHint);
+            Click(window, Segment("一人用乐谱，其他人加入"));
             LayoutProbe.Settle();
-            playing = model.Rows.Where(row => row.Selected).ToList();
-            Assert.All(playing, row => Assert.Equal(1, row.Member.Group));
-            Assert.Equal("m1", Assert.Single(playing, row => row.Member.Initiator).Id);
-            // 行菜单的替换：留在本组，原来的乐谱使用者改为参与者。
-            model.EditCell(Row("m4"), "takeover", "initiator");
-            LayoutProbe.Settle();
-            Assert.Equal("m4", Assert.Single(model.Rows, row => row.Member.Group == 1 && row.Member.Initiator).Id);
+            Assert.Equal(("一人用乐谱，其他人加入", RosterPlan.One), (Active(), RoomsPreference.Arrangement));
+            Assert.Equal("m1", Assert.Single(model.Rows, row => row.Member.Initiator).Id);
+            Assert.StartsWith("加入同一个人的几位，按列表的先后", model.RosterHint);
             Assert.Empty(LayoutProbe.FindTextOverflow(window));
         }
-        finally { window.Close(); }
+        finally { window.Close(); RoomsPreference.Restore(); }
 
-        // 成员看不到安排按钮。
+        // 成员看得到各人用谁的乐谱，看不到安排的开关。
         var member = LayoutProbe.Open(new SampleBackend { IsRoomOwner = false }, 1280, 860, "rooms");
-        try { Assert.False(Named<WrapPanel>(member, "ArrangeButtons").IsVisible); }
+        try { Assert.False(Named<SelectionBorder>(member, "ArrangeSwitch").IsVisible); }
         finally { member.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void TheArrangementIsRememberedAcrossRestarts()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "moongate-arrangement-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            RoomsPreference.Restore();
+            var store = new DesktopPreferenceStore(Path.Combine(directory, "preferences.json"));
+            Assert.Equal(RosterPlan.One, DesktopPreferences.Current.RoomsArrangement);
+            RoomsPreference.SetArrangement(RosterPlan.Each);
+            store.Save(DesktopPreferences.Current);
+            RoomsPreference.Restore();
+            Assert.Equal(RosterPlan.Each, store.Load().RoomsArrangement);
+            RoomsPreference.Restore(arrangement: store.Load().RoomsArrangement);
+            Assert.Equal(RosterPlan.Each, RoomsPreference.Arrangement);
+            // 旧文件没有这一项、或内容认不出：一人用乐谱。
+            RoomsPreference.Restore(arrangement: "?");
+            Assert.Equal(RosterPlan.One, RoomsPreference.Arrangement);
+        }
+        finally
+        {
+            RoomsPreference.Restore();
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void InstrumentSearchAcceptsOriginalSimplifiedPinyinAndInitials()
+    {
+        string[] names = ["鋼琴", "2和弦鋼琴", "永恆支配鋼琴", "長笛", "聖索拉長笛", "魯特琴", "夏盧莫管", "三和音豎琴", "大鼓", "綠葉鈴鐺"];
+        string[] Found(string query) => [.. names.Select(name => (name, Rank: ChineseSearch.Rank(name, query))).Where(item => item.Rank is not null).OrderBy(item => item.Rank).Select(item => item.name)];
+        // 原文、简体、全拼、首字母、混写与只输入一半；完全相同的排最前，其次是开头相同的。
+        foreach (var query in new[] { "鋼琴", "钢琴", "gangqin", "gang qin", "gang'qin", "GQ", "gq", "gangq", "gqin", "gangqi" })
+            Assert.Equal(["鋼琴", "2和弦鋼琴", "永恆支配鋼琴"], Found(query).Take(3));
+        Assert.Equal(["長笛", "聖索拉長笛"], Found("长笛"));
+        // 多音字按乐器里的读法也能找到。
+        Assert.Equal(["長笛", "聖索拉長笛"], Found("changdi")); Assert.Equal(["長笛", "聖索拉長笛"], Found("cd"));
+        Assert.Equal(["魯特琴"], Found("lutq")); Assert.Equal(["夏盧莫管"], Found("xlmg")); Assert.Equal(["夏盧莫管"], Found("卢莫"));
+        Assert.Equal(["2和弦鋼琴"], Found("2hx")); Assert.Equal(["2和弦鋼琴"], Found("2和弦")); Assert.Equal(["三和音豎琴"], Found("sanheyin")); Assert.Equal(["三和音豎琴"], Found("shuq"));
+        Assert.Equal(["綠葉鈴鐺"], Found("lvye")); Assert.Equal(["綠葉鈴鐺"], Found("luye"));
+        // 游戏里“3和音”“三和音”两种写法都有，互相都能搜到；名称里的空格不影响。
+        foreach (var query in new[] { "3和音", "三和音", "3hy", "sanhy", "shy", "sanheyin" })
+            Assert.All(new[] { "三和音豎琴", "3和音冰凍暴風琉特" }, name => Assert.NotNull(ChineseSearch.Rank(name, query)));
+        Assert.Equal(2, ChineseSearch.Rank("2和音 深紅邊緣 琉特", "深红边缘琉特")); Assert.Equal(4, ChineseSearch.Rank("2和音 深紅邊緣 琉特", "shbylt"));
+        Assert.Null(ChineseSearch.Rank("3和弦鋼琴", "2hx")); Assert.Null(ChineseSearch.Rank("3和弦鋼琴", "2和弦"));
+        Assert.Empty(Found("gt")); Assert.Empty(Found("提琴")); Assert.Equal(names.Length, Found(" ").Length);
+    }
+
+    [AvaloniaFact]
+    public void SearchingInTheInstrumentPopupNarrowsTheListAndEnterPicksTheClosest()
+    {
+        UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
+        var backend = new SampleBackend();
+        var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
+        try
+        {
+            var table = Named<DataTable>(window, "EnsembleRows");
+            var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
+            TableChoice Cell(string name) => table.GetVisualDescendants().OfType<TableChoice>().Single(box => box.Name == name && box.DataContext is RosterRow { Id: "m4" });
+            var popup = table.ChoicePopup;
+            string[] Listed() => [.. popup.Entries.Select(entry => entry.Text + entry.Tag)];
+            var before = backend.UiIntents.Count;
+            Click(window, Cell("InstrumentCell"));
+            LayoutProbe.Settle();
+            Assert.True(popup.Search.IsVisible && popup.Search.IsKeyboardFocusWithin);
+            Assert.Equal("小鼓", popup.Entries[popup.List.SelectedIndex].Text);
+            Assert.Contains("曼陀林", Listed()); Assert.Contains("小鼓无", Listed());
+            window.KeyTextInput("mtl");
+            LayoutProbe.Settle();
+            Assert.Equal(["曼陀林"], Listed());
+            // 例行刷新不打断输入，也不会自己提交。
+            backend.RaiseChanged();
+            LayoutProbe.Settle();
+            Assert.Equal(("mtl", true), (popup.Search.Text, Cell("InstrumentCell").IsDropDownOpen));
+            popup.Search.Text = "xyz";
+            LayoutProbe.Settle();
+            Assert.Empty(Listed());
+            PressKey(window, Key.Enter, PhysicalKey.Enter);
+            Assert.True(Cell("InstrumentCell").IsDropDownOpen);
+            Assert.Equal(before, backend.UiIntents.Count);
+            // 几项都符合时用上下键挑选。
+            popup.Search.Text = "琴";
+            LayoutProbe.Settle();
+            var second = popup.Entries[1].Text;
+            PressKey(window, Key.Down, PhysicalKey.ArrowDown);
+            PressKey(window, Key.Enter, PhysicalKey.Enter);
+            Assert.Equal(("rooms.roster", $"m4\ninstrument\n{second}"), backend.UiIntents[^1]);
+            LayoutProbe.Settle();
+            Assert.Equal(second, model.Rows.Single(row => row.Id == "m4").Instrument.Name);
+            // 再次打开时搜索已清空；选项少的“乐谱”一列没有搜索框。
+            Click(window, Cell("InstrumentCell"));
+            LayoutProbe.Settle();
+            Assert.Equal(string.Empty, popup.Search.Text ?? string.Empty);
+            PressKey(window, Key.Escape, PhysicalKey.Escape);
+            Click(window, Cell("ScoreCell"));
+            LayoutProbe.Settle();
+            Assert.False(popup.Search.IsVisible);
+            Assert.Equal(["用自己的乐谱", "加入 琉特"], Listed());
+            PressKey(window, Key.Escape, PhysicalKey.Escape);
+        }
+        finally { window.Close(); }
     }
 
     [AvaloniaFact]
@@ -368,17 +520,17 @@ public sealed class RoomsTests
     public void TableChoiceNeverWritesBackWhenItsOptionsChange()
     {
         var choice = new TableChoice { ItemsSource = new[] { "甲", "乙", "丙" }, SelectedItem = "乙" };
-        choice.ItemsSource = new[] { "甲", "乙（没有）", "丙" };
+        choice.ItemsSource = new[] { "甲", "丁", "丙" };
         Assert.Equal(("乙", -1), (choice.SelectedItem, choice.SelectedIndex));
-        choice.SelectedItem = "乙（没有）";
+        choice.SelectedItem = "丁";
         Assert.Equal(1, choice.SelectedIndex);
         choice.ItemsSource = new[] { "丙", "甲" };
-        Assert.Equal("乙（没有）", choice.SelectedItem);
-        choice.ItemsSource = new[] { "丙", "乙（没有）" };
+        Assert.Equal("丁", choice.SelectedItem);
+        choice.ItemsSource = new[] { "丙", "丁" };
         Assert.Equal(1, choice.SelectedIndex);
         choice.Choose(0);
         Assert.Equal(("丙", 0), (choice.SelectedItem, choice.SelectedIndex));
-        // 按序号给出的（身份一列）：换可选项（切换语言）后显示同一序号的新文字。
+        // 按序号给出的：换可选项（切换语言）后显示同一序号的新文字。
         var indexed = new TableChoice { ItemsSource = new[] { "参与者", "乐谱使用者" }, SelectedIndex = 1 };
         indexed.ItemsSource = new[] { "參與者", "樂譜使用者" };
         Assert.Equal((1, "樂譜使用者"), (indexed.SelectedIndex, indexed.Text));
@@ -390,10 +542,11 @@ public sealed class RoomsTests
     public void HostSeesWhichInstrumentsEachMemberHas()
     {
         UiText.Apply(Application.Current!, UiLanguage.SimplifiedChinese);
-        // 有的在前，没有的加标注；只换外观的款式算有；不知道对方有什么时不标注。
-        Assert.Equal(["未指定", "2和弦天鵝絨鋼琴", "2和弦鋼琴", "3和弦鋼琴（没有）", "豎琴（没有）"], RoomInstruments.Choices(["2和弦天鵝絨鋼琴"], ["3和弦鋼琴", "2和弦鋼琴", "豎琴", ""]));
-        Assert.Equal(["未指定", "鋼琴", "豎琴"], RoomInstruments.Choices(null, ["鋼琴", "豎琴", "鋼琴"]));
-        Assert.Equal(["未指定", "鋼琴（没有）"], RoomInstruments.Choices([], ["鋼琴"]));
+        string[] Shown(IEnumerable<InstrumentChoice> choices) => [.. choices.Select(choice => choice + choice.Tag)];
+        // 有的在前，没有的加标签“无”；只换外观的款式算有；不知道对方有什么时不标注。
+        Assert.Equal(["未指定", "2和弦天鵝絨鋼琴", "2和弦鋼琴", "3和弦鋼琴无", "豎琴无"], Shown(RoomInstruments.Choices(["2和弦天鵝絨鋼琴"], ["3和弦鋼琴", "2和弦鋼琴", "豎琴", ""])));
+        Assert.Equal(["未指定", "鋼琴", "豎琴"], Shown(RoomInstruments.Choices(null, ["鋼琴", "豎琴", "鋼琴"])));
+        Assert.Equal(["未指定", "鋼琴无"], Shown(RoomInstruments.Choices([], ["鋼琴"])));
         Assert.False(RoomInstruments.Missing(null, "鋼琴")); Assert.False(RoomInstruments.Missing(["天鵝絨鋼琴", "黃金鋼琴"], "鋼琴")); Assert.False(RoomInstruments.Missing([], ""));
 
         var backend = new SampleBackend();
@@ -403,32 +556,32 @@ public sealed class RoomsTests
             var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
             RosterRow Row(string id) => model.Rows.Single(row => row.Id == id);
             Assert.Empty(backend.UiIntents);
-            Assert.Equal("小鼓（没有）", Row("m4").Instrument);
-            Assert.Equal("豎琴", Row("m2").Instrument);
-            Assert.DoesNotContain(Row("m2").Instruments, name => name.EndsWith("（没有）", StringComparison.Ordinal));
+            Assert.Equal(new InstrumentChoice("小鼓", "无"), Row("m4").Instrument);
+            Assert.Equal(new InstrumentChoice("豎琴"), Row("m2").Instrument);
+            Assert.DoesNotContain(Row("m2").Instruments, choice => choice.Missing);
             Assert.Contains("包里没有指定乐器的成员：北境旅人（小鼓）。", model.InstrumentNotice);
             Assert.Empty(LayoutProbe.FindTextOverflow(window));
-            // 选对方有的：提示消失；选标注“没有”的：提交的是乐器名本身。
-            Row("m4").Instrument = "曼陀林";
+            // 选对方有的：提示消失；选带标签“无”的：照样可以指定，提交的是乐器名。
+            Row("m4").Instrument = Row("m4").Instruments.Single(choice => choice.Name == "曼陀林");
             LayoutProbe.Settle();
-            Assert.Equal(("曼陀林", "曼陀林"), (Row("m4").Member.Instrument, Row("m4").Instrument));
+            Assert.Equal(("曼陀林", false), (Row("m4").Member.Instrument, Row("m4").Instrument.Missing));
             Assert.DoesNotContain("北境旅人", model.InstrumentNotice);
-            Row("m4").Instrument = "長笛（没有）";
+            Row("m4").Instrument = Row("m4").Instruments.Single(choice => choice.Name == "長笛");
             LayoutProbe.Settle();
-            Assert.Equal(("長笛", "長笛（没有）"), (Row("m4").Member.Instrument, Row("m4").Instrument));
+            Assert.Equal(("長笛", true), (Row("m4").Member.Instrument, Row("m4").Instrument.Missing));
             // 同样的内容刷新时沿用原来的列表，打开中的下拉不会关闭。
             var list = Row("m4").Instruments;
             var intents = backend.UiIntents.Count;
             backend.RoundPhase = null;
             LayoutProbe.Settle();
             Assert.Same(list, Row("m4").Instruments);
-            // 各行的可选项不同；改组让行换位、可选项更新时都不会自己提交修改。
-            model.EditCell(Row("m4"), "group", "1");
+            // 各行的可选项不同；换位、可选项更新时都不会自己提交修改。
+            Row("m4").Score = Row("m4").Scores.Single(choice => choice.LeaderId == "m1");
             LayoutProbe.Settle();
-            model.EditCell(Row("m4"), "group", "5");
+            Row("m4").Score = ScoreChoice.Own;
             LayoutProbe.Settle();
             Assert.Equal(intents + 2, backend.UiIntents.Count);
-            Assert.Equal(["魯特琴", "豎琴", "長笛", "未指定", "長笛（没有）"], model.Rows.Select(row => row.Instrument));
+            Assert.Equal(["魯特琴", "豎琴", "長笛", "未指定", "長笛无"], Shown(model.Rows.Select(row => row.Instrument)));
         }
         finally { window.Close(); }
         // 成员只知道自己的，看不到别人缺什么。
@@ -595,7 +748,7 @@ public sealed class RoomsTests
         var host = RoomFlow.Describe(Data(hostUnready), "ensemble", preferences);
         Assert.Equal(("全员已就绪", "点击开始"), (host.Phase, host.NextStep));
         Assert.True(host.ShowStart && host.CanStart && !host.ShowReady);
-        Assert.Equal("房主 · 第 1 组 · 乐谱使用者 · 第 1 位 · 乐器：魯特琴", host.RoleSummary);
+        Assert.Equal("房主 · 用自己的乐谱 · 乐器：魯特琴", host.RoleSummary);
 
         // 勾选的成员未就绪：下一步列出名字；开始按原工具仍可点击，点击时说明等待谁就绪，不发送。
         var waiting = room with { Members = [room.Members[0], room.Members[1] with { Selected = true }] };
@@ -995,7 +1148,7 @@ public sealed class RoomsTests
     }
 
     [AvaloniaFact]
-    public void RosterCellsSubmitOneFieldAndRejectOutOfRangeNumbers()
+    public void RosterCellsSubmitOneChoiceEach()
     {
         var backend = new SampleBackend();
         var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
@@ -1003,15 +1156,8 @@ public sealed class RoomsTests
         {
             var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
             var row = model.Rows.Single(item => item.Id == "m2");
-            var before = backend.UiIntents.Count;
-            model.EditCell(row, "group", "25");
-            LayoutProbe.Settle();
-            Assert.Equal(before, backend.UiIntents.Count);
-            Assert.True(model.FeedbackError);
-            model.EditCell(model.Rows.Single(item => item.Id == "m2"), "group", "2");
-            Assert.Equal(("rooms.roster", "m2\ngroup\n2"), backend.UiIntents[^1]);
-            model.Rows.Single(item => item.Id == "m4").RoleIndex = 1;
-            Assert.Equal(("rooms.roster", "m4\nrole\njoiner"), backend.UiIntents[^1]);
+            row.Score = row.Scores.Single(choice => choice.LeaderId == "m4");
+            Assert.Equal(("rooms.roster", "m2\nscore\nm4"), backend.UiIntents[^1]);
             model.Rows.Single(item => item.Id == "m1").Instrument = model.Rows[0].Instruments[0];
             Assert.Equal(("rooms.roster", "m1\ninstrument\n"), backend.UiIntents[^1]);
             Assert.Equal("合奏成员 · 5 人 · 本轮 4 人", Named<Card>(window, "RosterPanel").Title);
@@ -1025,7 +1171,7 @@ public sealed class RoomsTests
         {
             var model = (RoomsPageModel)Page<RoomsPage>(other).DataContext!;
             var count = member.UiIntents.Count;
-            model.EditCell(model.Rows[0], "group", "3");
+            model.EditCell(model.Rows[0], "score", "m4");
             model.Rows[0].Selected = false;
             Assert.Equal(count, member.UiIntents.Count);
             Assert.All(model.Rows, item => Assert.True(item.ReadOnly));
@@ -1035,7 +1181,7 @@ public sealed class RoomsTests
     }
 
     [AvaloniaFact]
-    public void DraggingARowIntoAnotherGroupSubmitsGroupAndOrder()
+    public void DraggingARowUnderAnotherScoreUserJoinsThem()
     {
         var backend = new SampleBackend();
         var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
@@ -1249,13 +1395,13 @@ public sealed class RoomsTests
             var table = Named<DataTable>(window, "EnsembleRows");
             var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
             TableChoice Choice(string id) => table.GetVisualDescendants().OfType<TableChoice>()
-                .First(box => box.DataContext is RosterRow row && row.Id == id && box.ItemCount > 2);
+                .First(box => box.Name == "InstrumentCell" && box.DataContext is RosterRow row && row.Id == id);
             var row = model.Rows.Single(item => item.Id == "m2");
             var choice = Choice("m2");
             // 行内只画当前值；读屏是组合框，名称为列名，值为当前乐器。
-            Assert.Equal(row.Instrument, choice.Text);
+            Assert.Equal(row.Instrument.Name, choice.Text);
             var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(choice);
-            Assert.Equal(("乐器", row.Instrument), (peer.GetName(), ((Avalonia.Automation.Provider.IValueProvider)peer).Value));
+            Assert.Equal(("乐器", row.Instrument.Name), (peer.GetName(), ((Avalonia.Automation.Provider.IValueProvider)peer).Value));
 
             // 点按打开整表共用的浮层；Esc 关闭，不发送。
             var before = backend.UiIntents.Count;
@@ -1275,10 +1421,10 @@ public sealed class RoomsTests
             PressKey(window, Key.Down, PhysicalKey.ArrowDown);
             PressKey(window, Key.Enter, PhysicalKey.Enter);
             Assert.False(choice.IsDropDownOpen);
-            Assert.Equal(("rooms.roster", $"m2\ninstrument\n{expected}"), backend.UiIntents[^1]);
+            Assert.Equal(("rooms.roster", $"m2\ninstrument\n{expected.Name}"), backend.UiIntents[^1]);
             LayoutProbe.Settle();
             Assert.Same(choice, Choice("m2"));
-            Assert.Equal(expected, choice.Text);
+            Assert.Equal(expected.Name, choice.Text);
         }
         finally { window.Close(); }
 
@@ -1291,89 +1437,6 @@ public sealed class RoomsTests
             Assert.False(locked.IsEffectivelyEnabled);
             Click(other, locked);
             Assert.False(locked.IsDropDownOpen);
-        }
-        finally { other.Close(); }
-    }
-
-    [AvaloniaFact]
-    public void RosterInputsEditInTheSharedEditorAndSubmitOnEnterOrLeave()
-    {
-        var backend = new SampleBackend();
-        var window = LayoutProbe.Open(backend, 1280, 860, "rooms");
-        try
-        {
-            var table = Named<DataTable>(window, "EnsembleRows");
-            var model = (RoomsPageModel)Page<RoomsPage>(window).DataContext!;
-            TableInput Cell(string id, string field) => table.GetVisualDescendants().OfType<TableInput>()
-                .Single(cell => cell.DataContext is RosterRow row && row.Id == id && (string?)cell.Tag == field);
-            var editor = table.InputEditor.Box;
-            var group = Cell("m2", "group");
-            var order = Cell("m2", "order");
-            Assert.Equal(("1", "2"), (group.Text, order.Text));
-            var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(group);
-            Assert.Equal(("组", "1"), (peer.GetName(), ((Avalonia.Automation.Provider.IValueProvider)peer).Value));
-            var before = backend.UiIntents.Count;
-
-            // 点按：整表共用的输入框放进这一格；Esc 放弃输入，文字回到原样，焦点留在格上，不发送。
-            Click(window, group);
-            Assert.True(group.IsEditing);
-            Assert.Same(group, editor.Parent);
-            editor.Text = "3";
-            PressKey(window, Key.Escape, PhysicalKey.Escape);
-            Assert.False(group.IsEditing);
-            Assert.True(group.IsFocused);
-            Assert.Equal("1", group.Text);
-            Assert.Equal(before, backend.UiIntents.Count);
-
-            // 越界：回车进入编辑并全选，输入 25 回车不发送并提示范围，格与输入框的文字还原为当前组号。
-            PressKey(window, Key.Enter, PhysicalKey.Enter);
-            Assert.True(group.IsEditing);
-            Assert.Equal(editor.Text!.Length, editor.SelectionEnd - editor.SelectionStart);
-            window.KeyTextInput("25");
-            PressKey(window, Key.Enter, PhysicalKey.Enter);
-            Assert.Equal(before, backend.UiIntents.Count);
-            Assert.True(model.FeedbackError);
-            Assert.Equal(("1", "1"), (group.Text, editor.Text));
-
-            // Tab 与原来每格一个 TextBox 时相同：焦点离开表格（表体列表的 Tab 只停一次），离开的一格按离开提交（文字已还原为当前值，不发送）。
-            PressKey(window, Key.Tab, PhysicalKey.Tab);
-            Assert.False(group.IsEditing);
-            Assert.Null(editor.Parent);
-            Assert.False(table.IsKeyboardFocusWithin);
-            Assert.Equal(before, backend.UiIntents.Count);
-
-            // 点按顺序格，输入框移过去；后端例行刷新不打断输入；Shift+Tab 离开即提交。
-            Click(window, order);
-            Assert.Same(order, editor.Parent);
-            editor.Text = "1";
-            backend.RaiseChanged();
-            LayoutProbe.Settle();
-            Assert.Same(order, editor.Parent);
-            Assert.Equal("1", editor.Text);
-            PressKey(window, Key.Tab, PhysicalKey.Tab, RawInputModifiers.Shift);
-            Assert.Equal(("rooms.roster", "m2\norder\n1"), backend.UiIntents[^1]);
-            Assert.False(order.IsEditing);
-
-            // 合法值回车提交一次，输入框留在格里继续编辑。
-            Click(window, group);
-            var row = (RosterRow)group.DataContext!;
-            editor.Text = "2";
-            PressKey(window, Key.Enter, PhysicalKey.Enter);
-            Assert.Equal(("rooms.roster", $"{row.Id}\ngroup\n2"), backend.UiIntents[^1]);
-            Assert.True(editor.IsFocused);
-        }
-        finally { window.Close(); }
-
-        // 成员不能编辑：格只读，点按不进入编辑。
-        var member = new SampleBackend { IsRoomOwner = false };
-        var other = LayoutProbe.Open(member, 1280, 860, "rooms");
-        try
-        {
-            var table = Named<DataTable>(other, "EnsembleRows");
-            var locked = table.GetVisualDescendants().OfType<TableInput>().First();
-            Assert.True(locked.IsReadOnly);
-            Click(other, locked);
-            Assert.False(locked.IsEditing);
         }
         finally { other.Close(); }
     }
@@ -1453,7 +1516,8 @@ public sealed class RoomsTests
         var backend = new SampleBackend { IsRoomOwner = false };
         using var model = new OverlayWidgetModel("rooms.readiness", backend);
         Assert.Equal(5, model.RoomGroups.Sum(group => group.Members.Count));
-        Assert.Equal(("第 1 组", "2", "芙蕾雅"), (model.RoomGroups[0].Title, model.RoomGroups[0].Members[1].Order, model.RoomGroups[0].Members[1].Nickname));
+        Assert.Equal(("1", "芙蕾雅", " · 加入 琉特 · 豎琴"), (model.RoomGroups[0].Members[1].Order, model.RoomGroups[0].Members[1].Nickname, model.RoomGroups[0].Members[1].Detail));
+        Assert.False(model.RoomGroups[0].Members[0].HasOrder);
         Assert.True(model.ShowRoomReady && !model.ShowRoomStart);
         model.IntentCommand.Execute(model.RoomReadyIntent);
         Assert.Equal(("rooms.ready", "off"), backend.UiIntents[^1]);

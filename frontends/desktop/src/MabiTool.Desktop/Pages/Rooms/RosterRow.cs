@@ -20,9 +20,10 @@ public sealed class RosterRow : MabiTool.Desktop.Infrastructure.ObservableObject
     ];
 
     private readonly Action<RosterRow, string, string> edit;
+    private ScoreChoice score;
 
     public RosterRow(RoomMember member, int index, bool self, bool conductor, bool canEdit, bool ensemble,
-        IReadOnlyList<string> instruments, Action<RosterRow, string, string> edit)
+        IReadOnlyList<InstrumentChoice> instruments, IReadOnlyList<ScoreChoice> scores, ScoreChoice score, Action<RosterRow, string, string> edit)
     {
         Member = member;
         Index = index;
@@ -31,9 +32,9 @@ public sealed class RosterRow : MabiTool.Desktop.Infrastructure.ObservableObject
         CanEdit = canEdit;
         Ensemble = ensemble;
         Instruments = instruments;
+        Scores = scores;
+        this.score = score;
         this.edit = edit;
-        GroupText = member.Group.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        OrderText = member.Order.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public RoomMember Member { get; private set; }
@@ -45,45 +46,35 @@ public sealed class RosterRow : MabiTool.Desktop.Infrastructure.ObservableObject
     public bool ReadOnly => !CanEdit;
     public bool Ensemble { get; private set; }
     public string Nickname => Member.Nickname;
-    public IReadOnlyList<string> Instruments { get; private set; }
+    public IReadOnlyList<InstrumentChoice> Instruments { get; private set; }
+    /// <summary>“乐谱”一列可以选的：用自己的乐谱，或加入用自己乐谱的另一位。</summary>
+    public IReadOnlyList<ScoreChoice> Scores { get; private set; }
 
     /// <summary>
-    /// 同一成员的新数据：内容不变时什么都不做；乐器列表内容相同时保留原列表（下拉不因换数据源而关闭）；
-    /// 组号与顺序输入框只在后端的值变化时改写，不覆盖正在输入的内容。返回内容是否有变化。
+    /// 同一成员的新数据：内容不变时什么都不做；可选项内容相同时保留原列表（下拉不因换数据源而关闭）。返回内容是否有变化。
     /// </summary>
-    public bool Update(RoomMember member, int index, bool self, bool conductor, bool canEdit, bool ensemble, IReadOnlyList<string> instruments)
+    public bool Update(RoomMember member, int index, bool self, bool conductor, bool canEdit, bool ensemble,
+        IReadOnlyList<InstrumentChoice> instruments, IReadOnlyList<ScoreChoice> scores, ScoreChoice score)
     {
         if (member.Id != Member.Id) throw new ArgumentException("行只能更新同一成员", nameof(member));
         var sameInstruments = instruments.SequenceEqual(Instruments);
-        if (member == Member && index == Index && self == IsSelf && conductor == Conductor && canEdit == CanEdit && ensemble == Ensemble && sameInstruments)
+        var sameScores = scores.SequenceEqual(Scores);
+        if (member == Member && index == Index && self == IsSelf && conductor == Conductor && canEdit == CanEdit && ensemble == Ensemble &&
+            sameInstruments && sameScores && score == this.score)
             return false;
-        if (member.Group != Member.Group) GroupText = member.Group.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (member.Order != Member.Order) OrderText = member.Order.ToString(System.Globalization.CultureInfo.InvariantCulture);
         (Member, Index, IsSelf, Conductor, CanEdit, Ensemble) = (member, index, self, conductor, canEdit, ensemble);
         if (!sameInstruments) Instruments = instruments;
+        if (!sameScores) Scores = scores;
+        this.score = score;
         Raise(string.Empty);
         return true;
     }
 
-    public IBrush GroupBrush => new SolidColorBrush(GroupColors[(Math.Max(1, Member.Group) - 1) % GroupColors.Length], 0.2);
+    /// <summary>用同一份乐谱的人同一种颜色。</summary>
     public IBrush GroupStripe => new SolidColorBrush(GroupColors[(Math.Max(1, Member.Group) - 1) % GroupColors.Length]);
 
-    /// <summary>组号与顺序的输入框内容；按回车或离开输入框时提交。</summary>
-    public string GroupText { get; set; }
-    public string OrderText { get; set; }
-
-    /// <summary>
-    /// 输入被拒（越界、非数字、后端拒绝）后把两格文字还原为当前成员数据。提交时输入已经写进
-    /// <see cref="GroupText"/>／<see cref="OrderText"/>，成员数据不变时 <see cref="Update"/> 不改写它们，需要这里还原；
-    /// 只通知这两项，行对象与其余单元格不变。
-    /// </summary>
-    public void ResetInputs()
-    {
-        var group = Member.Group.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var order = Member.Order.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (GroupText != group) { GroupText = group; Raise(nameof(GroupText)); }
-        if (OrderText != order) { OrderText = order; Raise(nameof(OrderText)); }
-    }
+    /// <summary>加入别人演奏的成员缩进显示在那位成员下面。</summary>
+    public Avalonia.Thickness NameMargin => new(Member.Initiator ? 0 : 16, 0, 0, 0);
 
     public string RoomRole => Member.IsHost ? UiText.Pick("房主", "房主") : UiText.Pick("成员", "成員");
 
@@ -95,30 +86,23 @@ public sealed class RosterRow : MabiTool.Desktop.Infrastructure.ObservableObject
     public bool StateWaiting => Member.Connected && !Member.IsHost && !Member.Ready;
     public bool StateNeutral => !StateReady && !StateWaiting;
 
-    public string Role => Member.Initiator ? UiText.Pick("乐谱使用者", "樂譜使用者") : UiText.Pick("参与者", "參與者");
-    public IReadOnlyList<string> Roles { get; } = [UiText.Pick("乐谱使用者", "樂譜使用者"), UiText.Pick("参与者", "參與者")];
-
-    /// <summary>合奏身份下拉：0 为乐谱使用者，1 为参与者；改变即提交。</summary>
-    public int RoleIndex
+    /// <summary>“乐谱”下拉：用自己的乐谱提交空字符串，加入某人提交那位成员的标识；改变即提交。</summary>
+    public ScoreChoice Score
     {
-        get => Member.Initiator ? 0 : 1;
+        get => score;
         set
         {
-            if (value is 0 or 1 && value != RoleIndex) edit(this, "role", value == 0 ? "initiator" : "joiner");
+            if (value is not null && value.LeaderId != score.LeaderId) edit(this, "score", value.LeaderId ?? string.Empty);
         }
     }
 
-    /// <summary>乐器下拉：第一项“未指定”提交空字符串，其余提交去掉“（没有）”标注的名称；改变即提交。</summary>
-    public string Instrument
+    /// <summary>乐器下拉：“未指定”提交空字符串，其余提交乐器名；改变即提交。</summary>
+    public InstrumentChoice Instrument
     {
-        get => Member.Instrument.Length == 0 ? Instruments[0]
-            : Instruments.Contains(Member.Instrument + RoomInstruments.MissingMark) ? Member.Instrument + RoomInstruments.MissingMark : Member.Instrument;
+        get => Instruments.FirstOrDefault(choice => choice.Name == Member.Instrument) ?? new InstrumentChoice(Member.Instrument);
         set
         {
-            if (value is null) return;
-            var mark = RoomInstruments.MissingMark;
-            var next = value == Instruments[0] ? string.Empty : value.EndsWith(mark, StringComparison.Ordinal) ? value[..^mark.Length] : value;
-            if (next != Member.Instrument) edit(this, "instrument", next);
+            if (value is not null && value.Name != Member.Instrument) edit(this, "instrument", value.Name);
         }
     }
 

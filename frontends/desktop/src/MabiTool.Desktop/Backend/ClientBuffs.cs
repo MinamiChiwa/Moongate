@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using MabiTool.Desktop.Pages.Combat;
 using static MabiTool.Desktop.Localization.UiText;
 
@@ -26,28 +25,4 @@ public sealed record ClientBuffList(IReadOnlyList<ClientBuffEntry> Entries, bool
     public static ClientBuffList Unsupported => new([], false, Pick("当前数据来源没有客户端 Buff 表", "目前資料來源沒有用戶端 Buff 表"));
 
     public bool Ready => Entries.Count > 0;
-}
-
-/// <summary>搜索用的中文归一化：繁体字按字转成简体（Windows LCMapStringEx），再转小写，简繁输入都能匹配客户端原文。</summary>
-public static class ChineseSearch
-{
-    private const uint SimplifiedChinese = 0x02000000;
-
-    public static string Fold(string? text)
-    {
-        if (string.IsNullOrEmpty(text)) return string.Empty;
-        var lower = text.ToLowerInvariant();
-        if (!OperatingSystem.IsWindows()) return lower;
-        try
-        {
-            var buffer = new char[lower.Length];
-            var written = LCMapStringEx("zh-CN", SimplifiedChinese, lower, lower.Length, buffer, buffer.Length, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-            return written == lower.Length ? new string(buffer) : lower;
-        }
-        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { return lower; }
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern int LCMapStringEx(string locale, uint flags, string source, int sourceLength, [Out] char[] destination,
-        int destinationLength, IntPtr version, IntPtr reserved, IntPtr sortHandle);
 }

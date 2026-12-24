@@ -8,6 +8,15 @@ namespace MabiTool.Desktop.Pages.Rooms;
 public sealed record CatalogInstrument(string Name, string Type);
 
 /// <summary>
+/// 乐器下拉里的一项：游戏内名称（空为“未指定”），以及已知对方包里没有时的标签“无”。
+/// </summary>
+public sealed record InstrumentChoice(string Name, string? Tag = null) : Controls.Tables.ITaggedChoice
+{
+    public bool Missing => Tag is not null;
+    public override string ToString() => Name.Length == 0 ? UiText.Pick("未指定", "未指定") : Name;
+}
+
+/// <summary>
 /// 成员表乐器下拉的内容。优先取名称目录（工具从本机台服客户端读出，游戏更新后随之更新），没有目录时用内置列表。
 /// 名称都是台服游戏里的原文，自动换乐器按它在背包里查找。
 /// </summary>
@@ -58,24 +67,24 @@ public static partial class RoomInstruments
         ];
     }
 
-    /// <summary>下拉里对方包里没有的乐器在名称后加的标注。</summary>
-    public static string MissingMark => UiText.Pick("（没有）", "（沒有）");
+    /// <summary>下拉里对方包里没有的乐器在名称后的标签。</summary>
+    public static string MissingTag => UiText.Pick("无", "無");
 
     /// <summary>已知的背包清单里找不到指定的乐器。清单读不到（为空引用）时不下结论；有多件符合的算有。</summary>
     public static bool Missing(IReadOnlyList<string>? owned, string instrument) =>
         owned is not null && instrument.Length > 0 && Missing(Held(owned), instrument);
 
     /// <summary>
-    /// 一位成员的乐器下拉：第一项“未指定”；知道对方包里有什么时，有的排在前面，没有的加标注排在后面；不知道时原样列出。
+    /// 一位成员的乐器下拉：第一项“未指定”；知道对方包里有什么时，有的排在前面，没有的加标签排在后面；不知道时原样列出。
     /// </summary>
-    public static IReadOnlyList<string> Choices(IReadOnlyList<string>? owned, IEnumerable<string> names)
+    public static IReadOnlyList<InstrumentChoice> Choices(IReadOnlyList<string>? owned, IEnumerable<string> names)
     {
         var all = (owned ?? []).Concat(names).Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-        var unassigned = UiText.Pick("未指定", "未指定");
-        if (owned is null) return [unassigned, .. all];
+        var unassigned = new InstrumentChoice(string.Empty);
+        if (owned is null) return [unassigned, .. all.Select(name => new InstrumentChoice(name))];
         var held = Held(owned);
         var missing = all.ToLookup(name => Missing(held, name));
-        return [unassigned, .. missing[false], .. missing[true].Select(name => name + MissingMark)];
+        return [unassigned, .. missing[false].Select(name => new InstrumentChoice(name)), .. missing[true].Select(name => new InstrumentChoice(name, MissingTag))];
     }
 
     // 与自动换乐器用同一套名称匹配。
