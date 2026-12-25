@@ -612,7 +612,17 @@ public sealed class CombatSession
             () => OtherCacheBytes() + effects.Bytes + 1024 <= limits.MaximumCacheBytes);
     }
     private bool EffectAllowed(EntityKey key) => Scope(key) && entities.TryGetValue(key, out var entity) &&
-        (key == local ? settings.SelfEffectsEnabled : settings.MonsterEffectsEnabled && entity.Role.KnownValue == CombatEntityRole.Monster);
+        (key == local ? settings.SelfEffectsEnabled : settings.MonsterEffectsEnabled && EffectTarget(entity));
+    /// <summary>
+    /// 记录效果的战斗目标：怪物；训练木桩等机关（客户端类型为 GimmickActor，角色为 unknown）；本机命中过的 NPC 与类型未知的实体
+    /// （中途开始抓包、或怪物离场后再出现而没有收到出现帧）。玩家与所属实体不记，未命中过的 NPC 与未知实体可能是路人，也不记。
+    /// </summary>
+    private bool EffectTarget(CombatEntity entity) => entity.Role.KnownValue switch
+    {
+        CombatEntityRole.Monster => true,
+        CombatEntityRole.Unknown => entity.ActorType == CombatNames.Gimmick || localHits.Contains(entity.Key),
+        _ => false
+    };
     private bool EffectValid(CombatEffectObservation value) => Scope(value.EntityKey) &&
         (value.CasterKey is null || Scope(value.CasterKey)) && double.IsFinite(value.MonotonicMs) &&
         value.MonotonicMs <= mono && value.MonotonicMs >= sourceMono - 250 && value.Stacks is null or >= 0 &&

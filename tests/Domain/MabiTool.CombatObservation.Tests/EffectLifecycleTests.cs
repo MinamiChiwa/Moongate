@@ -46,6 +46,27 @@ public sealed class EffectLifecycleTests
         Assert.Equal(EffectDurationKind.Infinite, Assert.Single(snapshot.Views, x => x.Instance.InstanceId.Value == 200).Instance.DurationKind.KnownValue);
         Assert.Equal(EffectPresence.ConfirmedRemoved, Assert.Single(snapshot.Views, x => x.Instance.InstanceId.Value == 201).Instance.Presence.KnownValue);
     }
+    // 训练木桩是机关（gimmick），角色为 unknown：效果从一开始就记录；NPC 与类型未知的实体在本机命中后才记录；玩家与所属实体始终不记。
+    [Fact]
+    public void EffectsOfTrainingDummiesAndHitUnknownTargetsAreRecorded()
+    {
+        var session = Session(); EntityKey Id(ulong raw) => Self with { RawInstanceId = new(raw) };
+        var (dummy, npc, unidentified, player, pet) = (Id(91), Id(92), Id(93), Id(94), Id(95));
+        CombatEntityObservation[] entities = [Entity(dummy, CombatEntityRole.Unknown) with { ActorType = "gimmick", SheetId = new(1039297772) },
+            Entity(npc, CombatEntityRole.Unknown) with { ActorType = "npc" }, Entity(unidentified, CombatEntityRole.Unknown),
+            Entity(player, CombatEntityRole.Player), Entity(pet, CombatEntityRole.Owned, owner: Self, confirmed: true)];
+        CombatEffectObservation[] All(double mono) => [.. entities.Select(entity => Effect(entity.Key, mono, caster: Self, ms: 60000))];
+        string[] Recorded() => [.. session.Capture().Effects.Where(value => value.Views.Count > 0).Select(value => value.Snapshot.EntityKey.RawInstanceId.ToString()).Order()];
+
+        session.Apply(Frame(1, 0, effects: All(0), entities: entities));
+        Assert.Equal(["91"], Recorded());
+        // 命中与效果同帧到达时先计入命中，这一帧的效果就开始记录。
+        session.Apply(Frame(2, 500, [.. entities.Take(4).Select((entity, index) => Damage("hit" + index, 500, target: entity.Key))], All(500), entities));
+        session.Apply(Frame(3, 1000, effects: [Effect(dummy, 1000, CombatEffectChangeKind.Remove, caster: Self)], entities: entities));
+        Assert.Equal(["91", "92", "93"], Recorded());
+        Assert.Equal(EffectPresence.ConfirmedRemoved, Assert.Single(Assert.Single(session.Capture().Effects, value => value.Snapshot.EntityKey == dummy).Views).Instance.Presence.KnownValue);
+        Assert.Contains(session.Capture().Timeline, item => item.Item.Effect?.EntityKey == dummy);
+    }
     [Fact]
     public void GapExpirationAndTargetScopeRetainEvidenceUntilFullReconciliation()
     {

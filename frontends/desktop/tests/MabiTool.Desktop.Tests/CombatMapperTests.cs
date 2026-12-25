@@ -225,6 +225,33 @@ public sealed class CombatMapperTests
         Assert.Contains("观测完整", data.Status);
     }
 
+    // 训练木桩（机关）与类型未知的目标角色为 unknown：打它们时怪物效果区照常显示其效果；同场有怪物时仍优先怪物；玩家不作为效果目标。
+    [AvaloniaFact]
+    public void EffectAreaShowsTrainingDummiesWhenNoMonsterIsPresent()
+    {
+        CombatDamageGroup Target(string id, int last) => Group(id, 100, 1, null, null, null, null, null) with
+            { FirstDamageAt = Now, LastDamageAt = Now.AddSeconds(last) };
+        var dummy = Monster("ce-dummy", 5, null) with { Role = CombatEntityRole.Unknown, ActorType = "gimmick" };
+        CombatWorkspace With(IReadOnlyList<CombatDamageGroup> targets, params CombatEntity[] entities)
+        {
+            var workspace = Workspace([.. entities]);
+            return workspace with { Encounter = workspace.Encounter! with { Targets = targets },
+                Observation = workspace.Observation with { LastObservedAt = Now.AddSeconds(11) } };
+        }
+        string? Shown(CombatWorkspace workspace) => CombatMapper.EffectTargetId(workspace, "segment", null, null);
+
+        var training = With([Target("ce-dummy", 10)], dummy);
+        Assert.Equal("ce-dummy", Shown(training));
+        var data = Map(training);
+        Assert.True(Assert.Single(data.TargetChips) is { Current: true, InScope: true });
+        Assert.Equal("", data.TargetEffectsNote);
+        // 范围攻击最后扫到机关：效果区仍留在怪物上；怪物离开范围后才换到机关。
+        IReadOnlyList<CombatDamageGroup> both = [Target("ce-boss", 9), Target("ce-dummy", 10)];
+        Assert.Equal("ce-boss", Shown(With(both, dummy, Monster("ce-boss", 6, null))));
+        Assert.Equal("ce-dummy", Shown(With(both, dummy, Monster("ce-boss", 6, null, inScope: false))));
+        Assert.Null(Shown(With([Target("ce-player", 10)], Monster("ce-player", 7, null) with { Role = CombatEntityRole.Player })));
+    }
+
     [AvaloniaFact]
     public void MonsterListsShareOneStableOrderWithTheAttackedTargetFirst()
     {
