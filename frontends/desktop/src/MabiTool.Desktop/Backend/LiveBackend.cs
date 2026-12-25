@@ -684,10 +684,10 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         CombatMeasurementState? measurement; long measurementTime;
         lock (gate) { measurement = measurementState; measurementTime = measurementAt; }
         var (range, rangeProblem, chosen) = await RangeAsync(api, workspace, page, measurement, token, secondary);
-        // 怪物效果：按页面同一规则（所选目标，否则正在攻击或排序第一个仍在当前观测中的怪物）取效果目标，只查询当前观测里的实体；
+        // 怪物效果：按页面同一规则（所选目标，否则正在攻击或排序第一个仍在当前观测中的怪物，没有怪物时取木桩等其他战斗目标）取效果目标，只查询当前观测里的实体；
         // 同一目标只在效果事件列出它、或目标换了时重读。
         var effectTarget = CombatMapper.EffectTargetId(workspace, chosen.Scope, chosen.Target, range);
-        var selected = workspace?.Entities.FirstOrDefault(entity => entity.Id == effectTarget && entity.Role.KnownValue == CombatEntityRole.Monster);
+        var selected = workspace?.Entities.FirstOrDefault(entity => entity.Id == effectTarget && CombatMapper.CanShowEffects(entity));
         var target = targetRead;
         if (selected is null) target = default;
         else if (target.Id != selected.Id || (flags & Due.TargetEffects) != 0 || target.Effects is null && target.Problem is null)

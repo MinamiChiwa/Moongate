@@ -68,7 +68,7 @@ public static partial class CombatMapper
         var encounter = workspace?.Encounter;
         var observing = workspace?.Observation.State == "observing";
         var entities = workspace?.Entities ?? [];
-        var monsters = entities.Where(entity => entity.Role.KnownValue == CombatEntityRole.Monster).ToList();
+        var effectEntities = entities.Where(CanShowEffects).ToList();
         var local = workspace?.Observation.LocalEntity;
 
         var scope = ScopeKind(state.Scope);
@@ -82,7 +82,7 @@ public static partial class CombatMapper
         var measured = scope == CombatScopeKind.Measurement && state.RangeTarget is null ? shown?.Record?.Measurement : null;
         var ordered = OrderTargets(ShownTargets(workspace, state.Scope, state.RangeTarget, state.Range), Now(workspace));
         var effectTarget = EffectTargetId(workspace, state.Scope, state.RangeTarget, state.Range);
-        var selected = monsters.FirstOrDefault(entity => entity.Id == effectTarget);
+        var selected = effectEntities.FirstOrDefault(entity => entity.Id == effectTarget);
         List<CombatDamageGroup> groups = shown is null ? [] : [.. shown.Skills, .. shown.Targets];
         return new(
             Status(state, observing),
@@ -93,7 +93,7 @@ public static partial class CombatMapper
             shown is null ? [] : Rows(shown.Skills, shown.Summary.AttributedDamage.Value, targets: false),
             shown is null ? [] : Rows(OrderTargets(shown.Targets, Now(workspace)), shown.Summary.AttributedDamage.Value, targets: true, keepOrder: true),
             Effects(workspace?.SelfEffects, entities, local, state.Coverage, EffectsAt(state), "self"),
-            EffectChips(ordered, monsters, effectTarget),
+            EffectChips(ordered, effectEntities, effectTarget),
             Effects(selected is not null && state.TargetEffects?.Snapshot.EntityKey == selected.Key ? state.TargetEffects : null,
                 entities, local, state.Coverage, state.TargetEffectsAt != 0 ? state.TargetEffectsAt : EffectsAt(state), selected?.Id ?? string.Empty),
             state.History.Select(History).ToList(),
@@ -445,25 +445,32 @@ public static partial class CombatMapper
     }
 
     /// <summary>
-    /// 怪物效果区显示哪个目标：选中的目标；未选时为排序第一个仍在当前观测中的怪物（正在攻击的目标自然排在第一，可观测范围内的优先）。
+    /// 可在怪物效果区显示的实体：怪物，以及类型不是怪物的战斗目标（训练木桩等机关、NPC、中途开始抓包而类型未知的怪物，角色为 unknown）；
+    /// 玩家、本机与所属实体除外。后端对这些实体记录效果。
+    /// </summary>
+    internal static bool CanShowEffects(CombatEntity entity) => entity.Role.KnownValue is CombatEntityRole.Monster or CombatEntityRole.Unknown;
+
+    /// <summary>
+    /// 怪物效果区显示哪个目标：选中的目标；未选时为排序第一个仍在当前观测中的怪物（正在攻击的目标自然排在第一，可观测范围内的优先），
+    /// 范围内没有怪物时取其他战斗目标（训练木桩等，见 <see cref="CanShowEffects"/>），避免范围攻击扫到机关时在首领与机关之间来回切换。
     /// 页面与后端适配层用同一规则，只向后端查询当前观测里的实体。
     /// </summary>
     public static string? EffectTargetId(CombatWorkspace? workspace, string scope, string? rangeTarget, CombatRangeSummary? range)
     {
         if (rangeTarget is not null) return rangeTarget;
-        var monsters = (workspace?.Entities ?? []).Where(entity => entity.Role.KnownValue == CombatEntityRole.Monster)
-            .ToDictionary(entity => entity.Id, entity => entity.InScope, StringComparer.Ordinal);
-        var ordered = OrderTargets(ShownTargets(workspace, scope, rangeTarget, range), Now(workspace));
-        // 先取仍在可观测范围内的怪物，没有时取已离开范围但仍在当前观测里的怪物。
-        return (ordered.FirstOrDefault(group => monsters.GetValueOrDefault(group.Key))
-            ?? ordered.FirstOrDefault(group => monsters.ContainsKey(group.Key)))?.Key;
+        var known = (workspace?.Entities ?? []).Where(CanShowEffects).ToDictionary(entity => entity.Id, StringComparer.Ordinal);
+        // 先取仍在可观测范围内的，没有时取已离开范围但仍在当前观测里的；同一情形怪物优先，排序相同的保持目标顺序。
+        return OrderTargets(ShownTargets(workspace, scope, rangeTarget, range), Now(workspace))
+            .Where(group => known.ContainsKey(group.Key)).Select(group => known[group.Key])
+            .OrderByDescending(entity => entity.InScope).ThenByDescending(entity => entity.Role.KnownValue == CombatEntityRole.Monster)
+            .FirstOrDefault()?.Id;
     }
 
     // 怪物效果区的目标行：与“选择目标”同一顺序，当前效果目标标为选中；不在当前观测中的目标以“已离开”样式显示。
-    private static IReadOnlyList<TargetChip> EffectChips(IReadOnlyList<CombatDamageGroup> ordered, IReadOnlyList<CombatEntity> monsters, string? current) =>
+    private static IReadOnlyList<TargetChip> EffectChips(IReadOnlyList<CombatDamageGroup> ordered, IReadOnlyList<CombatEntity> entities, string? current) =>
         ordered.Where(group => group.Key != "other-targets").Select(group =>
         {
-            var entity = monsters.FirstOrDefault(item => item.Id == group.Key);
+            var entity = entities.FirstOrDefault(item => item.Id == group.Key);
             var name = entity is null ? GroupDisplay(group, target: true) : EntityName(entity, entity.Key);
             var away = entity is not { InScope: true };
             var tip = away ? name.Tip + Pick("（已不在当前观测中）", "（已不在目前觀測中）") : name.Tip;
