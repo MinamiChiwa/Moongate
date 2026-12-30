@@ -191,12 +191,12 @@ public static partial class CombatMapper
         var dead = target.Dead == true;
         BigInteger? current = health?.Current?.Value, maximum = health?.Maximum is { Value: > 0 } max ? max.Value : null;
         var contribution = target.IsBoss == true && damage is { } dealt && maximum is { } most && health?.State != "shared"
-            ? Pick("本人贡献 ", "本人貢獻 ") + Contribution(dealt, most) : string.Empty;
+            ? Pick("贡献 ", "貢獻 ") + Contribution(dealt, most) : string.Empty;
         TargetHealthView View(string percent, string value, double fill, HealthTone tone, string tip = "") =>
             new(target.EntityId, name.Text, name.Tip, percent, value, fill, tone)
             {
                 Boss = target.IsBoss == true, Redirected = target.RedirectedFrom is not null, Stale = health?.Stale == true, Tip = tip,
-                Contribution = contribution
+                Contribution = contribution, Break = BreakOf(target)
             };
         var reason = health?.Reason is { Length: > 0 } code ? HealthReason(code) : string.Empty;
         if (dead && maximum is { } top) return View(PercentTenths(0), $"0 / {Number(top)}", 0, HealthTone.Low, reason);
@@ -212,6 +212,28 @@ public static partial class CombatMapper
         var fill = (double)(left * 1_000_000 / whole) / 1_000_000;
         // 警示色按精确比例判断（剩余不超过 30%），不受百分比的舍入影响。
         return View(PercentTenths(tenths), $"{Number(left)} / {Number(whole)}", fill, left * 10 <= whole * 3 ? HealthTone.Low : HealthTone.Normal, reason);
+    }
+
+    /// <summary>
+    /// 当前目标的破防条。当前值是小数，向下取整，没有涨满时不写成已满；目标活着、数值没有过期时，有破防起止就给倒计时
+    /// （技能造成的破防不要求涨满），只知道涨满时为“破防中”。没有读到时为占位；上限未知时只写当前值，条不给比例。
+    /// </summary>
+    private static TargetBreakView BreakOf(CombatCurrentTarget target)
+    {
+        var live = target.BreakGauge is { Stale: false } && target.Dead != true;
+        return Gauge(target) with { StartedMs = live ? target.BreakGauge!.BreakStartedMs : null, EndsMs = live ? target.BreakGauge!.BreakEndsMs : null };
+    }
+
+    private static TargetBreakView Gauge(CombatCurrentTarget target)
+    {
+        if (target.BreakGauge is not { Current: { } current } gauge || !double.IsFinite(current) || current < 0)
+            return TargetBreakView.None(target.EntityId, target.BreakGauge?.Reason is { Length: > 0 } unread ? Localization.CodeText.Reason(unread) : string.Empty);
+        var now = Number(new BigInteger(Math.Floor(current)));
+        var tip = gauge.Stale ? Pick("破防值已过期：", "破防值已過期：") + GaugeReason(gauge.Reason) : string.Empty;
+        if (gauge.Maximum is not { Value: > 0 } maximum)
+            return new(target.EntityId, $"破防 {now}（上限未知）", 0, true) { Tip = tip };
+        var ratio = Math.Clamp(current / maximum.Value, 0, 1);
+        return new(target.EntityId, $"破防 {now} / {Number(maximum.Value)}", ratio, false) { Full = ratio >= 1 && !gauge.Stale && target.Dead != true, Tip = tip };
     }
 
     // 千分位整数写成一位小数的百分比：“10.0%”。
@@ -1327,8 +1349,6 @@ public static partial class CombatMapper
         "none" => EffectPolarity.Neutral,
         _ => EffectPolarity.Unknown
     };
-
-    // 破防值是小数（例如 12.07），保留一位。
 
     // 破防值过期的原因：离开可观测范围、观测停止或抓包缺口。
     private static string GaugeReason(string? reason) => reason switch

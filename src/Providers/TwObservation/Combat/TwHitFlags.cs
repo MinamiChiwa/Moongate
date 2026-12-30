@@ -59,3 +59,13 @@ internal static class TwBuffRemaining
         return seconds > 0 ? (EffectDurationKind.Finite, seconds * 1000d) : (EffectDurationKind.Unknown, null);
     }
 }
+
+/// <summary>
+/// 破防的剩余秒数：与效果时长同为 <c>ReplicatedTime.offsetInSeconds</c>。2026-12 实录中破防从涨满到归零为 3 秒、4.5 秒或 12 秒，
+/// 只接受 0–600 秒的值，其余（默认时刻、非有限值）按没有剩余时间处理。
+/// </summary>
+internal static class TwBreakRemaining
+{
+    public const float MaximumSeconds = 600;
+    public static bool Valid(float seconds) => float.IsFinite(seconds) && seconds is > 0 and <= MaximumSeconds;
+}

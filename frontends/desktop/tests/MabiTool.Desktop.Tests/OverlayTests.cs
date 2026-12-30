@@ -2056,11 +2056,33 @@ public sealed class OverlayTests
             var view = WidgetView(window, "combat.dps");
             var model = (OverlayWidgetModel)view.DataContext!;
             var gauge = Named<HealthBar>(view, "HealthGauge");
+            var breaking = Named<HealthBar>(view, "BreakGauge");
             var frame = window.Canvas.BoundsOf("combat.dps")!.Value;
             Assert.True(model.HealthExpanded);
             Assert.Equal(("怪物甲", "80.0%", "80 / 100"),
                 (Named<TextBlock>(view, "HealthName").Text, Named<TextBlock>(view, "HealthPercent").Text, Named<TextBlock>(view, "HealthValue").Text));
             Assert.Equal(0.8, gauge.Shown, 6);
+            // 破防条紧贴血量槽下方、左右对齐，比血量槽细。
+            Assert.Equal("破防 234 / 300", Named<TextBlock>(view, "BreakValue").Text);
+            Assert.Equal(234.5 / 300, breaking.Shown, 6);
+            Assert.Equal((gauge.Bounds.X, gauge.Bounds.Width), (breaking.Bounds.X, breaking.Bounds.Width));
+            Assert.True(breaking.Bounds.Height < gauge.Bounds.Height && breaking.Bounds.Top - gauge.Bounds.Bottom is >= 0 and <= 4);
+
+            // 破防期间：条与文字随本机时钟倒计时，期间才有节拍；结束后回到破防值，节拍停止。
+            var text = Named<BreakText>(view, "BreakValue");
+            var now = CountdownTicker.NowMs;
+            breaking.Clock = text.Clock = () => now;
+            backend.SampleCurrentTarget = backend.SampleCurrentTarget! with
+                { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Current = 300, BreakStartedMs = now - 1000, BreakEndsMs = now + 3000 } };
+            backend.RaiseChanged();
+            Assert.Equal(("破防中 3.0s", true, 0.75), (text.Text, text.Classes.Contains("broken"), Math.Round(breaking.Shown, 6)));
+            Assert.True(CountdownTicker.Running && !breaking.IsTransitioning);
+            now += 2000;
+            Tick();
+            Assert.Equal(("破防中 1.0s", 0.25), (text.Text, Math.Round(breaking.Shown, 6)));
+            backend.SampleCurrentTarget = backend.SampleCurrentTarget with { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Current = 0, BreakStartedMs = null, BreakEndsMs = null } };
+            backend.RaiseChanged();
+            Assert.Equal(("破防 0 / 300", false, 0d, false), (text.Text, text.Classes.Contains("broken"), breaking.Shown, CountdownTicker.Running));
 
             // 后端换了目标：名称、数值与血量槽在同一次刷新里一起换，血量槽直接到新目标的比例（动效开启也不从旧比例过渡）。
             backend.SampleCurrentTarget = SampleBackend.SampleTarget("ce-b", 20, 100, "怪物乙");
@@ -2075,7 +2097,7 @@ public sealed class OverlayTests
             backend.RaiseChanged();
             LayoutProbe.Settle();
             Assert.Equal(0, gauge.Shown);
-            Assert.Equal(["—", "首领", "怪物乙", "未读取"], VisibleTexts(Named<TargetHealthPanel>(view, "DpsHealth")));
+            Assert.Equal(["—", "首领", "怪物乙", "未读取", "破防 234 / 300"], VisibleTexts(Named<TargetHealthPanel>(view, "DpsHealth")));
 
             // 能力停用：整块只有停用原因。
             backend.CapabilityNotices = id => id == CapabilityIds.MonsterHealth ? "暂不可用：客户端版本不支持" : null;
@@ -2092,7 +2114,8 @@ public sealed class OverlayTests
             Assert.True(Named<ExpandPanel>(view, "DpsHealthExpander").IsExpanded);
             Assert.Equal(("没有攻击目标", "—", "—"),
                 (Named<TextBlock>(view, "HealthName").Text, Named<TextBlock>(view, "HealthPercent").Text, Named<TextBlock>(view, "HealthValue").Text));
-            Assert.Equal(0, gauge.Shown);
+            Assert.Equal("破防 —", Named<TextBlock>(view, "BreakValue").Text);
+            Assert.Equal((0d, 0d), (gauge.Shown, breaking.Shown));
             Assert.Equal(frame.Size, window.Canvas.BoundsOf("combat.dps")!.Value.Size);
         }
         finally
@@ -2100,6 +2123,9 @@ public sealed class OverlayTests
             window.Close();
             UiMotion.Enabled = motion;
         }
+
+        // 等一次倒计时节拍。
+        static void Tick() { Thread.Sleep(CountdownTicker.Interval + TimeSpan.FromMilliseconds(30)); LayoutProbe.Settle(); }
     }
 
     [AvaloniaFact]

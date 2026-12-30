@@ -55,6 +55,28 @@ public sealed class CombatRangeMeasurementTests
         Assert.Equal((3000d, 1UL, 200d), (monster.DurationMs!.Value, monster.Intervals!.Value.Value, monster.Dps!.Value));
     }
 
+    // 技能造成的破防不要求破防条涨满，期间破防值可能一直是 0：有正在进行的破防起止时，0 不算结束，起止清除后才算。
+    [Fact]
+    public async Task ASkillBreakAtAnEmptyGaugeLastsUntilTheBreakEnds()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        CombatEntityObservation Gauge(double current, double mono, bool breaking = false) => Entity(Monster, CombatEntityRole.Monster, "同名目标") with
+            { BreakGauge = new(current, new(150), At.AddMilliseconds(mono), ObservationQuality.Confirmed,
+                BreakStartedMs: breaking ? 1000 : null, BreakEndsMs: breaking ? 4000 : null) };
+        await area.Commit(session, Frame(1, 0, [Hit("a", 0, 100, Monster)], entities: [Gauge(10, 0)]));
+        await area.Commit(session, Frame(2, 1000, [Hit("b", 1000, 300, Monster, breaked: true) with { BreakOccurred = true }], entities: [Gauge(0, 1000, breaking: true)]));
+        await area.Commit(session, Frame(3, 3000, [Hit("c", 3000, 300, Monster, breaked: true)], entities: [Gauge(0, 3000, breaking: true)]));
+        await area.Commit(session, Frame(4, 4000, [], entities: [Gauge(0, 4000)]));
+        await area.Commit(session, Frame(5, 5000, [Hit("d", 5000, 100, Monster)], entities: [Gauge(3, 5000)]));
+        var checkpoint = session.Capture(); Assert.True(await area.History.SaveAsync(checkpoint)); session.Acknowledge(checkpoint);
+        var encounter = checkpoint.Workspace.Encounter!;
+        foreach (var summary in new[] { encounter.Break!, area.History.QueryRange("client-a", false, new("encounter", encounter.Id)).Break })
+        {
+            Assert.Equal((3000d, 1UL), (summary.DurationMs!.Value, summary.Intervals!.Value.Value));
+            Assert.Empty(summary.Reasons);
+        }
+    }
+
     // 首领目标分组带首领标志与受击时观测到的最大 HP（取最大值，未读取不覆盖已知值），最大 HP 没读到的普通目标没有这两项；
     // 范围汇总从保存的分组沿用，与分段一致，按目标筛选时同样带上。
     [Fact]

@@ -335,29 +335,78 @@ public sealed record TargetDetailView(string Name, string Damage, string Contrib
 /// <summary>血量槽的语气：剩余正常、剩余不超过 30%（警示色）、没有可画的比例（置灰不填充）。</summary>
 public enum HealthTone { Normal, Low, Empty }
 
+/// <summary>一条槽在某一时刻的画面：比例（0–1）、没有可画的比例（只画暗底）、换醒目色。</summary>
+public readonly record struct GaugeFrame(double Fill, bool Empty, bool Alert);
+
+/// <summary>当前攻击目标的一条槽（血量或破防值）。<see cref="Counting"/> 为真时比例随时间变化，由控件按节拍重画。</summary>
+public interface ITargetGauge
+{
+    string EntityId { get; }
+    /// <param name="nowMs">本机单调时钟的毫秒（<see cref="CountdownTicker.NowMs"/>）。</param>
+    GaugeFrame At(double nowMs);
+    bool Counting(double nowMs) => false;
+}
+
+/// <summary>
+/// 当前攻击目标的破防条，画在血量槽下方：平时从 0 涨到上限；破防期间换色，从满格随剩余时间缩短，文字写“破防中 2.4s”。
+/// <see cref="Text"/> 是平时的文字行：“破防 当前值 / 上限”，没有读到时为“破防 —”，条只画暗底。
+/// 破防的起止（<see cref="StartedMs"/>、<see cref="EndsMs"/>）由服务器下发的剩余秒数从抓包时点算出，与本机单调时钟同一时间轴，和效果倒计时的算法相同；
+/// 没有起止时按破防值是否涨满（<see cref="Full"/>）判断，只写“破防中”。
+/// </summary>
+public sealed record TargetBreakView(string EntityId, string Text, double Fill, bool Empty) : ITargetGauge
+{
+    /// <summary>破防值已涨满，目标活着且数值没有过期。</summary>
+    public bool Full { get; init; }
+    public double? StartedMs { get; init; }
+    public double? EndsMs { get; init; }
+    public string Tip { get; init; } = string.Empty;
+
+    /// <summary>距破防结束的毫秒数；不在破防中、已到结束时刻，或时点不在本机时钟上（开始晚于此刻 1 秒以上）时为空。</summary>
+    public double? Remaining(double nowMs) =>
+        StartedMs is { } from && EndsMs is { } to && to > nowMs && from <= nowMs + 1000 ? Math.Min(to - nowMs, to - from) : null;
+    public bool Counting(double nowMs) => Remaining(nowMs) is not null;
+    public bool Broken(double nowMs) => Full || Counting(nowMs);
+
+    public GaugeFrame At(double nowMs) => Remaining(nowMs) is { } left ? new(left / (EndsMs!.Value - StartedMs!.Value), false, true)
+        // 时间已到而归零的消息还没到：停在空条，不跳回满格；超过 2 秒仍没有归零，说明时点不可用，按涨满画满格。
+        : Full ? new(EndsMs is { } end && nowMs >= end && nowMs < end + 2000 ? 0 : 1, false, true) : new(Fill, Empty, false);
+
+    /// <summary>此刻的文字：破防期间为“破防中”与剩余秒数（一位小数，向上取整，走完之前不写成 0.0）。</summary>
+    public string TextAt(double nowMs) => Remaining(nowMs) is { } left
+        ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"破防中 {Math.Ceiling(left / 100) / 10:0.0}s") : Full ? "破防中" : Text;
+
+    public string? TextTip => Tip.Length > 0 ? Tip : null;
+
+    /// <summary>没有读到破防值，或没有当前目标。</summary>
+    public static TargetBreakView None(string entityId = "", string tip = "") => new(entityId, "破防 —", 0, true) { Tip = tip };
+}
+
 /// <summary>
 /// 后端选定的当前攻击目标的血量（DPS 浮窗与 DPS检测页共用）。<see cref="EntityId"/> 是目标的实体，血量槽据此判断目标是否换了；
-/// <see cref="Fill"/> 为 0–1 的剩余比例，<see cref="Tone"/> 为 Empty 时不填充；<see cref="Percent"/> 与 <see cref="Value"/> 是名称行右侧与第三行的文字；
-/// <see cref="Tip"/> 是第三行的悬停说明（未读取等原因）。<see cref="Disabled"/> 非空时能力停用，整块只显示这句。
+/// <see cref="Fill"/> 为 0–1 的剩余比例，<see cref="Tone"/> 为 Empty 时不填充；<see cref="Percent"/> 与 <see cref="Value"/> 是名称行右侧与血量一行的文字；
+/// <see cref="Tip"/> 是血量一行的悬停说明（未读取等原因）。<see cref="Disabled"/> 非空时能力停用，整块只显示这句。
 /// </summary>
-public sealed record TargetHealthView(string EntityId, string Name, string NameTip, string Percent, string Value, double Fill, HealthTone Tone)
+public sealed record TargetHealthView(string EntityId, string Name, string NameTip, string Percent, string Value, double Fill, HealthTone Tone) : ITargetGauge
 {
+    /// <summary>同一目标的破防条；没有读到时为占位，区块高度不变。</summary>
+    public TargetBreakView Break { get; init; } = TargetBreakView.None();
     public bool Boss { get; init; }
     /// <summary>后端把锁血实体改指到同场首领。</summary>
     public bool Redirected { get; init; }
     public bool Stale { get; init; }
     public string Tip { get; init; } = string.Empty;
     public string Disabled { get; init; } = string.Empty;
-    /// <summary>首领的本人输出贡献（“本人贡献 12.3%”），写在第三行右侧；不是首领、最大 HP 未读取或没有分段时为空。</summary>
+    /// <summary>首领的本人输出贡献（“贡献 12.3%”），写在破防一行的右侧；不是首领、最大 HP 未读取或没有分段时为空。</summary>
     public string Contribution { get; init; } = string.Empty;
 
     public bool IsDisabled => Disabled.Length > 0;
     public bool HasContribution => Contribution.Length > 0;
     public string? ContributionTip => HasContribution ? CombatMapper.ContributionTip : null;
     public bool IsTarget => !IsDisabled;
+    public GaugeFrame At(double nowMs) => new(Fill, Empty, Low);
     public bool Low => Tone == HealthTone.Low;
     public bool Empty => Tone == HealthTone.Empty;
-    /// <summary>第三行的悬停提示；没有原因时为空，不显示空提示框。</summary>
+    /// <summary>血量一行的悬停提示；没有原因时为空，不显示空提示框。</summary>
     public string? ValueTip => Tip.Length > 0 ? Tip : null;
     public string BossMark => Localization.UiText.Pick("首领", "首領");
     public string RedirectMark => Localization.UiText.Pick("同场首领", "同場首領");

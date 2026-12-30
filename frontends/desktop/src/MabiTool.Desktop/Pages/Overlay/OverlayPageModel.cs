@@ -526,8 +526,8 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
     public bool HealthShown => Selected is { HideMonsterHealth: false };
     public bool HealthHidden => !HealthShown;
     public string HealthLabel => UiText.Pick("怪物血量", "怪物血量");
-    public string HealthHint => UiText.Pick("在 DPS 数值下方显示当前攻击目标的名称、剩余血量与百分比；目标由后端按攻击情况选定",
-        "在 DPS 數值下方顯示目前攻擊目標的名稱、剩餘血量與百分比；目標由後端按攻擊情況選定");
+    public string HealthHint => UiText.Pick("在 DPS 数值下方显示当前攻击目标的名称、剩余血量与破防条；目标由后端按攻击情况选定",
+        "在 DPS 數值下方顯示目前攻擊目標的名稱、剩餘血量與破防條；目標由後端按攻擊情況選定");
     public string ShowLabel => UiText.Pick("显示", "顯示");
     public string HideLabel => UiText.Pick("隐藏", "隱藏");
     /// <summary>参数 show 或 hide：DPS 元件的怪物血量区块显示或隐藏，立即保存。</summary>

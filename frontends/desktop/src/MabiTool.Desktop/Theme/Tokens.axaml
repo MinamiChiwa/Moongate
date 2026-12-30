@@ -30,6 +30,9 @@
 
       <SolidColorBrush x:Key="ConfirmedBrush" Color="#0B6B55" />
       <SolidColorBrush x:Key="UnknownBrush" Color="#8A5200" />
+      <!-- 目标的破防条：平时与破防中（客户端“破防”的红橙色）。 -->
+      <SolidColorBrush x:Key="BreakGaugeBrush" Color="#2A6FD6" />
+      <SolidColorBrush x:Key="BreakFullBrush" Color="#E8492B" />
       <SolidColorBrush x:Key="StopBrush" Color="#C8281C" />
       <SolidColorBrush x:Key="StopHoverBrush" Color="#A81F15" />
       <!-- 窗口右上角“有新版本”的底色与文字（悬停时底色略深）。 -->
@@ -85,6 +88,8 @@
 
       <SolidColorBrush x:Key="ConfirmedBrush" Color="#4FD1A5" />
       <SolidColorBrush x:Key="UnknownBrush" Color="#F2B84B" />
+      <SolidColorBrush x:Key="BreakGaugeBrush" Color="#7FB4FF" />
+      <SolidColorBrush x:Key="BreakFullBrush" Color="#FF5D41" />
       <SolidColorBrush x:Key="StopBrush" Color="#C8281C" />
       <SolidColorBrush x:Key="StopHoverBrush" Color="#DD3A2D" />
       <SolidColorBrush x:Key="NoticeBrush" Color="#4FD1A5" />
@@ -158,6 +163,8 @@
   <SolidColorBrush x:Key="OverlayWaitingBrush" Color="#FF8A80" />
   <SolidColorBrush x:Key="OverlayBarFillBrush" Color="#FF9C7F" />
   <SolidColorBrush x:Key="OverlayBarTrackBrush" Color="#40FFFFFF" />
+  <SolidColorBrush x:Key="OverlayBreakBarBrush" Color="#7FB4FF" />
+  <SolidColorBrush x:Key="OverlayBreakFullBrush" Color="#FF5D41" />
   <SolidColorBrush x:Key="OverlayEffectPositiveBrush" Color="#2563EB" />
   <SolidColorBrush x:Key="OverlayEffectNegativeBrush" Color="#DC2626" />
   <SolidColorBrush x:Key="OverlayEffectOtherBrush" Color="#6B7280" />

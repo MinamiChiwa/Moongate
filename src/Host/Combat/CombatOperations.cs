@@ -467,19 +467,20 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
     }
 
     /// <summary>
-    /// 界面可见的战斗数据签名：观察与本机战斗状态、当前分段及其伤害与治疗合计、当前攻击目标及其血量与死亡、本机效果。
+    /// 界面可见的战斗数据签名：观察与本机战斗状态、当前分段及其伤害与治疗合计、当前攻击目标及其血量、破防值与死亡、本机效果。
     /// 只有观测时刻、单调时点或时长推进时签名不变。
     /// </summary>
     internal readonly record struct LiveSignature(string State, string? LocalCombat, string? Encounter, string? Damage, bool Final,
         string? HealingCast, string? HealingReceived, string? Target, CombatEntityHealth? Health, bool? Dead, string? Redirected, string? Dungeon = null,
-        string? SelfEffects = null)
+        string? SelfEffects = null, CombatBreakGauge? BreakGauge = null)
     {
         public static LiveSignature Of(CombatWorkspace workspace)
         {
             var summary = workspace.Encounter?.Summary; var target = workspace.CurrentTarget;
             return new(workspace.Observation.State, workspace.Observation.LocalCombatState?.RawValue, workspace.Encounter?.Id,
                 summary?.AttributedDamage.ToString(), summary?.Final == true, summary?.Healing?.CastAmount.ToString(), summary?.Healing?.ReceivedAmount.ToString(),
-                target?.EntityId, target?.Health, target?.Dead, target?.RedirectedFrom, DungeonSignature(workspace.Dungeon), EffectsSignature(workspace.SelfEffects));
+                target?.EntityId, target?.Health, target?.Dead, target?.RedirectedFrom, DungeonSignature(workspace.Dungeon), EffectsSignature(workspace.SelfEffects),
+                target?.BreakGauge);
         }
         /// <summary>
         /// 本机效果的变化：实例数、实例修订之和（添加、刷新、层数变化、移除与预计到期都推进实例修订）、完整性与质量。

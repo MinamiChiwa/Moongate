@@ -735,10 +735,11 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         lock (gate) resource = combatResourceRevision;
         // 分段进行中停手时宿主不再推送摘要事件，快照里的时长与近期 DPS 仍在变：签名纳入它们，兜底读到的变化照常通知界面。
         var summary = workspace?.Encounter?.Summary;
-        // 当前攻击目标的血量变化不推进工作区修订：签名纳入目标与血量，例行读取读到的变化照常通知界面。
+        // 当前攻击目标的血量变化不推进工作区修订：签名纳入目标、血量与破防值，例行读取读到的变化照常通知界面。
         var aim = workspace?.CurrentTarget;
         var next = string.Join('|', resource, workspace?.Revision, summary?.DurationMs, summary?.EncounterDps, summary?.RollingDps,
             aim?.EntityId, aim?.Health?.Current, aim?.Health?.Maximum, aim?.Health?.State, aim?.Health?.Reason, aim?.Health?.Stale, aim?.Dead,
+            aim?.BreakGauge?.Current, aim?.BreakGauge?.Maximum, aim?.BreakGauge?.Stale, aim?.BreakGauge?.BreakStartedMs, aim?.BreakGauge?.BreakEndsMs,
             aim?.IsBoss, aim?.RedirectedFrom, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
             page.Revision, target.Effects?.Revision, target.Id, target.Problem, aimEffects.Effects?.Revision, aimEffects.Id, range?.Result.Revision,
             range?.Result.Summary.AttributedDamage, range?.TargetId, rangeProblem, chosen.Key, measurement?.Revision, measurement?.Phase,

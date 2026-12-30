@@ -302,7 +302,7 @@ public sealed partial class CombatHistoryStore
                             part.LastOffset = Math.Max(part.LastOffset ?? double.MinValue, item.OffsetMs);
                         }
                     }
-                    else if (item.Entity is { BreakGauge: { Current: 0, Stale: false } } entity && item.Kind is "entity" or "entity-baseline")
+                    else if (item.Entity is { BreakGauge: { Current: 0, Stale: false, BreakEndsMs: null } } entity && item.Kind is "entity" or "entity-baseline")
                         part.Breaks.GaugeZero(entity.Id, item.OffsetMs);
                     else if (item.Heal is { } heal)
                     {
@@ -369,7 +369,7 @@ public sealed partial class CombatHistoryStore
                 var inRange = item.Gap is { } gap
                     ? gap.FromMs <= source.To && (gap.ToMs ?? double.MaxValue) >= source.From
                     : item.OffsetMs >= source.From && item.OffsetMs <= source.To && (item.Damage is not null || item.Heal is not null ||
-                        item.Entity is { BreakGauge: { Current: 0, Stale: false } } && item.Kind is "entity" or "entity-baseline");
+                        item.Entity is { BreakGauge: { Current: 0, Stale: false, BreakEndsMs: null } } && item.Kind is "entity" or "entity-baseline");
                 if (!inRange) continue;
                 if (item.Damage is { } damage)
                 {
@@ -397,7 +397,7 @@ public sealed partial class CombatHistoryStore
                 // 破防区间按新记录的时间基准重放：本机伤害的破防标记与目标破防值归零（归零条目随记录一起保存）。
                 if (copy.Damage is { } hit && hit.Amount.Value > 0 && (copy.Attribution == "local" || copy.Attribution == "owned" && value.IncludeOwnedEntities))
                     state.Breaks.Damage(CombatSession.EntityId(hit.TargetEntity), copy.OffsetMs, hit.BreakOccurred, hit.BreakedHit);
-                else if (copy.Damage is null && copy.Entity is { BreakGauge: { Current: 0 } } zeroed) state.Breaks.GaugeZero(zeroed.Id, copy.OffsetMs);
+                else if (copy.Damage is null && copy.Entity is { BreakGauge: { Current: 0, BreakEndsMs: null } } zeroed) state.Breaks.GaugeZero(zeroed.Id, copy.OffsetMs);
                 var size = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(copy, ContractJson.Options));
                 if (items.Count >= RangeLimits.MaximumTimelineItems || bytes + size > RangeLimits.MaximumTimelineBytes) { truncated++; continue; }
                 items.Add(copy); bytes += size;

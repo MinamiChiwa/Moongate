@@ -203,8 +203,8 @@ public sealed class CombatSession
         if (changedScope) MarkEffect(value.Key);
         if (value.Key == local) RenameLocal(entity.DisplayName);
         if (changedScope || changedGauge) Timeline("entity", null, null, null, null, TimelineEntity(entity));
-        // 破防区间在目标破防值归零时结束（进行中的分段与定时测量各自记录）。
-        if (changedGauge && entity.BreakGauge is { Current: 0, Stale: false })
+        // 破防区间在目标破防值归零时结束（进行中的分段与定时测量各自记录）；破防值为 0 时由技能造成的破防还在进行，不算归零。
+        if (changedGauge && entity.BreakGauge is { Current: 0, Stale: false, BreakEndsMs: null })
             foreach (var state in new[] { encounter, measurement })
                 if (state is { Final: false }) state.Breaks.GaugeZero(entity.Id, Math.Max(0, mono - state.StartedMs));
         return true;
@@ -235,7 +235,7 @@ public sealed class CombatSession
     {
         if (selection is not { } chosen || !entities.TryGetValue(chosen.Target, out var entity)) return null;
         return new(entity.Id, entity.Key, entity.DisplayName, chosen.Basis, SelectedAt(chosen.SelectedMs), lastObserved ?? startedAt, EffectiveHealth(entity), entity.IsBoss, entity.Dead, null,
-            chosen.RedirectedFrom is { } from ? EntityId(from) : null, entity.ActorType);
+            chosen.RedirectedFrom is { } from ? EntityId(from) : null, entity.ActorType, entity.BreakGauge);
     }
     /// <summary>观察单调时点换算为观测时刻：以最近一帧的观测时刻与单调时点为基准。</summary>
     private DateTimeOffset SelectedAt(double ms) => (lastObserved ?? startedAt).AddMilliseconds(ms - mono);

@@ -5,20 +5,30 @@
              x:Class="MabiTool.Desktop.Pages.Combat.TargetHealthPanel"
              x:DataType="combat:TargetHealthView">
   <!--
-    当前攻击目标的血量：名称（首领、同场首领、已过期标记紧跟名称，名称过长时先截断名称）与右侧百分比，血量槽，“当前值 / 最大值”；
-    首领时第三行右侧写本人输出贡献（放不下时先截断左侧的数值）。
+    当前攻击目标的血量与破防值：名称（首领、同场首领、已过期标记紧跟名称，名称过长时先截断名称）与右侧血量百分比；
+    血量槽与紧贴其下、较细的破防条，两条左右对齐；血量“当前值 / 最大值”独占一行；破防值一行（破防期间条换色并随剩余时间缩短，文字写“破防中 2.4s”），
+    首领时右侧写本人输出贡献（放不下时先截断左侧）。没有读到破防值时这一行与条留在原位，区块高度不变。
     DPS 浮窗元件（带 overlay 类，固定的浮窗配色）与 DPS检测页伤害面板（随主题）共用；能力停用时只有一行停用原因。
   -->
   <UserControl.Styles>
     <Style Selector="controls|HealthBar">
       <Setter Property="Fill" Value="{DynamicResource ConfirmedBrush}" />
-      <Setter Property="LowFill" Value="{DynamicResource StopBrush}" />
+      <Setter Property="AlertFill" Value="{DynamicResource StopBrush}" />
       <Setter Property="Track" Value="{DynamicResource TrackBrush}" />
+    </Style>
+    <Style Selector="controls|HealthBar.break">
+      <Setter Property="Thickness" Value="5" />
+      <Setter Property="Fill" Value="{DynamicResource BreakGaugeBrush}" />
+      <Setter Property="AlertFill" Value="{DynamicResource BreakFullBrush}" />
     </Style>
     <Style Selector="combat|TargetHealthPanel.overlay controls|HealthBar">
       <Setter Property="Fill" Value="{DynamicResource OverlayAccentBrush}" />
-      <Setter Property="LowFill" Value="{DynamicResource OverlayWaitingBrush}" />
+      <Setter Property="AlertFill" Value="{DynamicResource OverlayWaitingBrush}" />
       <Setter Property="Track" Value="{DynamicResource OverlayBarTrackBrush}" />
+    </Style>
+    <Style Selector="combat|TargetHealthPanel.overlay controls|HealthBar.break">
+      <Setter Property="Fill" Value="{DynamicResource OverlayBreakBarBrush}" />
+      <Setter Property="AlertFill" Value="{DynamicResource OverlayBreakFullBrush}" />
     </Style>
     <Style Selector="TextBlock.dim">
       <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -26,6 +36,13 @@
     </Style>
     <Style Selector="combat|TargetHealthPanel.overlay TextBlock.dim">
       <Setter Property="Foreground" Value="{DynamicResource OverlayMutedBrush}" />
+    </Style>
+    <Style Selector="TextBlock.dim.broken">
+      <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+    <Style Selector="combat|TargetHealthPanel.overlay TextBlock.dim.broken">
+      <Setter Property="Foreground" Value="{DynamicResource OverlayTextBrush}" />
     </Style>
     <Style Selector="TextBlock.mark">
       <Setter Property="FontSize" Value="11" />
@@ -61,11 +78,15 @@
                      Text="{Binding Name}" ToolTip.Tip="{Binding NameTip}" />
         </DockPanel>
       </DockPanel>
-      <controls:HealthBar x:Name="HealthGauge" Health="{Binding}" />
+      <controls:HealthBar x:Name="HealthGauge" Gauge="{Binding}" />
+      <controls:HealthBar x:Name="BreakGauge" Classes="break" Gauge="{Binding Break}" />
+      <TextBlock x:Name="HealthValue" Classes="dim" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" Text="{Binding Value}" ToolTip.Tip="{Binding ValueTip}" />
       <DockPanel>
         <TextBlock x:Name="HealthContribution" Classes="dim" DockPanel.Dock="Right" Margin="8,0,0,0" Text="{Binding Contribution}"
                    ToolTip.Tip="{Binding ContributionTip}" IsVisible="{Binding HasContribution}" />
-        <TextBlock x:Name="HealthValue" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Value}" ToolTip.Tip="{Binding ValueTip}" />
+        <!-- 按词截断：放不下时不把数字切掉一半（“27…”会被看成 27）。 -->
+        <combat:BreakText x:Name="BreakValue" Classes="dim" HorizontalAlignment="Left" TextTrimming="WordEllipsis"
+                          Gauge="{Binding Break}" ToolTip.Tip="{Binding Break.TextTip}" />
       </DockPanel>
     </StackPanel>
   </Panel>

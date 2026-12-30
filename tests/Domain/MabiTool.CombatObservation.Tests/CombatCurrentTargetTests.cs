@@ -53,6 +53,35 @@ public sealed class CombatCurrentTargetTests
     }
 
     [Fact]
+    public void TheCurrentTargetCarriesItsOwnBreakGauge()
+    {
+        static CombatBreakGauge Gauge(double current, ulong maximum, double at) => new(current, new(maximum), At.AddMilliseconds(at), ObservationQuality.Confirmed);
+        var driver = new Driver { Entities = All(Mob(A) with { BreakGauge = Gauge(10, 50, 0) }, Mob(B)) };
+        driver.Hit(1000, A);
+        Assert.Equal((10d, 50UL), (driver.Target!.BreakGauge!.Current, driver.Target.BreakGauge.Maximum!.Value.Value));
+        // 正在进行的破防起止随目标给出；不成对、先后颠倒或超过 10 分钟的时点丢弃，破防值保留。
+        foreach (var (from, to, kept) in new (double?, double?, bool)[] { (1000, 4000, true), (1000, null, false), (4000, 1000, false), (0, 600_001, false) })
+        {
+            driver.Entities = All(Mob(A) with { BreakGauge = Gauge(50, 50, 1000) with { BreakStartedMs = from, BreakEndsMs = to } }, Mob(B));
+            driver.Step(driver.Now + 1);
+            Assert.Equal((50d, kept ? from : null, kept ? to : null),
+                (driver.Target!.BreakGauge!.Current, driver.Target.BreakGauge.BreakStartedMs, driver.Target.BreakGauge.BreakEndsMs));
+        }
+        // 只有破防值变化：当前目标随之更新；来源之后不再附带时沿用上次的值。
+        driver.Entities = All(Mob(A) with { BreakGauge = Gauge(50, 50, 1100) }, Mob(B));
+        driver.Step(1100);
+        Assert.Equal(50d, driver.Target!.BreakGauge!.Current);
+        driver.Entities = All(Mob(A), Mob(B));
+        driver.Step(1200);
+        Assert.Equal(50d, driver.Target!.BreakGauge!.Current);
+        // 换到没有读到破防值的目标：为空，不沿用前一个目标的。
+        driver.Main = new(B, At.AddMilliseconds(1300), 1300);
+        driver.Hit(1300, B);
+        Assert.Equal(CombatSession.EntityId(B), driver.Target!.EntityId);
+        Assert.Null(driver.Target.BreakGauge);
+    }
+
+    [Fact]
     public void ChangingTheMainTargetSwitchesAtOnceBeforeTheNewTargetIsHit()
     {
         var driver = new Driver();

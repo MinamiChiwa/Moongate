@@ -12,6 +12,8 @@ internal readonly record struct TwBuffUpdate(ulong Owner, ulong Instance, uint B
 internal readonly record struct TwBuffExpire(ulong Owner, ulong Instance);
 /// <summary>SetBreakPoint 170204：实体与当前破防值。</summary>
 internal readonly record struct TwBreakPointUpdate(ulong Entity, float Current);
+/// <summary>破防开始或结束：实体、距结束的秒数（ReplicatedTime，发送时点的剩余秒数，与效果时长同一形态）与是否为延长。</summary>
+internal readonly record struct TwBreakStateUpdate(ulong Entity, float RemainingSeconds, bool Extended);
 /// <summary>NotifyHealCasted 20644：目标、HitFlags 与毛治疗量。</summary>
 internal readonly record struct TwHealCast(ulong Target, ulong HitFlags, long Amount);
 /// <summary>NotifyHealReceived 20645：HitFlags 与毛治疗量，不含来源。</summary>
@@ -34,7 +36,7 @@ internal readonly record struct TwDoorState(ulong Door, byte State);
 internal static class TwCombatWire
 {
     public const int HitPresentationBytes = 35, DamageFloaterBytes = 53, BuffUpdateBytes = 36, BuffExpireBytes = 16;
-    public const int BreakPointBytes = 13, HealCastBytes = 24, HealReceiptBytes = 16, CombatStateBytes = 12;
+    public const int BreakStateBytes = 28, BreakPointBytes = 13, HealCastBytes = 24, HealReceiptBytes = 16, CombatStateBytes = 12;
     /// <summary>SetHealth 的固定部分：实体 8 字节、值长度 4 字节、末尾 skipUIFx 1 字节。</summary>
     public const int HealthFixedBytes = 13;
     public const int HealthMaximumValueBytes = 4096;
@@ -83,6 +85,17 @@ internal static class TwCombatWire
         var entity = U64(body, 0); var current = BinaryPrimitives.ReadSingleLittleEndian(body[8..]);
         Require(body[12] <= 1 && entity != 0 && float.IsFinite(current) && current >= 0);
         return new(entity, current);
+    }
+
+    /// <summary>
+    /// 破防开始与结束：实体（8）、破防类型（Int32）、剩余秒数（Single）、施加者（8）与四个布尔（技能破防、覆盖、由效果改写动作、延长）。
+    /// </summary>
+    public static TwBreakStateUpdate BreakState(ReadOnlySpan<byte> body, byte encoding)
+    {
+        Plain(body, encoding, BreakStateBytes);
+        var entity = U64(body, 0); var remaining = BinaryPrimitives.ReadSingleLittleEndian(body[12..]);
+        Require(entity != 0 && float.IsFinite(remaining) && body[24..].IndexOfAnyExcept((byte)0, (byte)1) < 0);
+        return new(entity, remaining, body[27] == 1);
     }
 
     public static TwHealCast HealCast(ReadOnlySpan<byte> body, byte encoding)
