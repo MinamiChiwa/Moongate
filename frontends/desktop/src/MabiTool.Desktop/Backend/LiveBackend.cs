@@ -306,6 +306,8 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         }
         // 回到页面：先用适配层里的最近结果显示，再立即补读一次快照（不等合并窗口）。
         if (visible) MarkDue(Due.Snapshot | Due.Recompute, immediate: true);
+        // 离开页面：等着返回实时范围的测量结果可以换掉了（战斗浮窗还在显示时）。
+        else SignalCombat();
         return visible;
     }
 
@@ -636,8 +638,10 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             var fallback = Elapsed(lastSnapshotRead, SnapshotInterval);
             var ready = (due & Due.Combat) != 0 && CombatReadyAt(now) <= now;
             var followUp = followUpAt != 0 && followUpAt <= now;
-            if (!ready && !fallback && !followUp) return;
+            var returned = ReturnToLiveWhenDue(now);
+            if (!ready && !fallback && !followUp && !returned) return;
             flags = due & Due.Combat;
+            if (returned) flags |= Due.Recompute;
             if (fallback) flags |= Due.Snapshot;
             if (combatPageVisible && Elapsed(lastAutoRead, SlowInterval)) flags |= Due.Auto;
             // 只为最新捕获事件而来的一轮（只读快照，非用户操作）不重读按时间线重新统计的范围、明细与首击，至多每 SecondaryInterval 一次。

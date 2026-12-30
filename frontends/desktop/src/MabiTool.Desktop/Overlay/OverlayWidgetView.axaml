@@ -328,10 +328,10 @@
 
     <!-- 每秒伤害：主要 DPS 大字，下方是其余指标，元件越高显示越多。 -->
     <DockPanel IsVisible="{Binding IsDps}">
-      <!-- 标题行：左“DPS”，右为战斗状态（与 DPS 页状态标签同一来源），同占一行，元件最小时不另占高度。 -->
+      <!-- 标题行：左为统计范围与“DPS”（整场、上一场、分段、计时），右为战斗状态（与 DPS 页状态标签同一来源），同占一行，元件最小时不另占高度。 -->
       <DockPanel DockPanel.Dock="Top">
         <TextBlock DockPanel.Dock="Right" Classes="dim" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" Text="{Binding CombatState}" />
-        <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{DynamicResource O.Dps}" />
+        <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding DpsTitle}" />
       </DockPanel>
       <TextBlock DockPanel.Dock="Top" FontSize="34" FontWeight="Black" TextTrimming="CharacterEllipsis" Text="{Binding PrimaryDps}" />
       <!-- 徽章觉醒（版面页“觉醒监控”开关，默认显示）：紧贴主 DPS 下方的加大一行，与觉醒监控浮窗同一份状态与提示设置；
@@ -400,7 +400,7 @@
     </DockPanel>
 
     <!--
-      副本房间（与 DPS检测页“副本房间”卡片同一份数据）：标题行左为关卡名、右为当前房间（过道另注）或“入口”，其下是已用时间大字与上一房间用时；
+      副本房间（与 DPS检测页“副本房间”卡片同一份数据）：标题行左为关卡名、右为当前房间（只数战斗房间）、“过道”或“入口”，其下是已用时间大字与上一房间用时；
       元件变高时按序列出已结束的战斗房间用时（过道不单列），放不下时在元件内滚动。不在副本时写“不在副本中”，有最近一局时其下写那一局并列出它的房间。
     -->
     <DockPanel x:Name="DungeonWidget" IsVisible="{Binding IsDungeon}">

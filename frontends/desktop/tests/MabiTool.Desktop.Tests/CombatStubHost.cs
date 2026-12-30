@@ -226,19 +226,31 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
                 };
                 history.Insert(0, record);
                 historyRevision++;
+                lastResult = (id, result);
                 state = measurement = Idle() with { Revision = revision, LastResult = result, LastResultId = id };
             }
             else
                 state = measurement = Idle() with
                 {
                     Phase = phase, Revision = publish ? revision : measurement.Revision, MeasurementId = id, RemainingMs = phase == "running" ? remainingMs : null,
-                    Damage = new(new BigInteger(damage)), CurrentDps = damage / 20.0
+                    Damage = new(new BigInteger(damage)), CurrentDps = damage / 20.0, LastResult = lastResult.Result, LastResultId = lastResult.Id
                 };
         }
         if (!publish) return;
         Push("combat.measurement.changed", "combat-measurement", state.Revision.Value, state);
         if (finish) Push("combat.encounter.closed", id, 2, new CombatEncounterClosed("owner", ObservationId, id, new(2), Current()?.Summary ?? history[0].Summary, "measurement"));
     }
+
+    /// <summary>取消进行中的测量：不留下结果，最近一次结果不变。</summary>
+    public void CancelMeasure()
+    {
+        CombatMeasurementState state;
+        lock (gate)
+            state = measurement = Idle() with { Revision = new(measurement.Revision.Value + 1), LastResult = lastResult.Result, LastResultId = lastResult.Id };
+        Push("combat.measurement.changed", "combat-measurement", state.Revision.Value, state);
+    }
+
+    private (string? Id, CombatMeasurementResult? Result) lastResult;
 
     private static CombatMeasurementState Idle() => new("idle", new(20_000, 0), new(1), true, null, ObservationId, null, null, null, null, null,
         null, [], null, null, new(1));

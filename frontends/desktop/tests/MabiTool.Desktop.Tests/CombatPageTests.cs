@@ -506,6 +506,20 @@ public sealed class CombatPageTests
         finally { CombatNumberFormat.Restore(compact); }
     }
 
+    // DPS 元件的标题写明大字的统计范围：整场（到期后为上一场）、分段、计时；繁体界面同样。
+    [AvaloniaFact]
+    public async Task DpsWidgetTitleNamesTheRangeItShows()
+    {
+        var backend = new SampleBackend();
+        using var widget = new OverlayWidgetModel("combat.dps", backend);
+        foreach (var (scope, title) in new[] { ("observation", "整场 DPS"), ("segment", "分段 DPS"), ("measurement", "计时 DPS") })
+        {
+            await backend.SendIntentAsync("combat.scope", scope, TestContext.Current.CancellationToken);
+            backend.RaiseChanged();
+            Assert.Equal(title, widget.DpsTitle);
+        }
+    }
+
     // 副本房间元件：当前房间与已用时间（按时钟重算）、上一房间用时、已结束的战斗房间（过道不单列）；离开副本后写“不在副本中”并停下计时。
     [AvaloniaFact]
     public void DungeonWidgetShowsTheCurrentAndPreviousRoomAndSaysWhenOutsideADungeon()
@@ -513,11 +527,11 @@ public sealed class CombatPageTests
         var backend = new SampleBackend();
         using var widget = new OverlayWidgetModel("combat.dungeon", backend);
         Assert.True(widget.IsDungeon && widget.InDungeon);
-        Assert.Equal(("示例副本：巨魔洞穴", "房间 6"), (widget.DungeonTitle, widget.DungeonCurrentLabel));
-        // 样本在建立前 42 秒进入第 6 个房间。
+        Assert.Equal(("示例副本：巨魔洞穴", "房间 3"), (widget.DungeonTitle, widget.DungeonCurrentLabel));
+        // 样本在建立前 42 秒进入第 3 个战斗房间（之前有三个过道，不占编号）。
         Assert.Matches(@"^0:4\d$", widget.DungeonCurrentTime);
-        Assert.Equal(("上一房间 · 房间 3", "1:44"), (widget.DungeonPreviousLabel, widget.DungeonPreviousTime));
-        Assert.Equal(["房间 1", "房间 3"], widget.DungeonFinished.Select(line => line.Label));
+        Assert.Equal(("上一房间 · 房间 2", "1:44"), (widget.DungeonPreviousLabel, widget.DungeonPreviousTime));
+        Assert.Equal(["房间 1", "房间 2"], widget.DungeonFinished.Select(line => line.Label));
         widget.SetShown(true);
         Assert.True(widget.ClockRunning);
 
@@ -537,7 +551,7 @@ public sealed class CombatPageTests
         using var dps = new OverlayWidgetModel("combat.dps", backend);
         Assert.True(dps.IsDps);
         Assert.True(dps.DpsDungeonShown);
-        Assert.Equal("房间 6", dps.DpsDungeonLabel);
+        Assert.Equal("房间 3", dps.DpsDungeonLabel);
         Assert.Matches(@"^0:4\d$", dps.DpsDungeonTime);
         dps.SetShown(true);
         Assert.True(dps.ClockRunning);
@@ -561,7 +575,7 @@ public sealed class CombatPageTests
             LayoutProbe.Render(window);
             var table = window.GetVisualDescendants().OfType<MabiTool.Desktop.Controls.Tables.DataTable>().Single(t => t.Name == "DungeonDetailTable");
             Assert.True(table.IsEffectivelyVisible);
-            Assert.Equal(["1", "2 · 过道", "3", "4 · 过道", "5 · 过道", "6"], table.View.Cast<DungeonRow>().Select(row => row.Room));
+            Assert.Equal(["1", "过道", "2", "过道", "过道", "3"], table.View.Cast<DungeonRow>().Select(row => row.Room));
             Assert.Equal("进行中", table.View.Cast<DungeonRow>().Last().State);
 
             var healingTable = window.GetVisualDescendants().OfType<MabiTool.Desktop.Controls.Tables.DataTable>().Single(t => t.Name == "HealingDetailTable");

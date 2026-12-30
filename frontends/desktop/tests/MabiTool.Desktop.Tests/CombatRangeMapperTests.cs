@@ -202,6 +202,12 @@ public sealed class CombatRangeMapperTests
         Assert.Equal("measurement:m2", LiveBackend.FollowMeasurement("measurement:m1", "", "m1", Measurement("waiting", "m2", null)).Scope);
         // 首次读取（启动时已在进行的测量）只记下当前值，不切换范围。
         Assert.Equal("segment", LiveBackend.FollowMeasurement("segment", null, null, Measurement("running", "m1", null)).Scope);
+        // 测量结束：自动切过来的结果停留一会儿再返回；用户自己选的测量记录不动；取消或中断、没有结果的立即返回；计时中不动。
+        Assert.Equal(LiveBackend.MeasurementReturn.Later, LiveBackend.ReturnAfterMeasurement("measurement:m2", true, "m2", "m1", Measurement("idle", null, "m2")));
+        Assert.Equal(LiveBackend.MeasurementReturn.None, LiveBackend.ReturnAfterMeasurement("measurement:m2", false, "m2", "m1", Measurement("idle", null, "m2")));
+        Assert.Equal(LiveBackend.MeasurementReturn.None, LiveBackend.ReturnAfterMeasurement("segment", false, "m2", "m1", Measurement("idle", null, "m2")));
+        Assert.Equal(LiveBackend.MeasurementReturn.Now, LiveBackend.ReturnAfterMeasurement("measurement:m2", true, "m2", "m1", Measurement("idle", null, "m1")));
+        Assert.Equal(LiveBackend.MeasurementReturn.None, LiveBackend.ReturnAfterMeasurement("measurement:m2", true, "m2", "m1", Measurement("running", "m2", "m1")));
         foreach (var (phase, text) in new[] { ("waiting", "等待首次伤害"), ("running", "定时测量计时中") })
         {
             var fresh = Encounter("m2", 0, 0, [], null, new("timed-measurement", null, null, null));
@@ -274,13 +280,25 @@ public sealed class CombatRangeMapperTests
         selection.BackToLive();
         Assert.Equal("segment", selection.Scope);
 
+        // 自动切到测量后返回：回到切走前的范围与目标，连着两次测量也一样；期间用户另选过就不动。
+        selection.SelectScope("observation");
+        selection.SelectTarget("ce-a");
+        Assert.False(selection.Followed);
+        Assert.True(selection.Follow(selection.Version, "measurement:m1"));
+        Assert.True(selection.Follow(selection.Version, "measurement:m2"));
+        Assert.Equal(("measurement:m2", (string?)null, true), (selection.Scope, selection.Target, selection.Followed));
+        var held = selection.Version;
+        Assert.True(selection.ReturnToLive(held));
+        Assert.Equal(("observation", "ce-a", false), (selection.Scope, selection.Target, selection.Followed));
+        Assert.False(selection.ReturnToLive(held));
+
         // 新选择的结果到达前：数值保持上一次，选中标记移到新目标，不清空重建。
         var shown = new SampleBackend().GetCombat();
         var next = shown with { Kpis = [], RangeTargets = [], SelectedTarget = "archer", Pending = true };
-        var held = CombatPageModel.Hold(shown, next);
-        Assert.Same(shown.Kpis, held.Kpis);
-        Assert.Equal("archer", Assert.Single(held.RangeTargets!, chip => chip.Current).Id);
-        Assert.True(held.Pending);
+        var kept = CombatPageModel.Hold(shown, next);
+        Assert.Same(shown.Kpis, kept.Kpis);
+        Assert.Equal("archer", Assert.Single(kept.RangeTargets!, chip => chip.Current).Id);
+        Assert.True(kept.Pending);
     }
 
     [AvaloniaFact]

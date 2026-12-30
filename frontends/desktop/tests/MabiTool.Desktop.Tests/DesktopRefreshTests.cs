@@ -113,6 +113,59 @@ public sealed class DesktopRefreshTests
         Assert.Equal(0, stub.Events.Values.Sum());
     }
 
+    /// <summary>
+    /// 定时测量结束后浮窗不停在测量结果上：停留到时自动回到测量前的整场范围；看着 DPS检测页时不换掉眼前的结果，切到别的窗口后再返回；
+    /// 取消的测量立即返回；用户自己选的测量记录一直显示。
+    /// </summary>
+    [AvaloniaFact]
+    public async Task OverlayReturnsToThePreviousRangeAfterAMeasurement()
+    {
+        var (backend, stub, _) = await ConnectAsync(live =>
+        {
+            live.SetSurfaceVisible("main", true);
+            live.SetSurfaceVisible("overlay.combat", true);
+        });
+        await using var _ = backend;
+        backend.MeasurementHold = TimeSpan.FromMilliseconds(600);
+        stub.Checkpoint(true);
+        await backend.SendIntentAsync("combat.scope", "observation", TestContext.Current.CancellationToken);
+        string? Scope() => backend.GetCombat().SelectedScope;
+        using var widget = new MabiTool.Desktop.Overlay.OverlayWidgetModel("combat.dps", backend);
+
+        stub.Measure("waiting", "enc-m1");
+        await Until(() => Scope() == "measurement:enc-m1", "计时开始后切到这次测量");
+        stub.Measure("running", "enc-m1", 20_000);
+        stub.Measure("idle", "enc-m1", finish: true);
+        await Until(() => backend.ShownRange is { HasRange: true, Key: "measurement:enc-m1|" } && widget.DpsTitle == "计时 DPS", "显示计时结果");
+        await Until(() => Scope() == "observation" && widget.DpsTitle == "整场 DPS", "停留到时回到整场");
+        await Until(() => backend.ShownRange is { HasRange: true, Key: "observation|" }, "整场的数值已读到");
+
+        // 主窗口是当前窗口且正在看 DPS检测页：结果留着；切到别的窗口后返回。
+        backend.SetCombatPageVisible(true);
+        backend.SetSurfaceVisible("main.active", true);
+        stub.Measure("running", "enc-m2", 20_000);
+        await Until(() => Scope() == "measurement:enc-m2", "第二次测量");
+        stub.Measure("idle", "enc-m2", finish: true);
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
+        Assert.Equal("measurement:enc-m2", Scope());
+        backend.SetSurfaceVisible("main.active", false);
+        await Until(() => Scope() == "observation", "切到别的窗口后返回");
+        backend.SetCombatPageVisible(false);
+
+        // 取消（没有结果）：立即返回。
+        stub.Measure("running", "enc-m3", 20_000);
+        await Until(() => Scope() == "measurement:enc-m3", "第三次测量");
+        backend.MeasurementHold = TimeSpan.FromMinutes(5);
+        stub.CancelMeasure();
+        await Until(() => Scope() == "observation", "取消后返回", seconds: 3);
+
+        // 用户自己打开的测量结果不会被换掉。
+        backend.MeasurementHold = TimeSpan.FromMilliseconds(200);
+        await backend.SendIntentAsync("combat.scope", "measurement:enc-m1", TestContext.Current.CancellationToken);
+        await Task.Delay(1200, TestContext.Current.CancellationToken);
+        Assert.Equal("measurement:enc-m1", Scope());
+    }
+
     [AvaloniaFact]
     public async Task HiddenCombatViewsAreNotReadAndAreReadAgainWhenShown()
     {

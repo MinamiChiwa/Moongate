@@ -149,7 +149,7 @@ public sealed class CombatMapperTests
         Assert.True(missing.Missing); Assert.Empty(missing.Rows);
     }
 
-    // 副本房间：房间用时与清场用时取后端，进行中的房间从进入时刻计时；相邻过道折叠成一行、展开后逐个列出；
+    // 副本房间：房间用时与清场用时取后端，进行中的房间从进入时刻计时；只给战斗房间编号，过道不占编号也不计入房间数；相邻过道折叠成一行、展开后逐个列出；
     // 浮窗的上一房间与已结束房间不算过道；不在副本、未连接、记录不在副本时写明原因，不显示 0。
     [AvaloniaFact]
     public void DungeonRoomsFoldCorridorsAndTimeTheOpenRoomFromItsEntry()
@@ -171,17 +171,23 @@ public sealed class CombatMapperTests
         // 进入第 4 个房间 83 秒后。
         var now = Now.AddMilliseconds(91_000 + 83_000);
         var rows = view.Rows(now, foldCorridors: true);
-        Assert.Equal(["1", "2–3 · 过道 2 个", "4"], rows.Select(row => row.Room));
+        Assert.Equal(["1", "过道 2 个", "2"], rows.Select(row => row.Room));
         Assert.Equal(["1:01", "0:16", "1:23"], rows.Select(row => row.Duration));
         Assert.Equal(["0:52", "不适用", "—"], rows.Select(row => row.Clear));
         Assert.Equal(["已通过 · 中途接入", "已通过 · 跨实例", "进行中"], rows.Select(row => row.State));
         Assert.Equal([false, false, true], rows.Select(row => row.Current));
-        Assert.Equal(["1", "2 · 过道", "3 · 过道", "4"], view.Rows(now, foldCorridors: false).Select(row => row.Room));
+        Assert.Equal(["1", "过道", "过道", "2"], view.Rows(now, foldCorridors: false).Select(row => row.Room));
         Assert.Equal("2:54", view.TotalDurationText(now));
-        Assert.Equal("总耗时 2:54 · 入口 0:14 · 4 个房间（过道 2 个）", view.Summary(now));
-        Assert.Equal(new DungeonLine("房间 4", "1:23"), view.CurrentLine(now));
+        Assert.Equal("总耗时 2:54 · 入口 0:14 · 2 个房间 · 过道 2 个", view.Summary(now));
+        Assert.Equal(new DungeonLine("房间 2", "1:23"), view.CurrentLine(now));
         Assert.Equal(new DungeonLine("上一房间 · 房间 1", "1:01"), view.PreviousLine(now));
         Assert.Equal([new DungeonLine("房间 1（不完整）", "1:01")], view.Finished(now));
+
+        // 正在过道里：只写“过道”，不写房间号；中途接入、序号未知的房间仍写“?”，过道不受影响。
+        var passing = Map(workspace with { Dungeon = run with { Rooms = [Room(0, 14_000, 52_000, 61_000, true, CombatDungeonRoomState.Passed, partial: true),
+            Room(0, 75_000, null, null, false, CombatDungeonRoomState.InProgress)] } }).Dungeon!;
+        Assert.Equal(new DungeonLine("过道", "0:05"), passing.CurrentLine(Now.AddMilliseconds(80_000)));
+        Assert.Equal(["?", "过道"], passing.Rows(now, true).Select(row => row.Room));
 
         // 明细窗口的当前分段属于同一局：取当前一局，同样随时间计时。
         var scoped = Map(workspace with { Encounter = workspace.Encounter! with { Dungeon = run } }).ScopeDungeon!;

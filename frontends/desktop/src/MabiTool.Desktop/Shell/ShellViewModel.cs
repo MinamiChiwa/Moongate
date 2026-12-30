@@ -352,6 +352,16 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         else currentFrame?.Suspend();
     }
 
+    private bool windowActive;
+
+    /// <summary>主窗口成为或不再是当前窗口：向后端报告 <c>main.active</c>，定时测量的结果在用户看着页面时不会被换掉。</summary>
+    public void SetWindowActive(bool active)
+    {
+        if (windowActive == active || disposed && active) return;
+        windowActive = active;
+        backend.SetSurfaceVisible("main.active", active);
+    }
+
     // 每个模块的页面外框；页面是否在切走后保留由外框按页面模型的 IPageLifecycle.Cacheable 决定。
     private readonly Dictionary<string, PageFrame> frames = new(StringComparer.Ordinal);
 
@@ -443,6 +453,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         Connector.Dispose();
         ShellRequests.UpdateDownloadRequested -= UpdateConfirm.Open;
         UpdateConfirm.Dispose();
+        SetWindowActive(false);
         SetWindowShown(false);
         // 关闭窗口时当前页面与保留的页面都退订，并释放它们持有的后端资源（例如取色用的冻结画面）。
         ReleasePages();
