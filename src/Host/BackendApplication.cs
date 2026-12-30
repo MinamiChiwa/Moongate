@@ -42,6 +42,8 @@ namespace MabiTool.Host;
 
 public static class BackendApplication
 {
+    /// <summary>客户端名称表与装备文字表的本机备份目录（数据根之下）。</summary>
+    private static readonly string[] ClientTextBackups = ["cache", "game-access", "client-texts"];
     private static readonly Lazy<string> hostVersion = new(() =>
         PortableInstallation.Detect(AppContext.BaseDirectory)?.Identity.Version
         ?? typeof(BackendApplication).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
@@ -365,11 +367,13 @@ public static class BackendApplication
             builder.Services.AddSingleton(sp => new OperationStore(sp.GetRequiredService<SqliteStore>(), clock));
             builder.Services.AddSingleton(sp => new CombatHistoryStore(sp.GetRequiredService<SqliteStore>(), sp.GetRequiredService<OperationStore>(), info.InstanceId, clock));
             builder.Services.AddSingleton<CombatOperations>();
-            builder.Services.AddSingleton(sp => new CombatNameCatalog(sp.GetRequiredService<GameControlContext>(), sp.GetRequiredService<TimeProvider>()));
+            builder.Services.AddSingleton(sp => new CombatNameCatalog(sp.GetRequiredService<GameControlContext>(), sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<PathService>().Resolve(ClientTextBackups), () => sp.GetService<GameConnectorService>()?.Current.Game.Directory));
             AddBackground(sp => sp.GetRequiredService<CombatOperations>());
             builder.Services.AddSingleton(sp => new InventoryHistoryStore(sp.GetRequiredService<SqliteStore>(), info.InstanceId, clock));
             builder.Services.AddSingleton<IInventoryReadModel>(sp => sp.GetRequiredService<InventoryHistoryStore>());
-            builder.Services.AddSingleton(sp => new EquipmentTextSource(sp.GetRequiredService<GameControlContext>(), sp.GetRequiredService<TimeProvider>()));
+            builder.Services.AddSingleton(sp => new EquipmentTextSource(sp.GetRequiredService<GameControlContext>(), sp.GetRequiredService<TimeProvider>(),
+                sp.GetRequiredService<PathService>().Resolve(ClientTextBackups), () => sp.GetService<GameConnectorService>()?.Current.Game.Directory));
             builder.Services.AddSingleton<InventoryOperations>();
             AddBackground(sp => sp.GetRequiredService<InventoryOperations>());
             // 生活模块的原地专心钓鱼：识别由按需启动的 life-vision Worker 提供，输入走后台输入通道；组件缺失时能力表写明原因。

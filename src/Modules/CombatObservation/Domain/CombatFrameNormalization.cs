@@ -56,7 +56,11 @@ internal static class CombatFrameNormalization
         if (value.Current is { } current && (!double.IsFinite(current) || current < 0) ||
             value.ObservedAt > observedAt || !ValidReason(value.Reason))
             return value with { Current = null, Maximum = null, ObservedAt = observedAt,
-                Quality = ObservationQuality.Unknown, Stale = true, Reason = "break-gauge-invalid" };
+                Quality = ObservationQuality.Unknown, Stale = true, Reason = "break-gauge-invalid", BreakStartedMs = null, BreakEndsMs = null };
+        // 破防时点须成对、有限、先后有序且不超过 10 分钟，否则按没有时点处理。
+        if ((value.BreakStartedMs is not null || value.BreakEndsMs is not null) &&
+            !(value.BreakStartedMs is { } from && value.BreakEndsMs is { } to && double.IsFinite(from) && double.IsFinite(to) && from >= 0 && to > from && to - from <= 600_000))
+            return value with { BreakStartedMs = null, BreakEndsMs = null };
         return value;
     }
     private static bool ValidEffect(CombatEffectObservation? value) => value is not null && value.EntityKey is not null &&

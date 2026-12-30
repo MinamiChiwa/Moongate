@@ -1033,6 +1033,7 @@
           }
         },
         "frames": {
+          "description": "分帧与解析计数。可选的 entityHandovers 为战斗解析处理的自动体与 NPC 交接（怪物换实体 ID）次数（旧 Worker 不报）。",
           "type": "object",
           "additionalProperties": false,
           "required": ["total", "dispatched", "decompressFailures", "rejected", "types", "otherFrames"],
@@ -1052,7 +1053,8 @@
               "propertyNames": { "pattern": "^(?:0|[1-9][0-9]{0,9})(?![\\s\\S])" },
               "additionalProperties": { "$ref": "#/$defs/uint64" }
             },
-            "otherFrames": { "$ref": "#/$defs/uint64" }
+            "otherFrames": { "$ref": "#/$defs/uint64" },
+            "entityHandovers": { "$ref": "#/$defs/uint64" }
           }
         },
         "devices": {
@@ -1509,6 +1511,9 @@
         "observedAt": { "type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)(?![\\s\\S])" },
         "quality": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f]*(?![\\s\\S])" },
         "stale": { "type": "boolean" },
+        "breakStartedMs": { "type": ["number", "null"], "minimum": 0 },
+        "breakEndsMs": { "type": ["number", "null"], "minimum": 0 },
+        "immune": { "type": ["boolean", "null"] },
         "reason": { "type": ["string", "null"], "maxLength": 128, "pattern": "^[^\\u0000-\\u001f]*(?![\\s\\S])" }
       }
     },

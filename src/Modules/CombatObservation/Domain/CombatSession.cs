@@ -54,14 +54,19 @@ public sealed class CombatSession
     private readonly Dictionary<EntityKey, CombatEntity> entities = [];
     /// <summary>去重表：事件身份 → 内容（伤害为 <see cref="DamageContent"/>，治疗为内容摘要）与登记时点。</summary>
     private readonly Dictionary<string, (object Content, double At)> deduplication = new(StringComparer.Ordinal);
-    // 当前攻击目标：本机有效伤害、主目标与实体状态由选取器评估，结果随快照投影；localHits 为本机命中过的实体，healthDrops 为最近一次掉血时点。
+    // 当前攻击目标：本机有效伤害、主目标与实体状态由选取器评估，结果随快照投影；localHits 为本机命中过的实体，healthDrops 为最近一次掉血时点，
+    // undeducted 为上次血量变化之后本机连续命中的首末时点、次数与是否已判为锁血（血量一变就清除）。
     private readonly CurrentTargetSelector targets = new();
     /// <summary>副本房间：按副本信号组成的当前与上一局，随工作区与重叠的战斗记录返回。</summary>
     private readonly DungeonRunTracker dungeon;
     private CurrentTargetSelection? selection;
     private readonly HashSet<EntityKey> localHits = [];
     private readonly Dictionary<EntityKey, double> healthDrops = [];
+    private readonly Dictionary<EntityKey, (double First, double Last, int Hits, bool Locked)> undeducted = [];
     private const int MaximumLocalHits = 2048;
+    /// <summary>血量没有变化期间本机连续命中跨过这么久、达到这么多次，才算锁血：血量更新比伤害晚到一点时不误标。两次命中隔了更久时重新计。</summary>
+    private const double HealthLockedAfterMs = 1500;
+    private const int HealthLockedHits = 3;
     private readonly Queue<(string Key, double At)> deduplicationOrder = [];
     private readonly EffectTracker effects;
     private readonly Dictionary<EntityKey, ulong> dirtyEffects = [];
@@ -196,6 +201,7 @@ public sealed class CombatSession
             value.OwnerKey, value.OwnerConfirmed && value.Quality.KnownValue == ObservationQuality.Confirmed, value.InScope, at, value.Quality, gauge,
             null, value.Health ?? previous?.Health, value.IsBoss, value.Dead, value.ActorType, value.SheetId);
         if (previous?.Health?.Current is { } before && entity.Health?.Current is { } after && after.Value < before.Value) healthDrops[value.Key] = mono;
+        if (previous?.Health?.Current != entity.Health?.Current) undeducted.Remove(value.Key);
         var changedScope = previous is null || previous.InScope != entity.InScope;
         var changedGauge = previous?.BreakGauge != entity.BreakGauge;
         // 效果文档只随效果或范围变化重写；来源每批重报的实体（只有观测时刻不同）不使其效果文档变脏。
@@ -203,8 +209,8 @@ public sealed class CombatSession
         if (changedScope) MarkEffect(value.Key);
         if (value.Key == local) RenameLocal(entity.DisplayName);
         if (changedScope || changedGauge) Timeline("entity", null, null, null, null, TimelineEntity(entity));
-        // 破防区间在目标破防值归零时结束（进行中的分段与定时测量各自记录）。
-        if (changedGauge && entity.BreakGauge is { Current: 0, Stale: false })
+        // 破防区间在目标破防值归零时结束（进行中的分段与定时测量各自记录）；破防值为 0 时由技能造成的破防还在进行，不算归零。
+        if (changedGauge && entity.BreakGauge is { Current: 0, Stale: false, BreakEndsMs: null })
             foreach (var state in new[] { encounter, measurement })
                 if (state is { Final: false }) state.Breaks.GaugeZero(entity.Id, Math.Max(0, mono - state.StartedMs));
         return true;
@@ -218,11 +224,15 @@ public sealed class CombatSession
     /// <summary>时间线中的实体条目不带 HP：HP 只随实体快照返回，不为高频变化写时间线。</summary>
     private static CombatEntity TimelineEntity(CombatEntity entity) => entity.Health is null ? entity : entity with { Health = null };
     /// <summary>
-    /// 实体的有效血量：加密形态、本机命中过、出现后始终没有 HP 更新的实体（服务器不下发其血量）标为 shared，由同场首领体现。
+    /// 实体的有效血量：本机持续命中、伤害照常显示而血量一直没变的实体标为 locked（锁血），血量再变化时恢复 read。
+    /// 首领的锁血阶段没有单独的消息，血量停住时服务器不再下发更新；双首领里全程锁血的一只（黑魅魔）出现后从未收到更新，按同一规则判断。
+    /// 2026-12-30 实测：打黑魅魔时白魅魔的血量不变，两只各算各的，不能互相代替。训练木桩等机关本来就不掉血，不标；
+    /// 收到更新却解不开时数值同样停着，那是没有读到，也不标。
     /// </summary>
     private CombatEntityHealth? EffectiveHealth(CombatEntity entity) =>
-        entity.Health is { Encrypted: true, Updated: not true } health && localHits.Contains(entity.Key)
-            ? health with { State = "shared", Reason = "combat.healthShared" } : entity.Health;
+        entity.Health is { State: "read", Current: not null, Stale: not true, Reason: null or "combat.healthMaximumUnknown" } health && entity.ActorType != CombatNames.Gimmick &&
+        undeducted.GetValueOrDefault(entity.Key).Locked
+            ? health with { State = "locked", Reason = "combat.healthLocked" } : entity.Health;
     private CombatEntityHealth? EffectiveHealth(EntityKey key) => entities.TryGetValue(key, out var entity) ? EffectiveHealth(entity) : null;
     private void EvaluateTarget()
     {
@@ -235,7 +245,7 @@ public sealed class CombatSession
     {
         if (selection is not { } chosen || !entities.TryGetValue(chosen.Target, out var entity)) return null;
         return new(entity.Id, entity.Key, entity.DisplayName, chosen.Basis, SelectedAt(chosen.SelectedMs), lastObserved ?? startedAt, EffectiveHealth(entity), entity.IsBoss, entity.Dead, null,
-            chosen.RedirectedFrom is { } from ? EntityId(from) : null, entity.ActorType);
+            entity.ActorType, entity.BreakGauge);
     }
     /// <summary>观察单调时点换算为观测时刻：以最近一帧的观测时刻与单调时点为基准。</summary>
     private DateTimeOffset SelectedAt(double ms) => (lastObserved ?? startedAt).AddMilliseconds(ms - mono);
@@ -257,7 +267,7 @@ public sealed class CombatSession
         foreach (var key in entities.Keys)
         {
             if (key == local || sourceEntities.Contains(key)) continue;
-            entities.Remove(key); effects.Remove(key); dirtyEffects.Remove(key); healthDrops.Remove(key); localHits.Remove(key);
+            entities.Remove(key); effects.Remove(key); dirtyEffects.Remove(key); healthDrops.Remove(key); localHits.Remove(key); undeducted.Remove(key);
             return true;
         }
         return false;
@@ -311,7 +321,7 @@ public sealed class CombatSession
                 var identity = identities[0];
                 local = identity.Key; entities.Clear(); effects.Clear(); deduplication.Clear(); deduplicationOrder.Clear();
                 dirtyEffects.Clear(); frameSequence = 0; lastFrame = null;
-                targets.Clear(); selection = null; localHits.Clear(); healthDrops.Clear();
+                targets.Clear(); selection = null; localHits.Clear(); healthDrops.Clear(); undeducted.Clear();
                 if (awaiting)
                 {
                     // 连接变化后重新取得本机身份，视为进入新地图。
@@ -541,7 +551,7 @@ public sealed class CombatSession
         {
             window.Add(value, attribution, EntityId(value.TargetEntity), entities.GetValueOrDefault(value.TargetEntity)?.DisplayName ?? value.TargetEntity.RawInstanceId.ToString(),
                 () => OtherCacheBytes() + effects.Bytes + 512 <= limits.MaximumCacheBytes, CombatNames.MonsterLabel(entities.GetValueOrDefault(value.TargetEntity)),
-                TargetBoss.Of(entities.GetValueOrDefault(value.TargetEntity)));
+                TargetVitals.Of(entities.GetValueOrDefault(value.TargetEntity)));
             Timeline(window, "damage", value, null, null, attribution);
             if (attribution == "local" || attribution == "owned" && settings.IncludeOwnedEntities)
                 window.Breaks.Damage(EntityId(value.TargetEntity), value.MonotonicMs - window.StartedMs, value.BreakOccurred, value.BreakedHit);
@@ -554,6 +564,10 @@ public sealed class CombatSession
         {
             targets.Hit(value.MonotonicMs, value.TargetEntity, value.Amount.Value);
             if (localHits.Count < MaximumLocalHits) localHits.Add(value.TargetEntity);
+            if (undeducted.TryGetValue(value.TargetEntity, out var hits) && (hits.Locked || value.MonotonicMs - hits.Last <= HealthLockedAfterMs))
+                undeducted[value.TargetEntity] = (hits.First, Math.Max(hits.Last, value.MonotonicMs), hits.Hits + 1,
+                    hits.Locked || hits.Hits + 1 >= HealthLockedHits && value.MonotonicMs - hits.First >= HealthLockedAfterMs);
+            else if (hits.Hits > 0 || undeducted.Count < MaximumLocalHits) undeducted[value.TargetEntity] = (value.MonotonicMs, value.MonotonicMs, 1, false);
         }
         if (attributed && value.Amount.Value > 0)
         {
@@ -569,7 +583,7 @@ public sealed class CombatSession
         {
             encounter.Add(value, attribution, EntityId(value.TargetEntity), entities.GetValueOrDefault(value.TargetEntity)?.DisplayName ?? value.TargetEntity.RawInstanceId.ToString(),
                 () => OtherCacheBytes() + effects.Bytes + 512 <= limits.MaximumCacheBytes, CombatNames.MonsterLabel(entities.GetValueOrDefault(value.TargetEntity)),
-                TargetBoss.Of(entities.GetValueOrDefault(value.TargetEntity)));
+                TargetVitals.Of(entities.GetValueOrDefault(value.TargetEntity)));
             if (attributed) encounter.Breaks.Damage(EntityId(value.TargetEntity), value.MonotonicMs - encounter.StartedMs, value.BreakOccurred, value.BreakedHit);
         }
         Timeline("damage", value, null, null, attribution);

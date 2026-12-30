@@ -19,9 +19,9 @@ public static class OverlayWidgetSizes
         ["environment.info"] = (new(256, 104), new(176, 92)),
         ["rooms.readiness"] = (new(312, 344), new(248, 232)),
         ["color.current"] = (new(288, 232), new(200, 120)),
-        // 默认与最小高度都含主 DPS 下方的徽章觉醒一行（约 28）与底部的怪物血量区块（三行约 48）：最小尺寸下标题、主 DPS、觉醒行与区块正好放下，
+        // 默认与最小高度都含主 DPS 下方的徽章觉醒一行（约 28）与底部的怪物血量区块（名称、血量槽与破防条、血量与破防各一行，约 75）：最小尺寸下标题、主 DPS、觉醒行与区块正好放下，
         // 其余指标放不下的行整行不显示；觉醒行关闭或区块收起时腾出的高度给上方指标。
-        ["combat.dps"] = (new(240, 188), new(168, 180)),
+        ["combat.dps"] = (new(240, 216), new(176, 208)),
         ["combat.skills"] = (new(240, 136), new(160, 80)),
         ["combat.self-effects"] = (new(352, 96), new(112, 96)),
         ["combat.target-effects"] = (new(352, 120), new(136, 120)),

@@ -65,6 +65,28 @@ public sealed class DesktopRefreshTests
         Assert.Equal(before, changes());
     }
 
+    // 名称由宿主在返回时解析：名称表刚读到时战斗数据与历史的修订都没变，仍要重读历史与效果并通知界面，否则已显示的“未知技能”要等下一场战斗才恢复。
+    [AvaloniaFact]
+    public async Task NamesArrivingLaterRefreshWhatIsAlreadyShownOnce()
+    {
+        const string history = "GET /api/v1/combat/encounters", effects = "GET /api/v1/combat/entities/{id}/effects";
+        var (backend, stub, changes) = await ConnectAsync();
+        await using var _ = backend;
+        backend.SetCombatPageVisible(true);
+        await Task.Delay(400, TestContext.Current.CancellationToken);
+        var before = changes();
+        stub.ResetCounters();
+        stub.NamesRevision = 1;
+        await Until(() => stub.Count(history) == 1 && changes() > before, "名称表读到后重读历史并通知界面");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.True(stub.Count(effects) >= 1, "怪物效果随名称重读");
+
+        stub.ResetCounters();
+        await Task.Delay(2600, TestContext.Current.CancellationToken);
+        Assert.True(stub.Count(Snapshot) >= 1);
+        Assert.Equal((0, 0), (stub.Count(history), stub.Count(effects)));
+    }
+
     // 客户端属性图标：界面没有使用时不读目录、不下载；使用后目录为 loading 时按短间隔重读，变为 ready 后补上图标，
     // 之后不再轮询目录，同一版本只下载一次。
     [AvaloniaFact]
@@ -111,6 +133,104 @@ public sealed class DesktopRefreshTests
         await Until(() => backend.GetCombat().Kpis.First(tile => tile.Primary).Value != dps, "停手后 DPS 随时长变化", seconds: 4);
         Assert.True(changes() > before);
         Assert.Equal(0, stub.Events.Values.Sum());
+    }
+
+    /// <summary>
+    /// 定时测量结束后浮窗不停在测量结果上：停留到时自动回到测量前的整场范围；看着 DPS检测页时不换掉眼前的结果，切到别的窗口后再返回；
+    /// 取消的测量立即返回；用户自己选的测量记录一直显示。
+    /// </summary>
+    [AvaloniaFact]
+    public async Task OverlayReturnsToThePreviousRangeAfterAMeasurement()
+    {
+        var (backend, stub, _) = await ConnectAsync(live =>
+        {
+            live.SetSurfaceVisible("main", true);
+            live.SetSurfaceVisible("overlay.combat", true);
+        });
+        await using var _ = backend;
+        backend.MeasurementHold = TimeSpan.FromMilliseconds(600);
+        stub.Checkpoint(true);
+        await backend.SendIntentAsync("combat.scope", "observation", TestContext.Current.CancellationToken);
+        string? Scope() => backend.GetCombat().SelectedScope;
+        using var widget = new MabiTool.Desktop.Overlay.OverlayWidgetModel("combat.dps", backend);
+
+        stub.Measure("waiting", "enc-m1");
+        await Until(() => Scope() == "measurement:enc-m1", "计时开始后切到这次测量");
+        stub.Measure("running", "enc-m1", 20_000);
+        stub.Measure("idle", "enc-m1", finish: true);
+        await Until(() => backend.ShownRange is { HasRange: true, Key: "measurement:enc-m1|" } && widget.DpsTitle == "计时 DPS", "显示计时结果");
+        await Until(() => Scope() == "observation" && widget.DpsTitle == "整场 DPS", "停留到时回到整场");
+        await Until(() => backend.ShownRange is { HasRange: true, Key: "observation|" }, "整场的数值已读到");
+
+        // 主窗口是当前窗口且正在看 DPS检测页：结果留着；切到别的窗口后返回。
+        backend.SetCombatPageVisible(true);
+        backend.SetSurfaceVisible("main.active", true);
+        stub.Measure("running", "enc-m2", 20_000);
+        await Until(() => Scope() == "measurement:enc-m2", "第二次测量");
+        stub.Measure("idle", "enc-m2", finish: true);
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
+        Assert.Equal("measurement:enc-m2", Scope());
+        backend.SetSurfaceVisible("main.active", false);
+        await Until(() => Scope() == "observation", "切到别的窗口后返回");
+        backend.SetCombatPageVisible(false);
+
+        // 取消（没有结果）：立即返回。
+        stub.Measure("running", "enc-m3", 20_000);
+        await Until(() => Scope() == "measurement:enc-m3", "第三次测量");
+        backend.MeasurementHold = TimeSpan.FromMinutes(5);
+        stub.CancelMeasure();
+        await Until(() => Scope() == "observation", "取消后返回", seconds: 3);
+
+        // 用户自己打开的测量结果不会被换掉。
+        backend.MeasurementHold = TimeSpan.FromMilliseconds(200);
+        await backend.SendIntentAsync("combat.scope", "measurement:enc-m1", TestContext.Current.CancellationToken);
+        await Task.Delay(1200, TestContext.Current.CancellationToken);
+        Assert.Equal("measurement:enc-m1", Scope());
+    }
+
+    /// <summary>
+    /// 一局副本合成一条记录：列表一行，明细读取整局范围，选目标时只读它出现过的分段的曲线并给出本人贡献；这一局又结束一段后
+    /// 明细自动重读；收藏作用于全部分段；合并后行数不足时接着读更早的一页。
+    /// </summary>
+    [AvaloniaFact]
+    public async Task ADungeonRunIsOneRecordAndItsDetailFollowsNewRooms()
+    {
+        const string timeline = "POST /api/v1/combat/encounters/{id}/timeline/query";
+        var (backend, stub, _) = await ConnectAsync(live => { live.SetSurfaceVisible("main", true); live.SetCombatPageVisible(true); });
+        await using var _ = backend;
+        var token = TestContext.Current.CancellationToken;
+        MabiTool.Desktop.Pages.Combat.EncounterRow? Row() => backend.GetCombat().History.FirstOrDefault(row => row.Id == "dungeon:run-1");
+        stub.FinishRoom("run-1", "骷髏", 1_000);
+        stub.FinishRoom("run-1", "大巫妖", 3_000);
+        await Until(() => Row() is { Segment: "整局副本 · 2 段战斗" }, "两段合成一行");
+        // 25 段原有记录加上副本的两段分两页；合并后第一页只有 24 行，继续读到第二页。
+        Assert.Equal(26, backend.GetCombat().History.Count);
+        Assert.Equal("enc-h24", backend.GetCombat().History[^1].Id);
+        Assert.Equal(("DPS 200", "0:20", false), (Row()!.Dps, Row()!.Length, Row()!.Favorite));
+
+        backend.SetCombatRecordOpen("dungeon:run-1", true);
+        await Until(() => backend.GetCombatRecordTimeline("dungeon:run-1") is { Available: true }, "整局明细与曲线");
+        var all = backend.GetCombatRecord("dungeon:run-1");
+        Assert.Equal(("死靈祭壇", "4,000"), (all.RecordInfo!.Name, all.Kpis[1].Value));
+        Assert.Equal(["全部", "大巫妖", "骷髏"], all.RangeTargets!.Select(chip => chip.Name).Order(StringComparer.Ordinal).OrderBy(name => name != "全部"));
+
+        stub.ResetCounters();
+        await backend.SendIntentAsync("combat.record.target", "dungeon:run-1|大巫妖", token);
+        await Until(() => backend.GetCombatRecord("dungeon:run-1") is { Pending: false, SelectedTarget: "大巫妖" }, "换目标后的结果");
+        Assert.Equal(("3,000", "25.0%"), (backend.GetCombatRecord("dungeon:run-1").Kpis[1].Value, backend.GetCombatRecord("dungeon:run-1").Kpis[^1].Value));
+        Assert.Equal(1, stub.Count(timeline));
+
+        await backend.SendIntentAsync("combat.record.target", "dungeon:run-1|", token);
+        stub.FinishRoom("run-1", "大巫妖", 6_000, MabiTool.Contracts.CombatDungeonRunState.Cleared);
+        await Until(() => backend.GetCombatRecord("dungeon:run-1").Kpis[1].Value == "10,000", "又结束一段后重读");
+        Assert.EndsWith(" · 已通关", backend.GetCombatRecord("dungeon:run-1").RecordInfo!.When);
+
+        await backend.SendCombatIntentAsync(CombatIntent.ToggleFavorite, "dungeon:run-1", token);
+        await Until(() => Row() is { Favorite: true }, "整局收藏");
+        await backend.SendCombatIntentAsync(CombatIntent.ToggleFavorite, "dungeon:run-1", token);
+        await Until(() => Row() is { Favorite: false }, "整局取消收藏");
+        Assert.Equal(6, stub.Count("POST /api/v1/combat/encounters/{id}/favorite"));
+        backend.SetCombatRecordOpen("dungeon:run-1", false);
     }
 
     [AvaloniaFact]

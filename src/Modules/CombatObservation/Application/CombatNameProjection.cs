@@ -78,7 +78,8 @@ public static partial class CombatNameProjection
     public static CombatTimelineItem Project(CombatTimelineItem value, ICombatNameResolver names) => value with
     {
         Entity = value.Entity is { } entity ? Project(entity, names) : null,
-        SkillName = value.Damage is { } damage ? Skill(damage.SkillId, names) : null,
+        SkillName = value.Damage is { } damage
+            ? CombatNames.DamageOverTimeKind(damage) is { } kind ? DamageOverTime(kind) : Skill(damage.SkillId, names) : null,
         EffectName = value.Effect is { } effect ? Effect(effect.EffectId, names) : null
     };
     public static CombatRangeSummary Project(CombatRangeSummary value, ICombatNameResolver names)
@@ -91,11 +92,16 @@ public static partial class CombatNameProjection
         };
     }
 
-    /// <summary>技能分组的原文名称；队友技能分组的键带 <see cref="EncounterState.TeammateSuffix"/>，按其前的技能编号取名。</summary>
+    /// <summary>
+    /// 技能分组的原文名称；队友技能分组的键带 <see cref="EncounterState.TeammateSuffix"/>，按其前的技能编号取名。
+    /// 没有技能编号的持续伤害（含旧记录里整组都是持续伤害的编号 0 分组）给出通用名称种类，不算未对应的技能。
+    /// </summary>
     private static CombatDamageGroup SkillGroup(CombatDamageGroup group, ICombatNameResolver names)
     {
         var key = group.Teammate == true && group.Key.EndsWith(EncounterState.TeammateSuffix, StringComparison.Ordinal)
             ? group.Key[..^EncounterState.TeammateSuffix.Length] : group.Key;
+        if ((CombatNames.IsDamageOverTime(key) ? key : key == "0" ? CombatNames.DamageOverTimeKind(group) : null) is { } kind)
+            return group with { ResolvedName = DamageOverTime(kind) };
         return group with { ResolvedName = ulong.TryParse(key, out var id) ? Skill(new(id), names) : null };
     }
     private static CombatDamageGroup TargetGroup(CombatDamageGroup group, ICombatNameResolver names)
@@ -112,6 +118,7 @@ public static partial class CombatNameProjection
     private static CombatResolvedName Resolve(CombatResolvedName label, ICombatNameResolver names) =>
         label.Kind == CombatNames.AiCompanion ? new(CombatNames.AiCompanion, new(0), null, CombatNames.Generic, CombatNames.GenericReason)
             : names.Resolve(label.Kind, checked((uint)label.SheetId.Value));
+    private static CombatResolvedName DamageOverTime(string kind) => new(kind, new(0), null, CombatNames.Generic, CombatNames.DamageOverTimeReason);
     private static CombatResolvedName Skill(UInt64String id, ICombatNameResolver names) =>
         id.Value == 0 ? new(CombatNames.Skill, id, null, CombatNames.Unknown, "combat.skillUnmatched") :
         id.Value > uint.MaxValue ? new(CombatNames.Skill, id, null, CombatNames.Unknown, "combat.nameNotFound") :

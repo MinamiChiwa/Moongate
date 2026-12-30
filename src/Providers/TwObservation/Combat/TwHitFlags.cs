@@ -59,3 +59,24 @@ internal static class TwBuffRemaining
         return seconds > 0 ? (EffectDurationKind.Finite, seconds * 1000d) : (EffectDurationKind.Unknown, null);
     }
 }
+
+/// <summary>
+/// 破防的剩余秒数：与效果时长同为 <c>ReplicatedTime.offsetInSeconds</c>。2026-12 实录中破防从涨满到归零为 3 秒、4.5 秒、12 秒或 15 秒，
+/// 只接受 0–600 秒的值，其余（默认时刻、非有限值）按没有剩余时间处理。
+/// </summary>
+internal static class TwBreakRemaining
+{
+    public const float MaximumSeconds = 600;
+    public static bool Valid(float seconds) => float.IsFinite(seconds) && seconds is > 0 and <= MaximumSeconds;
+}
+
+/// <summary>
+/// 客户端 ImmuneFlags：Shove=0x1、Break=0x2、HitReaction=0x4、Buff=0x8、Debuff=0x10、Untouchable=0x20、Wither=0x40、Untargetable=0x80；
+/// SuperArmor 为前三项之和，All 为 -1。带 Break 的怪物受击不再累积破防值（破防免疫效果、首领的特定阶段，以及破防刚结束的一小段时间）。
+/// </summary>
+internal static class TwImmuneFlags
+{
+    private const long BreakBit = 0x2;
+    /// <summary>免疫破防时为真，否则为空（契约里只在为真时出现）。</summary>
+    public static bool? Break(long flags) => (flags & BreakBit) != 0 ? true : null;
+}

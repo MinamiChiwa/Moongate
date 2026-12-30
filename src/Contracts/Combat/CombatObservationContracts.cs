@@ -11,16 +11,26 @@ public enum CombatEffectChangeKind { Apply, Refresh, StackChanged, Remove }
 
 /// <summary>
 /// 怪物、技能或效果的游戏原文名称。Kind 为 monster、skill、effect；SheetId 为客户端表的原始 ID（十进制）。
+/// 没有客户端表可查的一类对象 State 为 generic、Text 为空，由前端给出固定文案：ai-companion（AI 同伴）、damage-over-time 与
+/// damage-over-time:元素（没有技能编号的持续伤害，元素为 bleed、dark、fire、holy、ice、lightning、poison、soul）。
 /// State：resolved 时 Text 为当前客户端表的显示名称；unknown 为表中没有该 ID 或名称为空；unavailable 为名称表未读取或读取失败，
 /// Reason 说明原因（例如 combat.nameNotFound、combat.nameCatalogLoading、combat.nameCatalogUnavailable）。Text 为空时不得以 ID 代替名称显示。
 /// </summary>
 public sealed record CombatResolvedName(string Kind, UInt64String SheetId, string? Text, string State, string? Reason = null);
-public sealed record CombatBreakGauge(double? Current, UInt64String? Maximum, DateTimeOffset ObservedAt,
-    OpenEnum<ObservationQuality> Quality, bool Stale = false, string? Reason = null);
 /// <summary>
-/// 实体 HP。Current、Maximum 为十进制整数字符串；State：read（当前值已读）、unread（当前值未读取）、shared（服务器不下发该实体的血量，
-/// 由同场首领体现）。Reason：combat.healthUnread（缺出现帧或解码信息）、combat.healthUndecryptable（解密失败）、
-/// combat.healthMaximumUnknown（最大值未知）、combat.healthShared。Encrypted 为来源使用加密形态；Updated 为出现后收到过 HP 更新；
+/// 怪物的破防值：从 0 涨到 Maximum 即破防，破防期间停在上限，结束后归零。BreakStartedMs、BreakEndsMs 为正在进行的破防的开始与结束时点
+/// （观察单调毫秒，与伤害的 monotonicMs 同一时间轴；实时抓包时即本机单调时钟），结束时点由服务器下发的剩余秒数算出；不在破防中或没有读到时为空。
+/// 技能造成的破防在 Current 没有到上限时也会出现，是否破防以这两项为准。Immune 为真时怪物当前免疫破防，破防值停在原处不再累积；其余情况不出现。
+/// </summary>
+public sealed record CombatBreakGauge(double? Current, UInt64String? Maximum, DateTimeOffset ObservedAt,
+    OpenEnum<ObservationQuality> Quality, bool Stale = false, string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? BreakStartedMs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? BreakEndsMs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Immune = null);
+/// <summary>
+/// 实体 HP。Current、Maximum 为十进制整数字符串；State：read（当前值已读）、unread（当前值未读取）、locked（锁血：本机持续命中而血量
+/// 没有变化，数值为最近一次读到的血量；首领的锁血阶段，或双首领里打不掉血的一只，血量再变化时恢复 read）。Reason：combat.healthUnread（缺出现帧或解码信息）、combat.healthUndecryptable（解密失败）、
+/// combat.healthMaximumUnknown（最大值未知）、combat.healthLocked。Encrypted 为来源使用加密形态；Updated 为出现后收到过 HP 更新；
 /// Stale 为观测缺口后尚未重新取得的值；这三项与实体的 IsBoss、Dead 只在为真时出现。解密所需的密钥与 IV 不出现在任何公开字段中。
 /// </summary>
 public sealed record CombatEntityHealth(UInt64String? Current, UInt64String? Maximum, DateTimeOffset? ObservedAt, string State,
@@ -55,8 +65,7 @@ public sealed record CombatEntityObservation(EntityKey Key, string RawName, stri
 public sealed record CombatMainTarget(EntityKey? Target, DateTimeOffset ObservedAt, double MonotonicMs);
 /// <summary>
 /// 后端选定的当前攻击目标。Basis：main-target、recent-damage、fallback-main-target、fallback-previous、fallback-boss。
-/// RedirectedFrom 为原目标的实体 ID：原目标的血量由同场首领体现（health.state=shared）时，投影改指该首领。
-/// SelectedAt 为切换到该目标的时刻，ObservedAt 为本次评估的观测时刻。
+/// SelectedAt 为切换到该目标的时刻，ObservedAt 为本次评估的观测时刻。名称、血量与 BreakGauge（没有读到时为空）都属于这一个实体。
 /// </summary>
 public sealed record CombatCurrentTarget(string EntityId, EntityKey Key, string DisplayName, string Basis,
     DateTimeOffset SelectedAt, DateTimeOffset ObservedAt,
@@ -64,8 +73,8 @@ public sealed record CombatCurrentTarget(string EntityId, EntityKey Key, string 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? IsBoss = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Dead = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? ResolvedName = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RedirectedFrom = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActorType = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActorType = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatBreakGauge? BreakGauge = null);
 /// <summary>
 /// 单条伤害事件。BreakedHit 为游戏内的“无防备”（命中处于破防状态的目标），BreakOccurred 为“破防”（本击造成破防），
 /// MultiHit 为“多重打擊”，AdditionalHit 为“追加打擊”（HitFlags 0x800）。
@@ -187,12 +196,13 @@ public sealed record CombatDamageTotals(DamageAmountString ActualHp, DamageAmoun
 public sealed record CombatDamageClassificationCounts(UInt64String Direct, UInt64String Indirect,
     UInt64String DamageOverTime, UInt64String Unknown);
 /// <summary>
-/// 技能或目标分组统计。Name 保留分组的原始标识（技能为技能 ID，目标为观测显示名）；ResolvedName 为技能或怪物目标的游戏原文名称，
+/// 技能或目标分组统计。Key 为技能 ID 或目标 ID，没有技能编号的持续伤害为 damage-over-time 或 damage-over-time:元素。
+/// Name 保留分组的原始标识（技能为技能 ID，目标为观测显示名）；ResolvedName 为技能或怪物目标的游戏原文名称，
 /// 玩家与 other-* 分组为空。breakedHitCount 为“无防备”次数，breakOccurredCount 为“破防”次数；两者与首击、普通攻击、多段及元素次数
 /// 统计全部已归属伤害（直接、间接、持续），分母为 eventCount；AdditionalHitCount（“追加打擊”）同此口径，旧历史为空。FirstDamageAt／LastDamageAt 为本组第一次与最近一次计入伤害的观测时刻
 /// （目标分组即该目标在本段或范围内首次出现与最近受击的时刻），旧历史为空。
-/// IsBoss 与 HealthMaximum 只出现在目标分组：IsBoss 为该目标受击时带首领标志，HealthMaximum 为受击时观测到的最大 HP 中的最大值（未读取时为空）；
-/// 本人对首领的输出贡献 = AttributedDamage ÷ HealthMaximum。旧历史与非首领目标没有这两项。
+/// IsBoss 与 HealthMaximum 只出现在目标分组：IsBoss 为该目标受击时带首领标志，HealthMaximum 为受击时观测到的最大 HP 中的最大值（未读取、
+/// 或目标锁血时为空）；本人对目标的输出贡献 = AttributedDamage ÷ HealthMaximum。旧历史没有这两项，或只有首领带 HealthMaximum。
 /// </summary>
 public sealed record CombatDamageGroup(string Key, string Name, CombatDamageTotals Amounts,
     DamageAmountString AttributedDamage, UInt64String EventCount, UInt64String? HitCount, UInt64String? CriticalCount,
@@ -365,8 +375,13 @@ public sealed record CombatWorkspace(CombatObservationStatus Observation, Combat
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? BoundaryRevision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatCurrentTarget? CurrentTarget = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatDungeonRun? Dungeon = null);
+/// <summary>
+/// 战斗快照。NamesRevision 为名称表内容的修订：名称在返回时才解析，数据本身没变而它变化时，之前读到的名称（快照、历史、汇总与效果）可以重读；
+/// 从未读到名称表时为空。
+/// </summary>
 public sealed record CombatSnapshot(string BackendEpoch, string EventCursor, UInt64String ResourceRevision,
-    CombatWorkspace? Data, CombatStorageSummary Storage);
+    CombatWorkspace? Data, CombatStorageSummary Storage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? NamesRevision = null);
 public sealed record CombatEncounterQuery(int PageSize = 25, string? Cursor = null,
     string? GameSessionId = null, bool FavoritesOnly = false);
 public sealed record CombatEncounterPage(IReadOnlyList<CombatEncounter> Items, string? NextCursor, UInt64String Revision);
@@ -415,8 +430,9 @@ public sealed record CombatDisplayLatencyReport(int Samples, int TotalSamples, d
 public sealed record CombatDisplayLatencyReceipt(bool Recorded);
 
 /// <summary>
-/// 按“时间范围 × 目标”重新统计的查询。Scope 为 <c>encounter</c>（一个战斗记录，含定时测量与保存的记录）或
-/// <c>observation</c>（一次观察里当前整场的全部自动分段）。FromMs/ToMs 相对记录开始，省略为整段；TargetId 为目标实体 ID。
+/// 按“时间范围 × 目标”重新统计的查询。Scope 为 <c>encounter</c>（一个战斗记录，含定时测量与保存的记录）、
+/// <c>observation</c>（一次观察里当前整场的全部自动分段）或 <c>dungeon</c>（EncounterId 所在的一局副本：同一次观察里属于这一局的全部已结束自动分段）。
+/// FromMs/ToMs 相对记录开始，省略为整段，只用于 encounter；TargetId 为目标实体 ID。
 /// </summary>
 public sealed record CombatRangeQuery(string Scope, string? EncounterId = null, string? ObservationId = null,
     double? FromMs = null, double? ToMs = null, string? TargetId = null);

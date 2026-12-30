@@ -5,7 +5,7 @@ using static MabiTool.Desktop.Localization.UiText;
 namespace MabiTool.Desktop.Backend;
 
 // 副本房间耗时：把后端的一局副本（CombatDungeonRun）排成 DPS检测页卡片、浮窗元件与明细窗口共用的显示数据。
-// 房间划分、各项用时与状态都取自契约，这里只换成文字、标注过道与不完整，并给出推算进行中用时的基准。
+// 房间划分、各项用时与状态都取自契约，这里只换成文字、给战斗房间编号、标注过道与不完整，并给出推算进行中用时的基准。
 public static partial class CombatMapper
 {
     /// <summary>实时的一局：观测进行中按本机时钟推算，观测已停止时算到观察最近的观测点。</summary>
@@ -21,7 +21,8 @@ public static partial class CombatMapper
 
     /// <summary>
     /// 一局副本的显示数据：关卡名有文字时用它，否则为“副本 #表 ID”（悬停写表 ID 与名称未读取的原因、结束原因）；
-    /// 房间按后端给出的顺序。一局不在进行中时不按时钟推算。没有副本数据时为空。
+    /// 房间按后端给出的顺序；契约的序号按门数，过道也占一个，这里扣去之前的过道，只给战斗房间编号（过道没有编号）。
+    /// 一局不在进行中时不按时钟推算。没有副本数据时为空。
     /// </summary>
     public static DungeonView? Dungeon(CombatDungeonRun? run, DungeonClock clock)
     {
@@ -32,8 +33,11 @@ public static partial class CombatMapper
         var tip = new List<string>(3) { Pick($"副本表 ID {id}", $"副本表 ID {id}") };
         if (named is null && CombatNames.ReasonText(run.Name?.Reason) is { } reason) tip.Add(Pick($"关卡名未读取：{reason}", $"關卡名未讀取：{reason}"));
         if (!active && run.EndReason is { Length: > 0 } end) tip.Add(Pick($"结束：{DungeonEndText(end)}", $"結束：{DungeonEndText(end)}"));
+        var corridors = 0;
         var rooms = run.Rooms.Select(room =>
         {
+            if (!room.Combat) corridors++;
+            var number = room.Combat && room.Ordinal > 0 ? Math.Max(1, room.Ordinal - corridors) : 0;
             var state = room.State.KnownValue switch
             {
                 CombatDungeonRoomState.InProgress => DungeonRoomState.InProgress,
@@ -43,7 +47,7 @@ public static partial class CombatMapper
                 _ => DungeonRoomState.Unknown
             };
             var open = active && room.EndedAt is null && room.DurationMs is null && state is DungeonRoomState.InProgress or DungeonRoomState.Cleared;
-            return new DungeonRoomView(room.Ordinal, room.Combat, state, room.Partial, room.Transferred, room.ClearMs, room.DurationMs,
+            return new DungeonRoomView(number, room.Combat, state, room.Partial, room.Transferred, room.ClearMs, room.DurationMs,
                 room.StartedMonotonicMs, room.StartedAt, open);
         }).ToList();
         return new(run.RunId, named ?? Pick($"副本 #{id}", $"副本 #{id}"), string.Join("\n", tip), DungeonRunText(run.State), active,

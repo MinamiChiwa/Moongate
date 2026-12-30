@@ -44,6 +44,9 @@ public sealed class CaptureDiagnostics
     internal void NonPrimaryLocalDamage(int count) => Interlocked.Add(ref nonPrimaryLocalDamage, count);
     /// <summary>非主连接因持续出现本机伤害而接替为战斗主连接的次数。</summary>
     internal void PrimaryPromoted() => Interlocked.Increment(ref primaryPromotions);
+    private long entityHandovers;
+    /// <summary>战斗解析处理的一次自动体或 NPC 交接（怪物换实体 ID）。</summary>
+    internal void EntityHandover() => Interlocked.Increment(ref entityHandovers);
     /// <summary>确认为游戏流时交付的第一段不是 SYN（连接开头没有收到）。</summary>
     internal void StreamMidJoined() => Interlocked.Increment(ref midJoined);
     /// <summary>捕获开始后新列出的游戏进程连接满宽限期仍没有任何包到达任何已打开的设备。</summary>
@@ -97,7 +100,7 @@ public sealed class CaptureDiagnostics
                 new UInt64String(Stream.GapSkippedBytes), U(Interlocked.Read(ref gapSceneResets))),
             new(new(stream.Frames), new(stream.Dispatched), new(stream.DecompressFailures), rejected,
                 stream.Types.ToDictionary(pair => pair.Key.ToString(CultureInfo.InvariantCulture), pair => new UInt64String(pair.Value), StringComparer.Ordinal),
-                new(stream.OtherFrames)),
+                new(stream.OtherFrames), U(Interlocked.Read(ref entityHandovers))),
             new(U(Interlocked.Read(ref prearmBuffered)), U(Interlocked.Read(ref prearmDelivered)), U(Interlocked.Read(ref prearmExpired)),
                 U(Interlocked.Read(ref prearmForeign)), U(Interlocked.Read(ref prearmBudget))), Volatile.Read(ref devices), Volatile.Read(ref read),
             new(U(Interlocked.Read(ref midJoined)), U(Interlocked.Read(ref unseenConnections)), U(Interlocked.Read(ref rejectedStreams)),

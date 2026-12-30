@@ -2056,11 +2056,54 @@ public sealed class OverlayTests
             var view = WidgetView(window, "combat.dps");
             var model = (OverlayWidgetModel)view.DataContext!;
             var gauge = Named<HealthBar>(view, "HealthGauge");
+            var breaking = Named<HealthBar>(view, "BreakGauge");
             var frame = window.Canvas.BoundsOf("combat.dps")!.Value;
             Assert.True(model.HealthExpanded);
             Assert.Equal(("怪物甲", "80.0%", "80 / 100"),
                 (Named<TextBlock>(view, "HealthName").Text, Named<TextBlock>(view, "HealthPercent").Text, Named<TextBlock>(view, "HealthValue").Text));
             Assert.Equal(0.8, gauge.Shown, 6);
+            // 破防条紧贴血量槽下方、左右对齐，比血量槽细。
+            Assert.Equal("234 / 300 破防", Named<TextBlock>(view, "BreakValue").Text);
+            Assert.Equal(234.5 / 300, breaking.Shown, 6);
+            Assert.Equal((gauge.Bounds.X, gauge.Bounds.Width), (breaking.Bounds.X, breaking.Bounds.Width));
+            Assert.True(breaking.Bounds.Height < gauge.Bounds.Height && breaking.Bounds.Top - gauge.Bounds.Bottom is >= 0 and <= 4);
+
+            // 破防期间：条与文字随本机时钟倒计时，期间才有节拍；结束后回到破防值，节拍停止。
+            var text = Named<BreakText>(view, "BreakValue");
+            var now = CountdownTicker.NowMs;
+            breaking.Clock = text.Clock = () => now;
+            backend.SampleCurrentTarget = backend.SampleCurrentTarget! with
+                { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Current = 300, BreakStartedMs = now - 1000, BreakEndsMs = now + 3000 } };
+            backend.RaiseChanged();
+            Assert.Equal(("3.0s 破防中", true, 0.75), (text.Text, text.Classes.Contains("broken"), Math.Round(breaking.Shown, 6)));
+            Assert.True(CountdownTicker.Running && !breaking.IsTransitioning);
+            now += 2000;
+            Tick();
+            Assert.Equal(("1.0s 破防中", 0.25), (text.Text, Math.Round(breaking.Shown, 6)));
+            backend.SampleCurrentTarget = backend.SampleCurrentTarget with { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Current = 0, BreakStartedMs = null, BreakEndsMs = null } };
+            backend.RaiseChanged();
+            Assert.Equal(("0 / 300 破防", false, 0d, false), (text.Text, text.Classes.Contains("broken"), breaking.Shown, CountdownTicker.Running));
+
+            // 破防值冻结：条盖斜纹、文字换说明，数字仍从同一位置开始，区块尺寸不变。
+            Assert.Equal((false, false), (breaking.IsFrozen, text.Classes.Contains("frozen")));
+            var before = (text.Bounds.X, text.Bounds.Height, breaking.Bounds);
+            backend.SampleCurrentTarget = backend.SampleCurrentTarget with { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Immune = true } };
+            backend.RaiseChanged();
+            LayoutProbe.Settle();
+            Assert.Equal(("0 / 300 破防冻结", true, true), (text.Text, breaking.IsFrozen, text.Classes.Contains("frozen")));
+            Assert.Equal(before, (text.Bounds.X, text.Bounds.Height, breaking.Bounds));
+
+            // 锁血：血条同样盖斜纹、名称后标“锁血”，条的位置与尺寸不变；血量再变化时恢复。
+            var health = backend.SampleCurrentTarget;
+            var place = gauge.Bounds;
+            Assert.False(gauge.IsFrozen);
+            backend.SampleCurrentTarget = health with { Health = health.Health! with { State = "locked", Reason = "combat.healthLocked", Updated = true } };
+            backend.RaiseChanged();
+            LayoutProbe.Settle();
+            Assert.Equal((true, place), (gauge.IsFrozen, gauge.Bounds));
+            backend.SampleCurrentTarget = health;
+            backend.RaiseChanged();
+            Assert.False(gauge.IsFrozen);
 
             // 后端换了目标：名称、数值与血量槽在同一次刷新里一起换，血量槽直接到新目标的比例（动效开启也不从旧比例过渡）。
             backend.SampleCurrentTarget = SampleBackend.SampleTarget("ce-b", 20, 100, "怪物乙");
@@ -2075,7 +2118,7 @@ public sealed class OverlayTests
             backend.RaiseChanged();
             LayoutProbe.Settle();
             Assert.Equal(0, gauge.Shown);
-            Assert.Equal(["—", "首领", "怪物乙", "未读取"], VisibleTexts(Named<TargetHealthPanel>(view, "DpsHealth")));
+            Assert.Equal(["—", "首领", "怪物乙", "未读取", "234 / 300 破防"], VisibleTexts(Named<TargetHealthPanel>(view, "DpsHealth")));
 
             // 能力停用：整块只有停用原因。
             backend.CapabilityNotices = id => id == CapabilityIds.MonsterHealth ? "暂不可用：客户端版本不支持" : null;
@@ -2092,7 +2135,8 @@ public sealed class OverlayTests
             Assert.True(Named<ExpandPanel>(view, "DpsHealthExpander").IsExpanded);
             Assert.Equal(("没有攻击目标", "—", "—"),
                 (Named<TextBlock>(view, "HealthName").Text, Named<TextBlock>(view, "HealthPercent").Text, Named<TextBlock>(view, "HealthValue").Text));
-            Assert.Equal(0, gauge.Shown);
+            Assert.Equal("— 破防", Named<TextBlock>(view, "BreakValue").Text);
+            Assert.Equal((0d, 0d), (gauge.Shown, breaking.Shown));
             Assert.Equal(frame.Size, window.Canvas.BoundsOf("combat.dps")!.Value.Size);
         }
         finally
@@ -2100,6 +2144,9 @@ public sealed class OverlayTests
             window.Close();
             UiMotion.Enabled = motion;
         }
+
+        // 等一次倒计时节拍。
+        static void Tick() { Thread.Sleep(CountdownTicker.Interval + TimeSpan.FromMilliseconds(30)); LayoutProbe.Settle(); }
     }
 
     [AvaloniaFact]

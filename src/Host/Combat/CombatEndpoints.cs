@@ -53,8 +53,13 @@ public static class CombatEndpoints
             var result = await Required<StateEventHub>(context).CaptureAsync(session, EventFilter.Create(Topics), (epoch, cursor) =>
             {
                 var value = store.Workspace(session.ClientId, session.Owner);
+                // 先取修订再解析名称：两者之间表恰好读到时，修订仍是旧的，界面下次读取会再更新一次，不会漏掉。
+                // 还没有战斗数据时也触发读取，之后的历史记录才有名称。
+                var names = context.RequestServices.GetService<CombatNameCatalog>();
+                names?.Prepare();
+                var revision = names?.Revision is > 0 and var known ? new UInt64String(known) : (UInt64String?)null;
                 return new CombatSnapshot(epoch, cursor, value?.Revision ?? new(0), value is null ? null : CombatNameProjection.Project(value, Names(context)),
-                    store.Storage(session.ClientId, session.Owner));
+                    store.Storage(session.ClientId, session.Owner), revision);
             }, ct);
             if (result.Data is { } data) context.Response.Headers.ETag = CombatHistoryStore.WorkspaceETag(data);
             return Results.Ok(result);

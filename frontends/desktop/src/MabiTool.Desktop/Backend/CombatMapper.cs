@@ -29,8 +29,9 @@ public sealed record CombatBackendState(bool Connected, bool Bound, CombatWorksp
 /// <summary>记录明细窗口的后端状态：记录文档、窗口里的目标筛选、按该记录读取的范围汇总及读取失败的错误码。</summary>
 /// <param name="Loaded">这条记录已读取过一次（成功或得到错误码）。</param>
 /// <param name="Unsupported">后端不提供记录明细。</param>
+/// <param name="Run">合并记录的那一局副本（见 <see cref="CombatMapper.DungeonRecordId"/>）；单条记录为空。</param>
 public sealed record CombatRecordState(bool Connected, string Id, CombatEncounter? Record, string? Target, CombatRangeSummary? Range,
-    string? Problem, bool Loaded = true, bool Unsupported = false);
+    string? Problem, bool Loaded = true, bool Unsupported = false, CombatDungeonRun? Run = null);
 
 /// <summary>
 /// 把后端战斗契约排成页面数据。数值、比率分母和可用性都取自契约字段；
@@ -96,7 +97,7 @@ public static partial class CombatMapper
             EffectChips(ordered, effectEntities, effectTarget),
             Effects(selected is not null && state.TargetEffects?.Snapshot.EntityKey == selected.Key ? state.TargetEffects : null,
                 entities, local, state.Coverage, state.TargetEffectsAt != 0 ? state.TargetEffectsAt : EffectsAt(state), selected?.Id ?? string.Empty),
-            state.History.Select(History).ToList(),
+            HistoryRows(state.History, state.Workspace?.Dungeon),
             new(state.Connected && state.Bound && !observing, observing, observing && encounter is { Summary.Final: false },
                 observing && encounter is { Summary.Final: false }, observing && encounter is not null, state.Connected),
             shown is null ? [] : Traits(shown.Skills),
@@ -150,16 +151,34 @@ public static partial class CombatMapper
         return PercentTenths((int)((dealt * 2000 + whole) / (whole * 2)));
     }
 
-    /// <summary>首领贡献的说明，明细表的列提示与血量区块的悬停提示共用。</summary>
+    /// <summary>本人贡献的说明，明细表的列提示、血量区块与目标卡片的悬停提示共用。</summary>
     public static string ContributionTip => Pick(
-        "本人输出贡献 = 本人对这只首领造成的伤害 ÷ 首领最大血量。只计打在这只首领身上的伤害（计入召唤物时含召唤物）；最后一击超出剩余血量的部分也算在内，最高显示 100%。",
-        "本人輸出貢獻 = 本人對這隻首領造成的傷害 ÷ 首領最大血量。只計打在這隻首領身上的傷害（計入召喚物時含召喚物）；最後一擊超出剩餘血量的部分也算在內，最高顯示 100%。");
+        "本人输出贡献 = 本人对这个目标造成的伤害 ÷ 目标最大血量。只计打在这个目标身上的伤害（计入召唤物时含召唤物）；最后一击超出剩余血量的部分也算在内，最高显示 100%。",
+        "本人輸出貢獻 = 本人對這個目標造成的傷害 ÷ 目標最大血量。只計打在這個目標身上的傷害（計入召喚物時含召喚物）；最後一擊超出剩餘血量的部分也算在內，最高顯示 100%。");
+
+    /// <summary>
+    /// 记录明细主数据里的“本人贡献”，随所选目标变化：选中目标时为对它的贡献；未选时范围里只有一只首领（或只有一个目标）就取它，
+    /// 其余提示先选目标。最大血量没有读到时为“—”并写明。
+    /// </summary>
+    internal static KpiTile ContributionTile(CombatRangeSummary? range)
+    {
+        var label = Pick("本人贡献", "本人貢獻");
+        if (range is null) return new(label, Dash, false);
+        var bosses = range.RangeTargets.Where(group => group.IsBoss == true).ToList();
+        var group = range.TargetId is { } chosen ? range.RangeTargets.FirstOrDefault(item => item.Key == chosen)
+            : bosses.Count == 1 ? bosses[0] : range.RangeTargets.Count == 1 ? range.RangeTargets[0] : null;
+        if (group is null) return new(label, Dash, false, Pick("选中目标后显示", "選取目標後顯示"));
+        var name = GroupName(group, target: true);
+        return group.HealthMaximum?.Value is { } maximum && maximum > 0
+            ? new(label, Contribution(group.AttributedDamage.Value, maximum), false, Pick($"{name} · 最大血量 {Number(maximum)}", $"{name} · 最大血量 {Number(maximum)}"))
+            : new(label, Dash, false, Pick($"{name} · 最大血量未读取", $"{name} · 最大血量未讀取"));
+    }
 
     /// <summary>
     /// 当前攻击目标的血量：目标、切换与清空都取后端 currentTarget，这里只排版。能力停用时只给停用说明；没有当前目标时为空。
     /// 百分比与槽的比例按 BigInteger 计算（Int64 范围不经 double 除法）：百分比为 当前×1000/最大 四舍五入到千分位，写成一位小数；
-    /// 未读取、最大值未知与血量由首领体现时不给比例，不写 0。
-    /// 目标是首领、最大 HP 已读且给出了本人伤害（<paramref name="damage"/>，当前分段里本人计入该首领的伤害）时附上本人输出贡献。
+    /// 未读取与最大值未知时不给比例，不写 0。锁血的目标照常显示停住的血量，名称后标“锁血”，血条盖上斜纹。
+    /// 目标是首领、最大 HP 已读且给出了本人伤害（<paramref name="damage"/>，当前分段里本人计入该首领的伤害）时附上本人输出贡献；从出现起就锁血的目标伤害不从它的血量里扣，不给贡献。
     /// </summary>
     public static TargetHealthView? Health(CombatCurrentTarget? target, string? unavailable, BigInteger? damage = null)
     {
@@ -171,20 +190,18 @@ public static partial class CombatMapper
         var health = target.Health;
         var dead = target.Dead == true;
         BigInteger? current = health?.Current?.Value, maximum = health?.Maximum is { Value: > 0 } max ? max.Value : null;
-        var contribution = target.IsBoss == true && damage is { } dealt && maximum is { } most && health?.State != "shared"
-            ? Pick("本人贡献 ", "本人貢獻 ") + Contribution(dealt, most) : string.Empty;
+        var contribution = target.IsBoss == true && damage is { } dealt && maximum is { } most && health is not { State: "locked", Updated: not true }
+            ? Pick("贡献 ", "貢獻 ") + Contribution(dealt, most) : string.Empty;
         TargetHealthView View(string percent, string value, double fill, HealthTone tone, string tip = "") =>
             new(target.EntityId, name.Text, name.Tip, percent, value, fill, tone)
             {
-                Boss = target.IsBoss == true, Redirected = target.RedirectedFrom is not null, Stale = health?.Stale == true, Tip = tip,
-                Contribution = contribution
+                Boss = target.IsBoss == true, Locked = !dead && health?.State == "locked", Stale = health?.Stale == true, Tip = tip,
+                Contribution = contribution, Break = BreakOf(target)
             };
         var reason = health?.Reason is { Length: > 0 } code ? HealthReason(code) : string.Empty;
         if (dead && maximum is { } top) return View(PercentTenths(0), $"0 / {Number(top)}", 0, HealthTone.Low, reason);
         if (dead) return View(PercentTenths(0), "0", 0, HealthTone.Low, reason);
-        if (health is { State: "shared" })
-            return View(Dash, Pick("血量由首领体现", "血量由首領體現"), 0, HealthTone.Empty, HealthReason("combat.healthShared"));
-        if (health is not { State: "read" } || current is not { } now)
+        if (health is not { State: "read" or "locked" } || current is not { } now)
             return View(Dash, Pick("未读取", "未讀取"), 0, HealthTone.Empty, reason.Length > 0 ? reason : HealthReason("combat.healthUnread"));
         if (maximum is not { } whole)
             return View(Pick("最大值未知", "最大值未知"), Number(now), 0, HealthTone.Empty, HealthReason("combat.healthMaximumUnknown"));
@@ -193,6 +210,33 @@ public static partial class CombatMapper
         var fill = (double)(left * 1_000_000 / whole) / 1_000_000;
         // 警示色按精确比例判断（剩余不超过 30%），不受百分比的舍入影响。
         return View(PercentTenths(tenths), $"{Number(left)} / {Number(whole)}", fill, left * 10 <= whole * 3 ? HealthTone.Low : HealthTone.Normal, reason);
+    }
+
+    /// <summary>
+    /// 当前目标的破防条。当前值是小数，向下取整，没有涨满时不写成已满；目标活着、数值没有过期时，有破防起止就给倒计时
+    /// （技能造成的破防不要求涨满），只知道涨满时为“破防中”。没有读到时为占位；上限未知时只写当前值，条不给比例。
+    /// 免疫破防（破防值冻结）同样只在目标活着、数值没有过期时标出。
+    /// </summary>
+    private static TargetBreakView BreakOf(CombatCurrentTarget target)
+    {
+        var live = target.BreakGauge is { Stale: false } && target.Dead != true;
+        return Gauge(target) with
+        {
+            StartedMs = live ? target.BreakGauge!.BreakStartedMs : null, EndsMs = live ? target.BreakGauge!.BreakEndsMs : null,
+            Frozen = live && target.BreakGauge!.Immune == true
+        };
+    }
+
+    private static TargetBreakView Gauge(CombatCurrentTarget target)
+    {
+        if (target.BreakGauge is not { Current: { } current } gauge || !double.IsFinite(current) || current < 0)
+            return TargetBreakView.None(target.EntityId, target.BreakGauge?.Reason is { Length: > 0 } unread ? Localization.CodeText.Reason(unread) : string.Empty);
+        var now = Number(new BigInteger(Math.Floor(current)));
+        var tip = gauge.Stale ? Pick("破防值已过期：", "破防值已過期：") + GaugeReason(gauge.Reason) : string.Empty;
+        if (gauge.Maximum is not { Value: > 0 } maximum)
+            return new(target.EntityId, now, 0, true) { Note = "（上限未知）", Tip = tip };
+        var ratio = Math.Clamp(current / maximum.Value, 0, 1);
+        return new(target.EntityId, $"{now} / {Number(maximum.Value)}", ratio, false) { Full = ratio >= 1 && !gauge.Stale && target.Dead != true, Tip = tip };
     }
 
     // 千分位整数写成一位小数的百分比：“10.0%”。
@@ -204,7 +248,7 @@ public static partial class CombatMapper
         "combat.healthUnread" => Pick("未读取到血量：需要重新进入怪物视野", "未讀取到血量：需要重新進入怪物視野"),
         "combat.healthUndecryptable" => Pick("最近的血量数据无法解开", "最近的血量資料無法解開"),
         "combat.healthMaximumUnknown" => Pick("最大血量未知：怪物出现时没有观测到", "最大血量未知：怪物出現時沒有觀測到"),
-        "combat.healthShared" => Pick("这个目标不单独下发血量，由同场首领体现", "這個目標不單獨下發血量，由同場首領體現"),
+        "combat.healthLocked" => Pick("锁血：命中照常显示伤害，血量不减少", "鎖血：命中照常顯示傷害，血量不減少"),
         var other => Localization.CodeText.Reason(other)
     };
 
@@ -227,9 +271,13 @@ public static partial class CombatMapper
             : !state.Connected && state.Range is null ? Pick("未连接后端", "未連接後端")
             : !state.Loaded ? Pick("正在读取记录…", "正在讀取紀錄…")
             : data.Scope?.Problem ?? string.Empty;
-        if (summaryOnly) data = data with { Kpis = Kpis(null, state.Record, false, state.Record!.Record?.Measurement, null, false) };
-        // 记录覆盖的那一局取记录文档上的 dungeon（没有时取按记录读取的范围结果），算到记录结束时。
-        var run = state.Record?.Dungeon ?? state.Range?.Result.Dungeon;
+        data = data with
+        {
+            Kpis = summaryOnly ? Kpis(null, state.Record, false, state.Record!.Record?.Measurement, null, false)
+                : [.. data.Kpis, ContributionTile(state.Range)]
+        };
+        // 记录覆盖的那一局：副本记录为合并的这一局，其余取记录文档上的 dungeon（没有时取按记录读取的范围结果），算到记录结束时。
+        var run = state.Run ?? state.Record?.Dungeon ?? state.Range?.Result.Dungeon;
         return data with
         {
             ScopeDungeon = Dungeon(run, RecordClock(record)),
@@ -239,7 +287,7 @@ public static partial class CombatMapper
             SelectedScope = scope, SelectedTarget = summaryOnly ? null : state.Target,
             // 刚换目标、新目标的结果还没到：窗口保留上一次的数值，只移动选中标记。
             Pending = !summaryOnly && state.Range is { } shown && shown.TargetId != state.Target,
-            RecordInfo = RecordHeaderOf(record, summaryOnly)
+            RecordInfo = state.Run is { } merged ? DungeonHeaderOf(merged, record) : RecordHeaderOf(record, summaryOnly)
         };
     }
 
@@ -664,7 +712,9 @@ public static partial class CombatMapper
         var total = range.RangeDamage.Value;
         var ratio = total.IsZero ? 0 : (double)damage / (double)total;
         var name = RangeTargetName(state);
-        return new(name.Text, Number(damage), total.IsZero ? Dash : Percent(ratio), ratio, name.Tip);
+        var maximum = range.RangeTargets.FirstOrDefault(group => group.Key == range.TargetId)?.HealthMaximum?.Value;
+        return new(name.Text, Number(damage), total.IsZero ? Dash : Percent(ratio), ratio, name.Tip)
+            { HealthShare = maximum is { } most && most > 0 ? Pick("本人贡献 ", "本人貢獻 ") + Contribution(damage, most) : string.Empty };
     }
 
     // 选中目标的名称：范围汇总的 targetResolvedName，没有时取范围内同一目标分组的 resolvedName。
@@ -1140,8 +1190,8 @@ public static partial class CombatMapper
                 ElementSummary(group.ElementCounts is { } elements ? ElementCounts(elements).ToList() : null,
                     group.EventCount.Value), GroupDisplay(group, targets).Tip, TagCellsOf(group),
                 total.IsZero ? 0 : (double)damage / (double)total,
-                // 首领目标的本人输出贡献；不是首领（含旧记录）时为空串，最大 HP 未读取时为“—”。
-                targets && group.IsBoss == true ? Contribution(damage, group.HealthMaximum?.Value) : string.Empty);
+                // 对目标的本人输出贡献；首领的最大 HP 未读取时为“—”，其他目标（含旧记录）没有最大 HP 时为空串。
+                targets && (group.IsBoss == true || group.HealthMaximum is not null) ? Contribution(damage, group.HealthMaximum?.Value) : string.Empty);
         }).ToList();
 
     // 分组的显示名：后端 resolvedName 的游戏原文；名称缺失时为“未知技能／未知目标”（名称表读取中为“名称读取中”），提示写出编号与原因；
@@ -1186,7 +1236,7 @@ public static partial class CombatMapper
         if (!target && group.Teammate == true) name += Pick("（队友）", "（隊友）");
         if (group.ClassificationCounts is not { } counts) return name;
         var (direct, indirect, overTime) = (counts.Direct.Value, counts.Indirect.Value, counts.DamageOverTime.Value);
-        if (overTime > 0 && direct == 0 && indirect == 0) return $"{name} (Dot)";
+        if (overTime > 0 && direct == 0 && indirect == 0) return CombatNames.IsDamageOverTime(group.ResolvedName?.Kind) ? name : $"{name} (Dot)";
         if (indirect > 0 && direct == 0 && overTime == 0) return $"{name} ({Pick("间接", "間接")})";
         return name;
     }
@@ -1302,8 +1352,6 @@ public static partial class CombatMapper
         "none" => EffectPolarity.Neutral,
         _ => EffectPolarity.Unknown
     };
-
-    // 破防值是小数（例如 12.07），保留一位。
 
     // 破防值过期的原因：离开可观测范围、观测停止或抓包缺口。
     private static string GaugeReason(string? reason) => reason switch

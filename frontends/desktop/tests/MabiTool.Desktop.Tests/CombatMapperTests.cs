@@ -149,7 +149,7 @@ public sealed class CombatMapperTests
         Assert.True(missing.Missing); Assert.Empty(missing.Rows);
     }
 
-    // 副本房间：房间用时与清场用时取后端，进行中的房间从进入时刻计时；相邻过道折叠成一行、展开后逐个列出；
+    // 副本房间：房间用时与清场用时取后端，进行中的房间从进入时刻计时；只给战斗房间编号，过道不占编号也不计入房间数；相邻过道折叠成一行、展开后逐个列出；
     // 浮窗的上一房间与已结束房间不算过道；不在副本、未连接、记录不在副本时写明原因，不显示 0。
     [AvaloniaFact]
     public void DungeonRoomsFoldCorridorsAndTimeTheOpenRoomFromItsEntry()
@@ -171,17 +171,23 @@ public sealed class CombatMapperTests
         // 进入第 4 个房间 83 秒后。
         var now = Now.AddMilliseconds(91_000 + 83_000);
         var rows = view.Rows(now, foldCorridors: true);
-        Assert.Equal(["1", "2–3 · 过道 2 个", "4"], rows.Select(row => row.Room));
+        Assert.Equal(["1", "过道 2 个", "2"], rows.Select(row => row.Room));
         Assert.Equal(["1:01", "0:16", "1:23"], rows.Select(row => row.Duration));
         Assert.Equal(["0:52", "不适用", "—"], rows.Select(row => row.Clear));
         Assert.Equal(["已通过 · 中途接入", "已通过 · 跨实例", "进行中"], rows.Select(row => row.State));
         Assert.Equal([false, false, true], rows.Select(row => row.Current));
-        Assert.Equal(["1", "2 · 过道", "3 · 过道", "4"], view.Rows(now, foldCorridors: false).Select(row => row.Room));
+        Assert.Equal(["1", "过道", "过道", "2"], view.Rows(now, foldCorridors: false).Select(row => row.Room));
         Assert.Equal("2:54", view.TotalDurationText(now));
-        Assert.Equal("总耗时 2:54 · 入口 0:14 · 4 个房间（过道 2 个）", view.Summary(now));
-        Assert.Equal(new DungeonLine("房间 4", "1:23"), view.CurrentLine(now));
+        Assert.Equal("总耗时 2:54 · 入口 0:14 · 2 个房间 · 过道 2 个", view.Summary(now));
+        Assert.Equal(new DungeonLine("房间 2", "1:23"), view.CurrentLine(now));
         Assert.Equal(new DungeonLine("上一房间 · 房间 1", "1:01"), view.PreviousLine(now));
         Assert.Equal([new DungeonLine("房间 1（不完整）", "1:01")], view.Finished(now));
+
+        // 正在过道里：只写“过道”，不写房间号；中途接入、序号未知的房间仍写“?”，过道不受影响。
+        var passing = Map(workspace with { Dungeon = run with { Rooms = [Room(0, 14_000, 52_000, 61_000, true, CombatDungeonRoomState.Passed, partial: true),
+            Room(0, 75_000, null, null, false, CombatDungeonRoomState.InProgress)] } }).Dungeon!;
+        Assert.Equal(new DungeonLine("过道", "0:05"), passing.CurrentLine(Now.AddMilliseconds(80_000)));
+        Assert.Equal(["?", "过道"], passing.Rows(now, true).Select(row => row.Room));
 
         // 明细窗口的当前分段属于同一局：取当前一局，同样随时间计时。
         var scoped = Map(workspace with { Encounter = workspace.Encounter! with { Dungeon = run } }).ScopeDungeon!;
@@ -858,7 +864,7 @@ public sealed class CombatMapperTests
     [AvaloniaFact]
     public void BossTargetsShowPersonalContributionOfTheirMaximumHealth()
     {
-        // 血量区块：当前目标是首领且最大 HP 已读时，第三行右侧写本人贡献 = 当前分段里本人打这只首领的伤害 ÷ 最大 HP。
+        // 血量区块：当前目标是首领且最大 HP 已读时，破防一行的右侧写本人贡献 = 当前分段里本人打这只首领的伤害 ÷ 最大 HP。
         // 工作区的分段里“巨魔首領”分组的本人伤害为 1000。
         static CombatCurrentTarget Boss(string id, ulong? maximum, string state = "read") =>
             SampleBackend.SampleTarget(id, 100, maximum, "巨魔首領") with
@@ -867,28 +873,108 @@ public sealed class CombatMapperTests
             CombatMapper.Map(new(true, true, (workspace ?? Workspace([])) with { CurrentTarget = target }, [], null, null, [])).Health!;
 
         var hit = Show(Boss("巨魔首領", 8_000));
-        Assert.Equal(("本人贡献 12.5%", true), (hit.Contribution, hit.HasContribution));
-        Assert.Contains("首领最大血量", hit.ContributionTip);
-        Assert.Equal("本人贡献 0.0%", Show(Boss("另一只首領", 8_000)).Contribution);
-        Assert.Equal("本人贡献 100.0%", Show(Boss("巨魔首領", 800)).Contribution);
-        Assert.Equal("本人贡献 12.5%", Show(Boss("巨魔首領", 8_000) with { Dead = true }).Contribution);
-        // 不是首领、最大 HP 未读取、血量由首领体现、没有分段：不写贡献。
+        Assert.Equal(("贡献 12.5%", true), (hit.Contribution, hit.HasContribution));
+        Assert.Contains("目标最大血量", hit.ContributionTip);
+        Assert.Equal("贡献 0.0%", Show(Boss("另一只首領", 8_000)).Contribution);
+        Assert.Equal("贡献 100.0%", Show(Boss("巨魔首領", 800)).Contribution);
+        Assert.Equal("贡献 12.5%", Show(Boss("巨魔首領", 8_000) with { Dead = true }).Contribution);
+        // 不是首领、最大 HP 未读取、从出现起就锁血、没有分段：不写贡献；首领中途的锁血阶段照写。
         Assert.False(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).HasContribution);
         Assert.False(Show(Boss("巨魔首領", null)).HasContribution);
-        Assert.False(Show(Boss("巨魔首領", 8_000, "shared")).HasContribution);
+        var phase = Boss("巨魔首領", 8_000, "locked");
+        Assert.False(Show(phase).HasContribution);
+        Assert.Equal("贡献 12.5%", Show(phase with { Health = phase.Health! with { Updated = true } }).Contribution);
         Assert.False(Show(Boss("巨魔首領", 8_000), Workspace([]) with { Encounter = null }).HasContribution);
         Assert.Null(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).ContributionTip);
 
-        // 明细表按目标：首领行写本人伤害占其最大 HP，最大 HP 未读取写“—”，普通目标与旧记录为空。
+        // 明细表按目标：写本人伤害占目标最大 HP，首领的最大 HP 未读取写“—”，没有最大 HP 的普通目标与旧记录为空。
         var data = Map(WithGroups(Workspace([]).Encounter!.Skills,
         [
             Group("巨魔首領", 1000, 10, null, null, null, null, null) with { IsBoss = true, HealthMaximum = new(3_000) },
             Group("未讀首領", 500, 5, null, null, null, null, null) with { IsBoss = true },
-            Group("巨魔弓手", 300, 3, null, null, null, null, null)
+            Group("巨魔弓手", 300, 3, null, null, null, null, null),
+            Group("巨魔小兵", 200, 2, null, null, null, null, null) with { HealthMaximum = new(200) }
         ]));
+        Assert.Equal("100.0%", data.Targets.Single(row => row.Damage == "200").Contribution);
         Assert.Equal(("33.3%", "—", ""), (data.Targets.Single(row => row.Damage == "1,000").Contribution,
             data.Targets.Single(row => row.Damage == "500").Contribution, data.Targets.Single(row => row.Damage == "300").Contribution));
         Assert.All(data.Skills, row => Assert.Equal(string.Empty, row.Contribution));
+    }
+
+    [AvaloniaFact]
+    public void CurrentTargetBreakGaugeFillsUpToBrokenAndNeverGuessesARatio()
+    {
+        TargetBreakView Show(CombatBreakGauge? gauge, bool dead = false) => CombatMapper.Map(new(true, true, Workspace([]) with
+            { CurrentTarget = SampleBackend.SampleTarget("ce-a", 50, 100) with { BreakGauge = gauge, Dead = dead ? true : null } }, [], null, null, [])).Health!.Break;
+        static CombatBreakGauge Gauge(double? current, ulong? maximum, bool stale = false, string? reason = null) =>
+            new(current, maximum is { } most ? new(most) : null, Now, ObservationQuality.Confirmed, stale, reason);
+
+        var part = Show(Gauge(276.4, 375));
+        Assert.Equal(("276 / 375 破防", false, false, "ce-a"), (part.TextAt(0), part.Broken(0), part.Empty, part.EntityId));
+        Assert.Equal(276.4 / 375, part.Fill, 6);
+        // 向下取整：差一点没满不写成已满。
+        var almost = Show(Gauge(374.99, 375));
+        Assert.Equal(("374 / 375 破防", false), (almost.TextAt(0), almost.Broken(0)));
+        // 没有读到起止时，涨满即破防中，条换色；归零后从头开始。
+        var broken = Show(Gauge(375, 375));
+        Assert.Equal(("375 / 375 破防中", true, new GaugeFrame(1, false, true)), (broken.TextAt(0), broken.Broken(0), broken.At(0)));
+        var reset = Show(Gauge(0, 375));
+        Assert.Equal(("0 / 375 破防", 0d, false), (reset.TextAt(0), reset.Fill, reset.Empty));
+        // 死亡或数值过期时不写“破防中”；过期写明原因。
+        Assert.False(Show(Gauge(375, 375), dead: true).Broken(0));
+        var stale = Show(Gauge(375, 375, stale: true, "entity-out-of-scope"));
+        Assert.Equal(("375 / 375 破防", false, "破防值已过期：目标已离开可观测范围"), (stale.TextAt(0), stale.Broken(0), stale.TextTip));
+        // 上限未知只写当前值；没有读到时条只画暗底，不写 0。
+        var unlimited = Show(Gauge(62, null, reason: "combat.breakMaximumUnknown"));
+        Assert.Equal(("62 破防（上限未知）", true), (unlimited.TextAt(0), unlimited.Empty));
+        Assert.All(new[] { Show(null), Show(Gauge(null, 375, reason: "combat.breakGaugeUnknown")) },
+            view => Assert.Equal(("— 破防", true, false), (view.TextAt(0), view.Empty, view.Broken(0))));
+    }
+
+    [AvaloniaFact]
+    public void CurrentTargetBreakGaugeShowsWhenItIsFrozen()
+    {
+        TargetBreakView Show(CombatBreakGauge gauge, bool dead = false) => CombatMapper.Map(new(true, true, Workspace([]) with
+            { CurrentTarget = SampleBackend.SampleTarget("ce-a", 50, 100) with { BreakGauge = gauge, Dead = dead ? true : null } }, [], null, null, [])).Health!.Break;
+        static CombatBreakGauge Gauge(double? current, ulong? maximum = 150, bool stale = false) =>
+            new(current, maximum is { } most ? new(most) : null, Now, ObservationQuality.Confirmed, stale, Immune: true);
+
+        // 停在原处的数值照写，条盖斜纹；从未积累过（0）与没有读到数值时同样看得出来。
+        var part = Show(Gauge(75));
+        Assert.Equal(("75 / 150 破防冻结", new GaugeFrame(0.5, false, false, true), true), (part.TextAt(0), part.At(0), part.FrozenAt(0)));
+        Assert.Equal(("0 / 150 破防冻结", new GaugeFrame(0, false, false, true)), (Show(Gauge(0)).TextAt(0), Show(Gauge(0)).At(0)));
+        Assert.Equal(("— 破防冻结", new GaugeFrame(0, true, false, true)), (Show(Gauge(null)).TextAt(0), Show(Gauge(null)).At(0)));
+        // 破防中以破防为准，不盖斜纹；破防结束后仍免疫的一小段时间按冻结显示。
+        var broken = Show(Gauge(0) with { BreakStartedMs = 1000, BreakEndsMs = 4000 });
+        Assert.Equal(("2.0s 破防中", false, false), (broken.TextAt(2000), broken.At(2000).Frozen, broken.FrozenAt(2000)));
+        Assert.Equal(("0 / 150 破防冻结", true), (broken.TextAt(4000), broken.At(4000).Frozen));
+        Assert.Equal((false, "150 / 150 破防中"), (Show(Gauge(150)).At(0).Frozen, Show(Gauge(150)).TextAt(0)));
+        // 死亡或数值过期后不再标冻结。
+        Assert.False(Show(Gauge(75), dead: true).Frozen || Show(Gauge(75, stale: true)).Frozen);
+    }
+
+    [AvaloniaFact]
+    public void CurrentTargetBreakCountsDownToTheServerEndTime()
+    {
+        TargetBreakView Show(CombatBreakGauge gauge, bool dead = false) => CombatMapper.Map(new(true, true, Workspace([]) with
+            { CurrentTarget = SampleBackend.SampleTarget("ce-a", 50, 100) with { BreakGauge = gauge, Dead = dead ? true : null } }, [], null, null, [])).Health!.Break;
+        static CombatBreakGauge Gauge(double? current, ulong? maximum, double from = 10_000, double to = 13_000, bool stale = false) =>
+            new(current, maximum is { } most ? new(most) : null, Now, ObservationQuality.Confirmed, stale, null, from, to);
+
+        // 条从满格随剩余时间缩短；秒数一位小数、向上取整，走完之前不写成 0.0。
+        var full = Show(Gauge(375, 375));
+        Assert.Equal(new[] { ("3.0s 破防中", 1d), ("1.5s 破防中", 0.5), ("0.1s 破防中", 0.01) },
+            new[] { 10_000d, 11_500, 12_970 }.Select(at => (full.TextAt(at), Math.Round(full.At(at).Fill, 6))));
+        Assert.True(full.At(11_500).Alert && full.Counting(11_500));
+        // 时间已到而归零的消息还没到：停在空条，不跳回满格，也不再计时。
+        Assert.Equal(("0.0s 破防中", new GaugeFrame(0, false, true), false), (full.TextAt(13_050), full.At(13_050), full.Counting(13_050)));
+        // 技能造成的破防不要求涨满：期间为倒计时，结束后回到原来的破防值；没有读到破防值时同样有倒计时。
+        var skill = Show(Gauge(50, 100));
+        Assert.Equal(("1.0s 破防中", "50 / 100 破防", 0.5), (skill.TextAt(12_000), skill.TextAt(13_000), skill.At(13_000).Fill));
+        Assert.Equal(("1.0s 破防中", "— 破防"), (Show(Gauge(null, null)).TextAt(12_000), Show(Gauge(null, null)).TextAt(13_000)));
+        // 死亡或数值过期时没有倒计时；时点不在本机时钟上（模拟来源）时按涨满显示。
+        Assert.False(Show(Gauge(375, 375), dead: true).Counting(11_000) || Show(Gauge(375, 375, stale: true)).Counting(11_000));
+        Assert.All(new[] { 500d, 900_000 }, at => Assert.Equal(("375 / 375 破防中", 1d), (full.TextAt(at), full.At(at).Fill)));
     }
 
     [AvaloniaFact]
@@ -915,27 +1001,32 @@ public sealed class CombatMapperTests
         Assert.Equal(0.5, huge.Fill, 6);
         Assert.Equal("100.0%", Show(Target("read", 9_223_372_036_854_775_807, 9_223_372_036_854_775_807)).Percent);
 
-        // 最大值未知、未读取、血量由首领体现：不给比例、不写 0。
+        // 最大值未知、未读取：不给比例、不写 0。
         var noMaximum = Show(Target("read", 1_234_567, null, "combat.healthMaximumUnknown"));
         Assert.Equal(("最大值未知", "1,234,567", HealthTone.Empty), (noMaximum.Percent, noMaximum.Value, noMaximum.Tone));
         var unread = Show(Target("unread", null, 61_700_000, "combat.healthUnread"));
         Assert.Equal(("—", "未读取", HealthTone.Empty), (unread.Percent, unread.Value, unread.Tone));
         Assert.Contains("重新进入怪物视野", unread.Tip);
         Assert.Equal("未读取", Show(Target(null, null, null)).Value);
-        var shared = Show(Target("shared", 500, 1_000, "combat.healthShared"));
-        Assert.Equal(("—", "血量由首领体现", HealthTone.Empty), (shared.Percent, shared.Value, shared.Tone));
-        foreach (var view in new[] { noMaximum, unread, shared })
+        foreach (var view in new[] { noMaximum, unread })
         {
             Assert.DoesNotContain("0%", view.Percent);
             Assert.NotEqual("0", view.Value);
         }
 
-        // 死亡为 0%；过期照常显示并带标记；改指首领时带首领与同场首领标记。
+        // 锁血的目标显示它自己的血量与破防值，名称后标“锁血”，血条盖斜纹；死亡后不再标。
+        var locked = Show(Target("locked", 1_000, 1_000, "combat.healthLocked") with { BreakGauge = new(62, new(150), Now, ObservationQuality.Confirmed) });
+        Assert.Equal(("100.0%", "1,000 / 1,000", true, "锁血", "62 / 150 破防"),
+            (locked.Percent, locked.Value, locked.Locked, locked.LockMark, locked.Break.TextAt(0)));
+        Assert.Contains("血量不减少", locked.ValueTip);
+        Assert.Equal(new GaugeFrame(1, false, false, true), locked.At(0));
+        Assert.False(Show(Target("locked", 1_000, 1_000, "combat.healthLocked") with { Dead = true }).Locked);
+        Assert.False(Show(Target("read", 1, 2)).Locked);
+
+        // 死亡为 0%；过期照常显示并带标记。
         var dead = Show(Target("read", 12, 1_000) with { Dead = true });
         Assert.Equal(("0.0%", "0 / 1,000", 0d), (dead.Percent, dead.Value, dead.Fill));
         Assert.True(Show(Target("read", 1, 2) with { Health = new(new(1), new(2), Now, "read", Stale: true) }).Stale);
-        var redirected = Show(Target("read", 1, 2) with { IsBoss = true, RedirectedFrom = "ce-black" });
-        Assert.True(redirected.Boss && redirected.Redirected);
 
         // 能力停用只给停用原因；没有当前目标时为空，观测中写“当前没有攻击目标”。
         var disabled = Show(Target("read", 1, 2), "暂不可用：客户端版本不支持");
@@ -953,6 +1044,15 @@ public sealed class CombatMapperTests
         // 新的名称种类：AI 同伴为固定文案带实体编号，客户端名称为空的怪物为未知目标并写明原因。
         var companion = CombatNames.Of(new("ai-companion", new(0), null, "generic", "combat.nameGeneric"), CombatNameKind.Target, number: "77");
         Assert.Equal("AI 同伴 #77", companion.Text);
+        // 没有技能编号的持续伤害写明是持续伤害与元素，不写“未知技能”，也不重复标“(Dot)”。
+        var burn = CombatNames.Of(new("damage-over-time:fire", new(0), null, "generic", "combat.damageOverTime"), CombatNameKind.Skill, "0", "damage-over-time:fire");
+        Assert.Equal("持续伤害（火焰）", burn.Text);
+        Assert.Contains("没有给出来自哪个技能", burn.Tip);
+        Assert.Equal("持续伤害", CombatNames.Of(new("damage-over-time", new(0), null, "generic", "combat.damageOverTime"), CombatNameKind.Skill, "0").Text);
+        var tick = Group("0", 30, 3, null, null, null, null, new(new(0), new(0), new(3), new(0))) with { Key = "damage-over-time:fire",
+            ResolvedName = new("damage-over-time:fire", new(0), null, "generic", "combat.damageOverTime") };
+        var ticking = Workspace([]);
+        Assert.Equal("持续伤害（火焰）", Map(ticking with { Encounter = ticking.Encounter! with { Skills = [tick] } }).Skills.Single().Name);
         var empty = CombatNames.Of(new("monster", new(762736525), null, "unknown", "combat.nameEmpty"), CombatNameKind.Target, number: "9");
         Assert.Equal("未知目标 #9", empty.Text);
         Assert.Contains("客户端名称为空", empty.Tip);

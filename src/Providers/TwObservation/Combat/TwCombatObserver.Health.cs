@@ -236,6 +236,12 @@ public sealed partial class TwCombatObserver
         }
         if (actor.Dead == update.Dead) return;
         actor.Dead = update.Dead; carryRevision++;
+        // 最后一击同时造成破防时服务器仍会给出破防时长；死后不再算破防，倒计时与破防区间都到此为止。
+        if (update.Dead && entities.TryGetValue(update.Entity, out var dying) && dying.BreakGauge is { BreakEndsMs: not null } gauge)
+        {
+            entities[update.Entity] = dying with { BreakGauge = gauge with { BreakStartedMs = null, BreakEndsMs = null } };
+            MarkSnapshot();
+        }
         Refresh(update.Entity); healthDirty = true; healthUrgent |= HealthCandidate(update.Entity);
     }
 
@@ -248,6 +254,15 @@ public sealed partial class TwCombatObserver
         entities[entity] = known with { InScope = false };
         departed[entity] = inputMs; carryRevision++; healthDirty = true; healthUrgent |= HealthCandidate(entity);
         nextPurgeMs = Math.Min(nextPurgeMs, inputMs + DepartedRetentionMs);
+    }
+
+    /// <summary>交接：原实体离场，本机主目标与“本机命中过”转到新实体（新实体随后由 <see cref="Register"/> 登记）。</summary>
+    private void HandOver(ulong previous, ulong next)
+    {
+        if (!interest.Health || previous == localEntity || next == localEntity) return;
+        OnDisappearing(previous);
+        if (localTargets.Contains(previous)) NoteLocalTarget(next);
+        if (mainTarget?.Target == previous) mainTarget = (next, inputMs, clockUtc);
     }
 
     /// <summary>移除离场满保留期的实体及其效果实例与自动体状态。</summary>

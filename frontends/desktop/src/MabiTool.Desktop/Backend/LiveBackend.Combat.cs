@@ -133,6 +133,9 @@ public sealed partial class LiveBackend
             case "combat.record.target":
                 return SelectRecordTargetAsync(argument);
         }
+        // 上一次测量的结果还在停留时又开始新的测量：先回到原来的范围，避免停留到时与这次切换相撞。
+        if (intent is "combat.measure.start" or "combat.measure.toggle")
+            lock (gate) if (liveReturn is { } waiting) { liveReturn = null; selection.ReturnToLive(waiting.Version); }
         // 测量开始后自动切到这次测量：只在发出请求后用户没有另选范围时生效。
         var issuedAt = selection.Version;
         MeasurementCall? measurementCall = null;
@@ -147,7 +150,11 @@ public sealed partial class LiveBackend
                 {
                     measurementCall ??= new(intent, current.Measurement, current.Workspace?.Observation is { State: "observing" } live ? live.Id : null);
                     var state = await measurementCall.ExecuteAsync(api, token);
-                    if (measurementCall.Cancelling) return Pick("已取消定时测量，不保存", "已取消定時測量，不儲存");
+                    if (measurementCall.Cancelling)
+                    {
+                        ApplyMeasurement(state, Stopwatch.GetTimestamp());
+                        return Pick("已取消定时测量，不保存", "已取消定時測量，不儲存");
+                    }
                     // 开始即切到这次测量：页面立刻清空上一次的结果，预备与计时期间按这次测量显示。
                     lock (gate)
                     {
@@ -276,6 +283,45 @@ public sealed partial class LiveBackend
         if (measurement.MeasurementId is { } running && seenRun is not null && running != seenRun) scope = "measurement:" + running;
         if (measurement.LastResultId is { } finished && seenResult is not null && finished != seenResult) scope = "measurement:" + finished;
         return (scope, measurement.MeasurementId ?? string.Empty, measurement.LastResultId ?? seenResult ?? string.Empty);
+    }
+
+    /// <summary>
+    /// 测量状态到达后要不要回到实时范围：<c>Later</c> 自动切到的这次测量刚出结果，停留 <see cref="MeasurementHold"/> 后返回；
+    /// <c>Now</c> 所显示的测量已取消或中断、没有留下结果，立即返回；其余不动（用户自己选的测量记录一直显示）。
+    /// </summary>
+    internal static MeasurementReturn ReturnAfterMeasurement(string scope, bool followed, string? seenRun, string? seenResult, CombatMeasurementState measurement)
+    {
+        if (measurement.LastResultId is { } finished && seenResult is not null && finished != seenResult && scope == "measurement:" + finished)
+            return followed ? MeasurementReturn.Later : MeasurementReturn.None;
+        return seenRun is { Length: > 0 } && measurement.MeasurementId != seenRun && measurement.LastResultId != seenRun && scope == "measurement:" + seenRun
+            ? MeasurementReturn.Now : MeasurementReturn.None;
+    }
+
+    internal enum MeasurementReturn { None, Later, Now }
+
+    /// <summary>定时测量出结果后在页面与浮窗停留的时间，到时回到测量前的范围；测试可改短。</summary>
+    internal TimeSpan MeasurementHold { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>等待返回实时范围：到期时刻与安排时的选择修订（用户在此期间另选了范围或目标就作废）。</summary>
+    private (long At, long Version)? liveReturn;
+
+    // 调用方持有 gate。正在 Moongate 主窗口里看 DPS检测页时不换掉眼前的结果，离开页面或切到别的窗口后再返回。
+    private bool ReadingCombatPage => combatPageVisible && surfaces.GetValueOrDefault("main.active") > 0;
+
+    // 调用方持有 gate。返回实时范围的时刻；没有安排、已作废或正在看页面时为空。
+    private long? LiveReturnAt()
+    {
+        if (liveReturn is { } waiting && waiting.Version != selection.Version) liveReturn = null;
+        return ReadingCombatPage ? null : liveReturn?.At;
+    }
+
+    // 调用方持有 gate。到时返回实时范围；返回是否换了范围。
+    private bool ReturnToLiveWhenDue(long now)
+    {
+        if (LiveReturnAt() is not { } at || at > now) return false;
+        var version = liveReturn!.Value.Version;
+        liveReturn = null;
+        return selection.ReturnToLive(version);
     }
 
     /// <summary>刚得到“不存在”的范围查询；Until 为 0 时一直有效（记录已删除），否则到该时刻（进行中的数据尚未落库）后再查。</summary>

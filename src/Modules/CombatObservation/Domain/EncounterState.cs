@@ -10,8 +10,8 @@ internal sealed class EncounterState(string id, string owner, string observation
     public string Id { get; } = id;
     public readonly DamageAccumulator Attributed = new(), Direct = new(), Owned = new(), Unknown = new();
     private readonly Dictionary<string, (DamageAccumulator Value, string Name, CombatResolvedName? Label)> skills = [], targets = [];
-    // 受击时带首领标志的目标分组：值为观测到的最大 HP 中的最大值（未读取时为空），用于本人对首领的输出贡献。
-    private readonly Dictionary<string, ulong?> bosses = new(StringComparer.Ordinal);
+    // 目标分组受击时的首领标志与观测到的最大 HP 中的最大值（未读取时为空），用于本人对目标的输出贡献。
+    private readonly Dictionary<string, TargetVitals> vitals = new(StringComparer.Ordinal);
     private readonly Queue<(double At, BigInteger Amount)> rolling = [];
     public readonly List<CombatGap> Gaps = [];
     public double StartedMs { get; } = startedMs;
@@ -35,7 +35,7 @@ internal sealed class EncounterState(string id, string owner, string observation
     public HealingAccumulator? Healing { get; } = healing ? new(limits) : null;
     /// <summary>统计自身效果时本段的本机效果生效区间；未统计自身效果或范围重放时为空，快照不返回生效时长。</summary>
     public EffectUptime? Uptime { get; } = effectUptime ? new() : null;
-    public long GroupBytes => skills.Count * 512L + targets.Count * 1024L + bosses.Count * 64L + rolling.Count * 128L + (Healing?.Bytes ?? 0) + (Uptime?.Bytes ?? 0);
+    public long GroupBytes => skills.Count * 512L + targets.Count * 1024L + vitals.Count * 64L + rolling.Count * 128L + (Healing?.Bytes ?? 0) + (Uptime?.Bytes ?? 0);
     public bool Final => EndedMs is not null;
     /// <summary>摘要中的本机显示名；本机昵称晚于分段开始才识别时由会话替换实体 ID 占位。</summary>
     public string DisplayName { get; set; } = displayName;
@@ -50,12 +50,15 @@ internal sealed class EncounterState(string id, string owner, string observation
         if (Gaps.Count < 256) Gaps.Add(gap);
         else Gaps[^1] = CombatGapAccumulator.Merge(Gaps[^1], gap);
     }
-    /// <summary>技能分组键的队友后缀：计入的伤害配到的技能表现由本机以外的实体施放（连携）时，分组键为“技能编号:teammate”。</summary>
+    /// <summary>
+    /// 技能分组键的队友后缀：计入的伤害配到的技能表现由本机以外的实体施放（连携）时，分组键为“技能编号:teammate”。
+    /// 没有技能编号的持续伤害以 <see cref="CombatNames.DamageOverTimeKind(CombatDamageEvent)"/> 代替技能编号，按元素各成一组。
+    /// </summary>
     public const string TeammateSuffix = ":teammate";
     /// <param name="targetLabel">怪物目标的名称占位（客户端表 ID），由读取侧按当前名称表解析；玩家与未知目标为空。</param>
-    /// <param name="boss">目标受击时带首领标志时为其首领信息（最大 HP 未读取时 Maximum 为空）；其余为空。</param>
+    /// <param name="vital">目标受击时的首领标志与最大 HP；既不是首领、最大 HP 也没有读到时为空。</param>
     public void Add(CombatDamageEvent value, string attribution, string targetId, string targetName, Func<bool> groupCapacity,
-        CombatResolvedName? targetLabel = null, TargetBoss? boss = null)
+        CombatResolvedName? targetLabel = null, TargetVitals? vital = null)
     {
         switch (attribution)
         {
@@ -69,12 +72,12 @@ internal sealed class EncounterState(string id, string owner, string observation
         Uptime?.AddDamage(value.MonotonicMs - StartedMs, value.Amount.Value);
         FirstDamageMs = Math.Min(FirstDamageMs ?? value.MonotonicMs, value.MonotonicMs);
         if (LastDamageAt is null || value.MonotonicMs >= LastDamageMs) LastDamageAt = value.ObservedAt;
-        var skill = value.SkillId.ToString();
+        var skill = value.SkillId.ToString(); var group = CombatNames.DamageOverTimeKind(value) ?? skill;
         // 连携（施放者与攻击者不同）照常计入攻击者；施放者不是本机时单列为队友技能，旧历史中归为 chain 的条目不经过这里。
-        var key = value.Chain == true && value.SkillCasterKey is { } caster && caster != local ? skill + TeammateSuffix : skill;
+        var key = value.Chain == true && value.SkillCasterKey is { } caster && caster != local ? group + TeammateSuffix : group;
         AddGroup(skills, key, skill, null, limits.MaximumSkills, "other-skills");
         var targetKey = AddGroup(targets, targetId, targetName, targetLabel, limits.MaximumEntities, "other-targets");
-        if (boss is { } known && targetKey == targetId) Boss(targetKey, known.Maximum);
+        if (vital is { } known && targetKey == targetId) Vital(targetKey, known);
         if (!trackRolling) return;
         while (rolling.TryPeek(out var first) && first.At < value.MonotonicMs - CombatSession.MaximumRollingWindowMs) rolling.Dequeue();
         if (rolling.Count >= limits.MaximumDeduplicationEntries)
@@ -95,10 +98,13 @@ internal sealed class EncounterState(string id, string owner, string observation
         }
     }
 
-    /// <summary>记下目标分组的首领标志与最大 HP（取观测到的最大值；已知的最大值不被未读取覆盖）。</summary>
-    private void Boss(string key, ulong? maximum) =>
-        bosses[key] = bosses.TryGetValue(key, out var known) && known is { } previous
-            ? Math.Max(previous, maximum ?? 0) : maximum is > 0 ? maximum : null;
+    /// <summary>记下目标分组的首领标志与最大 HP（取观测到的最大值；已知的标志与最大值不被未读取覆盖）。</summary>
+    private void Vital(string key, TargetVitals value)
+    {
+        var known = vitals.GetValueOrDefault(key);
+        var maximum = Math.Max(known.Maximum ?? 0, value.Maximum ?? 0);
+        vitals[key] = new(known.Boss || value.Boss, maximum > 0 ? maximum : null);
+    }
     public CombatEncounter Snapshot(UInt64String revision, double now, int window, CombatResourceUsage resources)
     {
         var end = EndedMs ?? now; var duration = Math.Max(0, end - StartedMs);
@@ -129,8 +135,8 @@ internal sealed class EncounterState(string id, string owner, string observation
             targets.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.Value.Value.Group(x.Key, x.Value.Name) with
             {
                 ResolvedName = x.Value.Label,
-                IsBoss = bosses.ContainsKey(x.Key) ? true : null,
-                HealthMaximum = bosses.GetValueOrDefault(x.Key) is { } maximum ? new(maximum) : null
+                IsBoss = vitals.GetValueOrDefault(x.Key).Boss ? true : null,
+                HealthMaximum = vitals.GetValueOrDefault(x.Key).Maximum is { } maximum ? new(maximum) : null
             }).ToArray(),
             Gaps.ToArray(), resources, false, BoundaryRevision, Segment, healing, Record, BreakSummary(end), Uptime?.Snapshot(duration, Gaps), Dungeon);
     }
@@ -150,7 +156,7 @@ internal sealed class EncounterState(string id, string owner, string observation
         Attributed.Merge(other.Attributed); Direct.Merge(other.Direct); Owned.Merge(other.Owned); Unknown.Merge(other.Unknown);
         MergeGroups(skills, other.skills, limits.MaximumSkills, "other-skills");
         MergeGroups(targets, other.targets, limits.MaximumEntities, "other-targets");
-        foreach (var (key, maximum) in other.bosses) if (targets.ContainsKey(key)) Boss(key, maximum);
+        foreach (var (key, value) in other.vitals) if (targets.ContainsKey(key)) Vital(key, value);
         if (other.Healing is { } heal) Healing?.Merge(heal);
         foreach (var gap in other.Gaps) Gap(gap);
         partial |= other.partial;
@@ -170,16 +176,23 @@ internal sealed class EncounterState(string id, string owner, string observation
     }
 }
 
-/// <summary>目标受击时的首领信息：Maximum 为当时观测到的最大 HP，未读取时为空。</summary>
-internal readonly record struct TargetBoss(ulong? Maximum)
+/// <summary>目标受击时的首领标志与当时观测到的最大 HP（未读取时为空）。</summary>
+internal readonly record struct TargetVitals(bool Boss, ulong? Maximum)
 {
-    /// <summary>实体带首领标志时给出首领信息，其余为空。</summary>
-    public static TargetBoss? Of(CombatEntity? entity) =>
-        entity is { IsBoss: true } ? new(entity.Health?.Maximum?.Value) : null;
+    /// <summary>
+    /// 首领给出标志与最大 HP（未读取时为空），其他目标在最大 HP 已读时给出；两项都没有时为空。
+    /// 加密形态、出现后一直没有 HP 更新的非首领目标可能锁血（打它不掉血），它的最大 HP 不能用来算贡献，等收到更新后再记。
+    /// </summary>
+    public static TargetVitals? Of(CombatEntity? entity)
+    {
+        var maximum = entity?.Health?.Maximum is { Value: > 0 } most ? most.Value : (ulong?)null;
+        if (entity?.IsBoss == true) return new(true, maximum);
+        return maximum is null || entity!.Health is { Encrypted: true, Updated: not true } ? null : new(false, maximum);
+    }
 
-    /// <summary>已保存的目标分组带首领标志时给出首领信息（范围汇总重新统计时沿用），其余为空。</summary>
-    public static TargetBoss? Of(CombatDamageGroup group) =>
-        group.IsBoss == true ? new(group.HealthMaximum?.Value) : null;
+    /// <summary>已保存的目标分组上的首领标志与最大 HP（范围汇总重新统计时沿用）；两项都没有时为空。</summary>
+    public static TargetVitals? Of(CombatDamageGroup group) =>
+        group.IsBoss == true || group.HealthMaximum is not null ? new(group.IsBoss == true, group.HealthMaximum?.Value) : null;
 }
 
 internal static class CombatRate

@@ -137,6 +137,7 @@ public sealed partial class GameObservationService
             parse.Count("frames", value.Frames.Total.Value).Count("dispatched", value.Frames.Dispatched.Value)
                 .Count("decompressFailures", value.Frames.DecompressFailures.Value)
                 .Count("rejected", value.Frames.Rejected.Values.Aggregate(0UL, (sum, count) => sum + count.Value));
+            if (value.Frames.EntityHandovers is { } handovers) parse.Count("entityHandovers", handovers.Value);
         }
         if (reportAgeMs is { } report) parse.Count("reportAgeMs", (long)Math.Max(0, report));
         if (combatAgeMs is { } combat) parse.Count("combatAgeMs", (long)Math.Max(0, combat));

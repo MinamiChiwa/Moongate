@@ -306,6 +306,8 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         }
         // 回到页面：先用适配层里的最近结果显示，再立即补读一次快照（不等合并窗口）。
         if (visible) MarkDue(Due.Snapshot | Due.Recompute, immediate: true);
+        // 离开页面：等着返回实时范围的测量结果可以换掉了（战斗浮窗还在显示时）。
+        else SignalCombat();
         return visible;
     }
 
@@ -356,6 +358,13 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
                     await api.ResetCombatEncounterAsync(encounter.Id, new(observation.Id), key,
                         await ETagAsync(api, encounter.Id, token), token);
                     selection.Follow(issuedAt, "segment", liveToo: true);
+                    break;
+                case CombatIntent.ToggleFavorite when CombatMapper.IsDungeonRecord(targetId):
+                    // 副本记录的收藏作用于这一局的全部分段：还有没收藏的就全部收藏，已全部收藏时全部取消。
+                    var segments = CombatMapper.DungeonSegments(current.History, targetId!);
+                    var keep = !segments.All(item => item.Favorite);
+                    foreach (var (segment, index) in segments.Where(item => item.Favorite != keep).Select((item, index) => (item, index)))
+                        await api.FavoriteCombatEncounterAsync(segment.Id, new(keep), $"{key}-{index}", await ETagAsync(api, segment.Id, token), token);
                     break;
                 case CombatIntent.ToggleFavorite when targetId is not null:
                     var favorite = current.History.FirstOrDefault(item => item.Id == targetId)?.Favorite ?? false;
@@ -456,6 +465,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
                     due = Due.All; urgent = true;
                     lastStatusRead = lastSnapshotRead = lastCaptureRead = lastRoomRead = lastColorRunRead = lastSurfacesRead = lastAutoRead = 0;
                     historyPage = null; rangeRead = null; coverageRead = null; targetRead = default; aimRead = default; measurementState = null;
+                    namesRevision = null;
                     pagesDue = true; systemInfo = null; iconCatalogDue = true;
                     ResetConnector();
                     ResetFishing();
@@ -636,8 +646,10 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             var fallback = Elapsed(lastSnapshotRead, SnapshotInterval);
             var ready = (due & Due.Combat) != 0 && CombatReadyAt(now) <= now;
             var followUp = followUpAt != 0 && followUpAt <= now;
-            if (!ready && !fallback && !followUp) return;
+            var returned = ReturnToLiveWhenDue(now);
+            if (!ready && !fallback && !followUp && !returned) return;
             flags = due & Due.Combat;
+            if (returned) flags |= Due.Recompute;
             if (fallback) flags |= Due.Snapshot;
             if (combatPageVisible && Elapsed(lastAutoRead, SlowInterval)) flags |= Due.Auto;
             // 只为最新捕获事件而来的一轮（只读快照，非用户操作）不重读按时间线重新统计的范围、明细与首击，至多每 SecondaryInterval 一次。
@@ -655,7 +667,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
 
         // 相互独立的读取并行发出。
         var snapshotRead = (flags & Due.Snapshot) != 0 ? api.GetCombatSnapshotAsync(token) : null;
-        var historyRead = (flags & Due.History) != 0 || historyPage is null ? api.GetCombatEncountersAsync(token) : null;
+        var historyRead = (flags & Due.History) != 0 || historyPage is null ? ReadHistoryAsync(api, token) : null;
         // 测量事件只在阶段变化时到达；等待或计时中随每轮读取（与快照同一节拍）取得累计伤害与 DPS。
         bool measuring;
         lock (gate) measuring = MeasurementActive;
@@ -663,14 +675,27 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             ? TryRead(() => api.GetCombatMeasurementAsync(token)) : null;
         var autoRead = (flags & Due.Auto) != 0 || autoObservation is null ? TryRead(() => api.GetCombatAutoObservationAsync(token)) : null;
         var workspace = current.Workspace;
+        var renamed = false;
         if (snapshotRead is not null)
         {
             var snapshot = await snapshotRead;
             workspace = snapshot.Data;
             var effectsAt = EffectClock(workspace?.SelfEffects?.MonotonicMs ?? workspace?.Observation.MonotonicMs, simulation);
-            lock (gate) { combatResourceRevision = snapshot.ResourceRevision.ToString(); selfEffectsAt = effectsAt; }
+            lock (gate)
+            {
+                combatResourceRevision = snapshot.ResourceRevision.ToString(); selfEffectsAt = effectsAt;
+                renamed = snapshot.NamesRevision?.ToString() != namesRevision;
+                namesRevision = snapshot.NamesRevision?.ToString();
+            }
         }
         if (historyRead is not null) historyPage = await historyRead;
+        if (renamed)
+        {
+            // 与快照并行读到的历史可能还是旧名称，一并重读；先清空，读取中断时下一轮补读。
+            historyPage = null; rangeRead = null; targetRead = default; aimRead = default; secondary = true;
+            historyPage = await ReadHistoryAsync(api, token);
+            lock (gate) foreach (var view in recordDetails.Values) view.Renamed = true;
+        }
         // 能否开始测量取决于观察是否在进行并已收到观测帧，宿主不为它推送事件：测量尚不可用、或观察换了或状态变了时随快照补读一次。
         if (measurementRead is null && snapshotRead is not null
             && (measurementState is { Available: false } || workspace?.Observation.Id != current.Workspace?.Observation.Id
@@ -720,15 +745,16 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         if (!secondary && (visible || combatDetailOpen || chosen.Scope != "segment" || chosen.Target is not null))
             lock (gate) { var at = lastSecondaryRead + Span(SecondaryInterval); followUpAt = followUpAt == 0 ? at : Math.Min(followUpAt, at); }
 
-        string? resource;
-        lock (gate) resource = combatResourceRevision;
+        string? resource, names;
+        lock (gate) { resource = combatResourceRevision; names = namesRevision; }
         // 分段进行中停手时宿主不再推送摘要事件，快照里的时长与近期 DPS 仍在变：签名纳入它们，兜底读到的变化照常通知界面。
         var summary = workspace?.Encounter?.Summary;
-        // 当前攻击目标的血量变化不推进工作区修订：签名纳入目标与血量，例行读取读到的变化照常通知界面。
+        // 当前攻击目标的血量变化不推进工作区修订：签名纳入目标、血量与破防值，例行读取读到的变化照常通知界面。
         var aim = workspace?.CurrentTarget;
-        var next = string.Join('|', resource, workspace?.Revision, summary?.DurationMs, summary?.EncounterDps, summary?.RollingDps,
+        var next = string.Join('|', resource, names, workspace?.Revision, summary?.DurationMs, summary?.EncounterDps, summary?.RollingDps,
             aim?.EntityId, aim?.Health?.Current, aim?.Health?.Maximum, aim?.Health?.State, aim?.Health?.Reason, aim?.Health?.Stale, aim?.Dead,
-            aim?.IsBoss, aim?.RedirectedFrom, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
+            aim?.BreakGauge?.Current, aim?.BreakGauge?.Maximum, aim?.BreakGauge?.Stale, aim?.BreakGauge?.BreakStartedMs, aim?.BreakGauge?.BreakEndsMs, aim?.BreakGauge?.Immune,
+            aim?.IsBoss, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
             page.Revision, target.Effects?.Revision, target.Id, target.Problem, aimEffects.Effects?.Revision, aimEffects.Id, range?.Result.Revision,
             range?.Result.Summary.AttributedDamage, range?.TargetId, rangeProblem, chosen.Key, measurement?.Revision, measurement?.Phase,
             measurement?.Damage, measurement?.CurrentDps, measurement?.Available, measurement?.UnavailableReason,

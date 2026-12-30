@@ -54,7 +54,7 @@
   <sys:String x:Key="C.ColSkill">技能</sys:String>
   <sys:String x:Key="C.ColTarget">目標</sys:String>
   <sys:String x:Key="C.ColShare">佔比</sys:String>
-  <sys:String x:Key="C.ColBossContribution">首領貢獻</sys:String>
+  <sys:String x:Key="C.ColContribution">本人貢獻</sys:String>
   <sys:String x:Key="C.ColHits">次數</sys:String>
   <sys:String x:Key="C.Critical">暴擊</sys:String>
   <sys:String x:Key="C.Strong">強擊</sys:String>
@@ -92,7 +92,7 @@
   <sys:String x:Key="C.ColUptimeDamage">覆蓋期間傷害</sys:String>
   <sys:String x:Key="C.ColUptimeDamageShare">傷害佔比</sys:String>
   <sys:String x:Key="C.Dungeon">副本房間</sys:String>
-  <sys:String x:Key="C.DungeonTip">房間從入口門開始打開起算：出口門解鎖為清場，出口門開始打開為結束，同時開始下一個房間；時間取抓包單調時鐘。沒有戰鬥的過道預設折疊。</sys:String>
+  <sys:String x:Key="C.DungeonTip">房間從入口門開始打開起算：出口門解鎖為清場，出口門開始打開為結束，同時開始下一個房間；時間取抓包單調時鐘。沒有戰鬥的過道不計入房間數，預設折疊。</sys:String>
   <sys:String x:Key="C.DungeonRooms">房間耗時</sys:String>
   <sys:String x:Key="C.DungeonNoRooms">還沒有進入第一個房間</sys:String>
   <sys:String x:Key="C.ColRoom">房間</sys:String>

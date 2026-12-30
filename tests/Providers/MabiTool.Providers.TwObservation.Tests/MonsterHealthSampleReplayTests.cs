@@ -69,7 +69,7 @@ public sealed class MonsterHealthSampleReplayTests(ITestOutputHelper output)
     private sealed record Result(ulong Decrypted, ulong Failed, List<Hit> Hits, List<Hit> HitsAfterRestart, Dictionary<ulong, Reconciliation> Reconcile,
         int TargetSwitches, int LastHitChanges, int MainTargetChanges);
 
-    /// <summary>血量未读取：没有已读的当前值，且不是“由同场首领体现”的加密锁血实体（领域按本机命中把它标为 shared 并改指首领）。</summary>
+    /// <summary>血量未读取：没有已读的当前值，且不是加密的锁血实体（领域按本机命中把它标为 locked）。</summary>
     private static bool Unread(Hit hit) => hit.Health is not { State: "read" } && hit.Health is not { Encrypted: true, Updated: not true };
     private static string? NormalDiagnostics(string path) { Replay(path, null, false); return Diagnostics; }
     private static double? Ratio(IReadOnlyCollection<Hit> hits, Func<Hit, bool> unknown) =>
@@ -187,7 +187,7 @@ public sealed class MonsterHealthSampleReplayTests(ITestOutputHelper output)
                 lastHit = targetId;
             }
         }
-        // 只对 HP 持续更新的实体对账；只在死亡时归零一次的锁血实体（其血量由同场首领体现）不参与。
+        // 只对 HP 持续更新的实体对账；只在死亡时归零一次的锁血实体不参与。
         var reconcile = healthSeries.Where(pair => damage.ContainsKey(pair.Key) && pair.Value.First > pair.Value.Last && pair.Value.Changes > 1)
             .ToDictionary(pair => pair.Key, pair => new Reconciliation(pair.Value.First - pair.Value.Last, damage[pair.Key].Sum, damage[pair.Key].Max));
 

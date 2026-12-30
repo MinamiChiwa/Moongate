@@ -55,7 +55,29 @@ public sealed class CombatRangeMeasurementTests
         Assert.Equal((3000d, 1UL, 200d), (monster.DurationMs!.Value, monster.Intervals!.Value.Value, monster.Dps!.Value));
     }
 
-    // 首领目标分组带首领标志与受击时观测到的最大 HP（取最大值，未读取不覆盖已知值），普通目标没有这两项；
+    // 技能造成的破防不要求破防条涨满，期间破防值可能一直是 0：有正在进行的破防起止时，0 不算结束，起止清除后才算。
+    [Fact]
+    public async Task ASkillBreakAtAnEmptyGaugeLastsUntilTheBreakEnds()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        CombatEntityObservation Gauge(double current, double mono, bool breaking = false) => Entity(Monster, CombatEntityRole.Monster, "同名目标") with
+            { BreakGauge = new(current, new(150), At.AddMilliseconds(mono), ObservationQuality.Confirmed,
+                BreakStartedMs: breaking ? 1000 : null, BreakEndsMs: breaking ? 4000 : null) };
+        await area.Commit(session, Frame(1, 0, [Hit("a", 0, 100, Monster)], entities: [Gauge(10, 0)]));
+        await area.Commit(session, Frame(2, 1000, [Hit("b", 1000, 300, Monster, breaked: true) with { BreakOccurred = true }], entities: [Gauge(0, 1000, breaking: true)]));
+        await area.Commit(session, Frame(3, 3000, [Hit("c", 3000, 300, Monster, breaked: true)], entities: [Gauge(0, 3000, breaking: true)]));
+        await area.Commit(session, Frame(4, 4000, [], entities: [Gauge(0, 4000)]));
+        await area.Commit(session, Frame(5, 5000, [Hit("d", 5000, 100, Monster)], entities: [Gauge(3, 5000)]));
+        var checkpoint = session.Capture(); Assert.True(await area.History.SaveAsync(checkpoint)); session.Acknowledge(checkpoint);
+        var encounter = checkpoint.Workspace.Encounter!;
+        foreach (var summary in new[] { encounter.Break!, area.History.QueryRange("client-a", false, new("encounter", encounter.Id)).Break })
+        {
+            Assert.Equal((3000d, 1UL), (summary.DurationMs!.Value, summary.Intervals!.Value.Value));
+            Assert.Empty(summary.Reasons);
+        }
+    }
+
+    // 首领目标分组带首领标志与受击时观测到的最大 HP（取最大值，未读取不覆盖已知值），最大 HP 没读到的普通目标没有这两项；
     // 范围汇总从保存的分组沿用，与分段一致，按目标筛选时同样带上。
     [Fact]
     public async Task BossTargetGroupsKeepTheBossFlagAndMaximumHealthThroughRanges()
@@ -85,6 +107,29 @@ public sealed class CombatRangeMeasurementTests
         Assert.Equal(Json(encounter.Targets), Json(full.Result.Targets));
         var only = area.History.QueryRange("client-a", false, new("encounter", encounter.Id, TargetId: CombatSession.EntityId(Monster)));
         Assert.Equal((true, 8_000UL), (only.Result.Targets.Single().IsBoss, only.Result.Targets.Single().HealthMaximum!.Value.Value));
+    }
+
+    // 普通怪物的最大 HP 同样记下（不带首领标志）；加密形态、出现后没有 HP 更新的目标血量可能由首领体现，收到更新后才记。
+    [Fact]
+    public async Task OrdinaryTargetGroupsKeepTheirMaximumHealthUnlessTheBossCarriesIt()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        CombatEntityObservation With(EntityKey key, ulong maximum, bool encrypted, bool updated) => Entity(key, CombatEntityRole.Monster, "同名目标") with
+        {
+            ActorType = "monster",
+            Health = new(new(maximum), new(maximum), At, "read", Encrypted: encrypted ? true : null, Updated: updated ? true : null)
+        };
+        await area.Commit(session, Frame(1, 0, [Hit("a", 0, 100, Monster), Hit("b", 0, 300, Twin)],
+            entities: [With(Monster, 2_000, false, false), With(Twin, 9_000, true, false)]));
+        var first = session.Capture().Workspace.Encounter!.Targets;
+        Assert.Equal((null, 2_000UL), (first.Single(group => group.Key == CombatSession.EntityId(Monster)).IsBoss,
+            first.Single(group => group.Key == CombatSession.EntityId(Monster)).HealthMaximum!.Value.Value));
+        Assert.Null(first.Single(group => group.Key == CombatSession.EntityId(Twin)).HealthMaximum);
+
+        await area.Commit(session, Frame(2, 1000, [Hit("c", 1000, 200, Twin)], entities: [With(Monster, 2_000, false, false), With(Twin, 9_000, true, true)]));
+        var encounter = session.Capture().Workspace.Encounter!;
+        Assert.Equal(9_000UL, encounter.Targets.Single(group => group.Key == CombatSession.EntityId(Twin)).HealthMaximum!.Value.Value);
+        Assert.Equal(Json(encounter.Targets), Json(area.History.QueryRange("client-a", false, new("encounter", encounter.Id)).Result.Targets));
     }
 
     [Fact]
@@ -610,6 +655,66 @@ public sealed class CombatRangeMeasurementTests
         var saved = await area.History.SaveRangeAsync("client-a", false, new(new("observation", ObservationId: observation), "副本"), "save-dungeon");
         Assert.Equal(Json(whole), Json(saved.Dungeon));
         Assert.Equal(Json(whole), Json(area.History.QueryRange("client-a", false, new("encounter", saved.Id)).Result.Dungeon));
+    }
+
+    // 整局副本：从这一局任一分段查询都合并它的全部已结束分段（下一局的分段、进行中的分段与保存的记录不计入），
+    // 列出全部目标并可按目标筛选；挂最新的这一局。不在副本里的记录与起止时间不接受。
+    [Fact]
+    public async Task DungeonScopeMergesEveryClosedSegmentOfTheSameRun()
+    {
+        await using var area = new Area(); var session = await area.Start();
+        CombatDungeonSignal Signal(CombatDungeonSignalKind kind, double ms, ulong? door = null, int? state = null, int? dungeon = null, ulong? sheet = null) =>
+            new(kind, At.AddMilliseconds(ms), ms, null, door is null ? null : new(door.Value), state, dungeon, sheet is null ? null : new(sheet.Value));
+        await area.Commit(session, Frame(1, 100, [Hit("a0", 100, 50, Monster)], entities: Monsters));
+        Assert.True(session.Split(At.AddMilliseconds(500), 500));
+        await area.Commit(session, Frame(2, 1000, entities: Monsters) with { Dungeon =
+        [
+            Signal(CombatDungeonSignalKind.Entered, 1000, sheet: 1605937998), Signal(CombatDungeonSignalKind.DungeonState, 1000, dungeon: 2),
+            Signal(CombatDungeonSignalKind.DoorAppeared, 1000, 1, 1), Signal(CombatDungeonSignalKind.DoorAppeared, 1000, 2, 0)
+        ] });
+        await area.Commit(session, Frame(3, 2000, [Hit("a1", 2000, 100, Monster)], entities: Monsters) with
+            { Dungeon = [Signal(CombatDungeonSignalKind.DoorState, 2000, 1, 4)] });
+        await area.Commit(session, Frame(4, 3000, [Hit("a2", 3000, 300, Monster)], entities: Monsters));
+        Assert.True(session.Split(At.AddMilliseconds(4000), 4000));
+        await area.Commit(session, Frame(5, 10000, [Hit("b1", 10000, 200, Twin), Hit("b2", 10000, 400, Monster)], entities: Monsters));
+        await area.Commit(session, Frame(6, 11000, [Hit("b3", 11000, 600, Twin)], entities: Monsters));
+
+        var observation = session.Capture().Workspace.Observation.Id;
+        IReadOnlyList<CombatEncounter> Segments() => area.History.Query("client-a", false, new()).Items.Where(item => item.Record is null)
+            .OrderBy(item => item.StartedAt).ToList();
+        var outside = Segments()[0]; var room = Segments()[1];
+        Assert.Null(outside.Dungeon);
+        // 第二个房间还没打完：只有已结束的分段计入。
+        Assert.Equal([room.Id], area.History.QueryRange("client-a", false, new("dungeon", room.Id)).EncounterIds);
+
+        await area.Commit(session, Frame(7, 12000, entities: Monsters) with { Dungeon = [Signal(CombatDungeonSignalKind.DungeonState, 12000, dungeon: 3)] });
+        Assert.True(session.Split(At.AddMilliseconds(13000), 13000));
+        await area.Commit(session, Frame(8, 20000, entities: Monsters) with { Dungeon =
+            [Signal(CombatDungeonSignalKind.Entered, 20000, sheet: 1605937998), Signal(CombatDungeonSignalKind.DungeonState, 20000, dungeon: 2)] });
+        await area.Commit(session, Frame(9, 21000, [Hit("c1", 21000, 5000, Monster)], entities: Monsters));
+        Assert.True(session.Split(At.AddMilliseconds(22000), 22000));
+        await area.Commit(session, Frame(10, 23000, entities: Monsters));
+        var saved = await area.History.SaveRangeAsync("client-a", false, new(new("encounter", room.Id), "第一间"), "save-room");
+        Assert.Equal(room.Dungeon!.RunId, saved.Dungeon!.RunId);
+
+        var boss = Segments()[2];
+        var run = area.History.QueryRange("client-a", false, new("dungeon", room.Id));
+        Assert.Equal(("dungeon", "dungeon:" + room.Dungeon.RunId), (run.Scope, run.Result.Id));
+        Assert.Equal([room.Id, boss.Id], run.EncounterIds);
+        Assert.Equal(Json(run), Json(area.History.QueryRange("client-a", false, new("dungeon", boss.Id))));
+        Assert.Equal(run.EncounterIds, area.History.QueryRange("client-a", false, new("dungeon", saved.Id)).EncounterIds);
+        Assert.Equal("1600", run.Result.Summary.AttributedDamage.ToString());
+        Assert.Equal(room.Summary.DurationMs + boss.Summary.DurationMs, run.Result.Summary.DurationMs);
+        Assert.Equal(CombatDungeonRunState.Cleared, run.Result.Dungeon!.State.KnownValue);
+        Assert.Equal(("800", "800"), (run.RangeTargets.Single(x => x.Key == CombatSession.EntityId(Monster)).AttributedDamage.ToString(),
+            run.RangeTargets.Single(x => x.Key == CombatSession.EntityId(Twin)).AttributedDamage.ToString()));
+        var twin = area.History.QueryRange("client-a", false, new("dungeon", room.Id, TargetId: CombatSession.EntityId(Twin)));
+        Assert.Equal(("800", "1600", 2), (twin.Result.Summary.AttributedDamage.ToString(), twin.RangeDamage.ToString(), twin.RangeTargets.Count));
+
+        Assert.Equal("resource.notFound", Assert.Throws<OperationException>(() => area.History.QueryRange("client-a", false, new("dungeon", outside.Id))).Code);
+        Assert.Equal("request.invalid", Assert.Throws<OperationException>(() => area.History.QueryRange("client-a", false, new("dungeon", room.Id, FromMs: 0))).Code);
+        Assert.Equal("request.invalid", Assert.Throws<OperationException>(() => area.History.QueryRange("client-a", false, new("dungeon", ObservationId: observation))).Code);
+        Assert.Equal("resource.notFound", Assert.Throws<OperationException>(() => area.History.QueryRange("client-b", false, new("dungeon", room.Id))).Code);
     }
 
     // 分段本身没有副本快照（例如只更新了工作区副本状态）时，整场查询回落到时间重叠的工作区副本。
