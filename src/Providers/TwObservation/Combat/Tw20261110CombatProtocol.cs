@@ -62,6 +62,8 @@ public static class Tw20261110CombatProtocol
     public const int HandoverAutomaton = 2_000_000_001, HandoverNpc = 2_000_000_002;
     /// <summary>破防开始与结束（REPLICATION_ActorBreak_BreakOccurred_REPL、BreakEnded_REPL）：同样没有登记编号，用内部编号；开始消息带服务器给出的剩余秒数。</summary>
     public const int BreakOccurred = 2_000_000_003, BreakEnded = 2_000_000_004;
+    /// <summary>免疫标志变化（REPLICATION_Immune_UpdateImmune_REPL）：同样没有登记编号，用内部编号；只取其中的破防免疫。</summary>
+    public const int UpdateImmune = 2_000_000_005;
     public const int HitPresentation = 20526, DamageFloater = 21196;
     public const int BuffAdd = 170069, BuffExpire = 170070, BuffRefresh = 170071;
     public const int SetBreakPoint = 170204, UpdateBreakPointMax = 170117;
@@ -82,7 +84,7 @@ public static class Tw20261110CombatProtocol
         UpdateHealthMax, BroadcastKey, SetDead, Disappearing, SetMainTarget]).ToFrozenSet();
     /// <summary>v5：v4 加副本信号五项；2026-12-01 起另含 NPC 出现、2026-12-30 起另含自动体与 NPC 交接（只补实体身份，帧结构不变）、破防开始与结束。</summary>
     public static IReadOnlySet<int> ProtocolsV5 { get; } = ProtocolsV4.Concat([AppearingDoor, SetDoorState, SetCurrentDungeon, SetDungeonState, EnteringChannel,
-        AppearingNpc, HandoverAutomaton, HandoverNpc, BreakOccurred, BreakEnded]).ToFrozenSet();
+        AppearingNpc, HandoverAutomaton, HandoverNpc, BreakOccurred, BreakEnded, UpdateImmune]).ToFrozenSet();
     public static GameStreamProfile StreamProfile { get; } = new(Known(), ProtocolsV5);
     private static IReadOnlySet<int> Known()
     {

@@ -217,11 +217,18 @@ public static partial class CombatMapper
     /// <summary>
     /// 当前目标的破防条。当前值是小数，向下取整，没有涨满时不写成已满；目标活着、数值没有过期时，有破防起止就给倒计时
     /// （技能造成的破防不要求涨满），只知道涨满时为“破防中”。没有读到时为占位；上限未知时只写当前值，条不给比例。
+    /// 免疫破防（破防值冻结）同样只在目标活着、数值没有过期时标出。血量改指同场首领时破防值仍是正在攻击的那只怪物的，文字后注明它的名称（名称没有读到时不注）。
     /// </summary>
     private static TargetBreakView BreakOf(CombatCurrentTarget target)
     {
         var live = target.BreakGauge is { Stale: false } && target.Dead != true;
-        return Gauge(target) with { StartedMs = live ? target.BreakGauge!.BreakStartedMs : null, EndsMs = live ? target.BreakGauge!.BreakEndsMs : null };
+        return Gauge(target) with
+        {
+            EntityId = target.RedirectedFrom ?? target.EntityId,
+            Owner = target.RedirectedFromName is { State: "resolved", Text: { Length: > 0 } owner } ? owner : string.Empty,
+            StartedMs = live ? target.BreakGauge!.BreakStartedMs : null, EndsMs = live ? target.BreakGauge!.BreakEndsMs : null,
+            Frozen = live && target.BreakGauge!.Immune == true
+        };
     }
 
     private static TargetBreakView Gauge(CombatCurrentTarget target)
@@ -231,9 +238,9 @@ public static partial class CombatMapper
         var now = Number(new BigInteger(Math.Floor(current)));
         var tip = gauge.Stale ? Pick("破防值已过期：", "破防值已過期：") + GaugeReason(gauge.Reason) : string.Empty;
         if (gauge.Maximum is not { Value: > 0 } maximum)
-            return new(target.EntityId, $"破防 {now}（上限未知）", 0, true) { Tip = tip };
+            return new(target.EntityId, now, 0, true) { Note = "（上限未知）", Tip = tip };
         var ratio = Math.Clamp(current / maximum.Value, 0, 1);
-        return new(target.EntityId, $"破防 {now} / {Number(maximum.Value)}", ratio, false) { Full = ratio >= 1 && !gauge.Stale && target.Dead != true, Tip = tip };
+        return new(target.EntityId, $"{now} / {Number(maximum.Value)}", ratio, false) { Full = ratio >= 1 && !gauge.Stale && target.Dead != true, Tip = tip };
     }
 
     // 千分位整数写成一位小数的百分比：“10.0%”。

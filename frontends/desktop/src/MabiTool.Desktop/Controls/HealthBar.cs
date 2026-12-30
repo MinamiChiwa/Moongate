@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using MabiTool.Desktop.Pages.Combat;
 using MabiTool.Desktop.Theme;
 
@@ -9,7 +10,7 @@ namespace MabiTool.Desktop.Controls;
 
 /// <summary>
 /// 当前攻击目标的血量槽与破防条：按 <see cref="ITargetGauge.At"/> 画在暗底上，血量不超过 30% 或目标破防中时换 <see cref="AlertFill"/>，
-/// 置灰的状态（未读取、最大值未知、血量由首领体现）只画暗底。破防倒计时期间随 <see cref="CountdownTicker"/> 按本机时钟重画，走完即停。同一目标的比例变化在动效开启时 <see cref="UiMotion.Base"/> 内过渡，
+/// 置灰的状态（未读取、最大值未知、血量由首领体现）只画暗底。破防倒计时期间随 <see cref="CountdownTicker"/> 按本机时钟重画，走完即停。破防值冻结时填充变淡、整条盖上 <see cref="Hatch"/> 斜纹，值为 0 时同样看得出来。同一目标的比例变化在动效开启时 <see cref="UiMotion.Base"/> 内过渡，
 /// 只在过渡期间按帧重绘；目标换了、动效减弱或还没挂上窗口时直接画新比例，不从旧目标的比例过渡。
 /// </summary>
 public sealed class HealthBar : Control
@@ -24,12 +25,17 @@ public sealed class HealthBar : Control
         AvaloniaProperty.Register<HealthBar, IBrush?>(nameof(AlertFill));
     public static readonly StyledProperty<IBrush?> TrackProperty =
         AvaloniaProperty.Register<HealthBar, IBrush?>(nameof(Track));
+    public static readonly StyledProperty<IBrush?> HatchProperty =
+        AvaloniaProperty.Register<HealthBar, IBrush?>(nameof(Hatch));
+
+    /// <summary>斜纹的线宽与水平间距（像素），以及冻结时填充的不透明度。</summary>
+    private const double HatchWidth = 3, HatchStep = 10, FrozenOpacity = 0.6;
 
     private static readonly CubicEaseOut Ease = new();
 
     static HealthBar()
     {
-        AffectsRender<HealthBar>(FillProperty, AlertFillProperty, TrackProperty);
+        AffectsRender<HealthBar>(FillProperty, AlertFillProperty, TrackProperty, HatchProperty);
         AffectsMeasure<HealthBar>(ThicknessProperty);
     }
 
@@ -51,12 +57,17 @@ public sealed class HealthBar : Control
     public IBrush? Fill { get => GetValue(FillProperty); set => SetValue(FillProperty, value); }
     public IBrush? AlertFill { get => GetValue(AlertFillProperty); set => SetValue(AlertFillProperty, value); }
     public IBrush? Track { get => GetValue(TrackProperty); set => SetValue(TrackProperty, value); }
+    /// <summary>破防值冻结时斜纹的颜色。</summary>
+    public IBrush? Hatch { get => GetValue(HatchProperty); set => SetValue(HatchProperty, value); }
 
     /// <summary>此刻画出的比例（0–1）；测试据此核对填充。</summary>
     public double Shown => shown;
 
     /// <summary>正在过渡。</summary>
     public bool IsTransitioning => animating;
+
+    /// <summary>此刻盖着斜纹。</summary>
+    public bool IsFrozen => Gauge is not null && frame.Frozen;
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -155,7 +166,15 @@ public sealed class HealthBar : Control
     {
         var radius = Bounds.Height / 2;
         context.DrawRectangle(Track, null, new Rect(Bounds.Size), radius, radius);
-        if (Gauge is null || frame.Empty || shown <= 0) return;
-        context.DrawRectangle(frame.Alert ? AlertFill : Fill, null, new Rect(0, 0, Bounds.Width * shown, Bounds.Height), radius, radius);
+        if (Gauge is null) return;
+        if (!frame.Empty && shown > 0)
+            using (context.PushOpacity(frame.Frozen ? FrozenOpacity : 1))
+                context.DrawRectangle(frame.Alert ? AlertFill : Fill, null, new Rect(0, 0, Bounds.Width * shown, Bounds.Height), radius, radius);
+        if (!frame.Frozen || Hatch is not { } hatch) return;
+        var pen = new ImmutablePen(hatch.ToImmutable(), HatchWidth);
+        using (context.PushClip(new RoundedRect(new Rect(Bounds.Size), radius)))
+            // 两端各多画一截，线头落在裁剪范围之外。
+            for (double x = -Bounds.Height, height = Bounds.Height; x < Bounds.Width + height; x += HatchStep)
+                context.DrawLine(pen, new Point(x - height, height * 2), new Point(x + height * 2, -height));
     }
 }

@@ -32,7 +32,7 @@ public static class CountdownTicker
     }
 }
 
-/// <summary>破防一行的文字（<see cref="TargetBreakView.TextAt"/>）：倒计时期间随 <see cref="CountdownTicker"/> 只改自己的文字；破防期间带 <c>broken</c> 样式类。</summary>
+/// <summary>破防一行的文字（<see cref="TargetBreakView.TextAt"/>）：倒计时期间随 <see cref="CountdownTicker"/> 只改自己的文字；破防期间带 <c>broken</c>、破防值冻结时带 <c>frozen</c> 样式类。</summary>
 public sealed class BreakText : TextBlock
 {
     public static readonly StyledProperty<TargetBreakView?> GaugeProperty = AvaloniaProperty.Register<BreakText, TargetBreakView?>(nameof(Gauge));
@@ -75,6 +75,7 @@ public sealed class BreakText : TextBlock
         {
             Text = gauge.TextAt(now);
             Classes.Set("broken", gauge.Broken(now));
+            Classes.Set("frozen", gauge.FrozenAt(now));
         }
         Follow(attached && Gauge?.Counting(now) == true);
     }

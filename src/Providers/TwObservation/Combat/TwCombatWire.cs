@@ -14,6 +14,8 @@ internal readonly record struct TwBuffExpire(ulong Owner, ulong Instance);
 internal readonly record struct TwBreakPointUpdate(ulong Entity, float Current);
 /// <summary>破防开始或结束：实体、距结束的秒数（ReplicatedTime，发送时点的剩余秒数，与效果时长同一形态）与是否为延长。</summary>
 internal readonly record struct TwBreakStateUpdate(ulong Entity, float RemainingSeconds, bool Extended);
+/// <summary>免疫标志变化：实体与变化后的全部标志（<see cref="TwImmuneFlags"/>）。</summary>
+internal readonly record struct TwImmuneUpdate(ulong Entity, long Flags);
 /// <summary>NotifyHealCasted 20644：目标、HitFlags 与毛治疗量。</summary>
 internal readonly record struct TwHealCast(ulong Target, ulong HitFlags, long Amount);
 /// <summary>NotifyHealReceived 20645：HitFlags 与毛治疗量，不含来源。</summary>
@@ -36,7 +38,7 @@ internal readonly record struct TwDoorState(ulong Door, byte State);
 internal static class TwCombatWire
 {
     public const int HitPresentationBytes = 35, DamageFloaterBytes = 53, BuffUpdateBytes = 36, BuffExpireBytes = 16;
-    public const int BreakStateBytes = 28, BreakPointBytes = 13, HealCastBytes = 24, HealReceiptBytes = 16, CombatStateBytes = 12;
+    public const int BreakStateBytes = 28, ImmuneBytes = 17, BreakPointBytes = 13, HealCastBytes = 24, HealReceiptBytes = 16, CombatStateBytes = 12;
     /// <summary>SetHealth 的固定部分：实体 8 字节、值长度 4 字节、末尾 skipUIFx 1 字节。</summary>
     public const int HealthFixedBytes = 13;
     public const int HealthMaximumValueBytes = 4096;
@@ -89,13 +91,32 @@ internal static class TwCombatWire
 
     /// <summary>
     /// 破防开始与结束：实体（8）、破防类型（Int32）、剩余秒数（Single）、施加者（8）与四个布尔（技能破防、覆盖、由效果改写动作、延长）。
+    /// 怪物死亡时服务器另发一次清空，其中没有有效的时刻：剩余秒数是否可用由 <see cref="TwBreakRemaining"/> 判断，不按结构错误处理。
     /// </summary>
     public static TwBreakStateUpdate BreakState(ReadOnlySpan<byte> body, byte encoding)
     {
         Plain(body, encoding, BreakStateBytes);
         var entity = U64(body, 0); var remaining = BinaryPrimitives.ReadSingleLittleEndian(body[12..]);
-        Require(entity != 0 && float.IsFinite(remaining) && body[24..].IndexOfAnyExcept((byte)0, (byte)1) < 0);
+        Require(entity != 0 && body[24..].IndexOfAnyExcept((byte)0, (byte)1) < 0);
         return new(entity, remaining, body[27] == 1);
+    }
+
+    /// <summary>破防结束只用到实体：其余字段在清空时是默认值，不核对。</summary>
+    public static ulong BreakEnd(ReadOnlySpan<byte> body, byte encoding)
+    {
+        Require(encoding == 0 && body.Length >= 8);
+        var entity = U64(body, 0);
+        Require(entity != 0);
+        return entity;
+    }
+
+    /// <summary>免疫标志变化：实体（8）、ImmuneFlags（Int64）与破防条是否换色的布尔。</summary>
+    public static TwImmuneUpdate Immune(ReadOnlySpan<byte> body, byte encoding)
+    {
+        Plain(body, encoding, ImmuneBytes);
+        var entity = U64(body, 0);
+        Require(entity != 0 && body[16] <= 1);
+        return new(entity, BinaryPrimitives.ReadInt64LittleEndian(body[8..]));
     }
 
     public static TwHealCast HealCast(ReadOnlySpan<byte> body, byte encoding)

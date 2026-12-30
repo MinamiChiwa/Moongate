@@ -160,6 +160,7 @@ public sealed partial class TwCombatObserver
             case Op.SetBreakPoint when interest.Damage: OnBreakPoint(TwCombatWire.BreakPoint(body, encoding)); break;
             case Op.UpdateBreakPointMax when interest.Damage: OnBreakPointMax(body, encoding); break;
             case Op.BreakOccurred or Op.BreakEnded when interest.Damage: OnBreakState(body, encoding, ended: opcode == Op.BreakEnded); break;
+            case Op.UpdateImmune when interest.Damage: OnImmune(body, encoding); break;
             case Op.BuffAdd when effects: OnBuffUpdate(TwCombatWire.BuffUpdate(body, encoding), CombatEffectChangeKind.Apply); break;
             case Op.BuffRefresh when effects: OnBuffUpdate(TwCombatWire.BuffUpdate(body, encoding), CombatEffectChangeKind.Refresh); break;
             case Op.BuffExpire when effects: OnBuffExpire(TwCombatWire.BuffExpire(body, encoding)); break;
@@ -392,7 +393,7 @@ public sealed partial class TwCombatObserver
         if (!entities.TryGetValue(automaton.EntityId, out var monster)) return;
         UInt64String? maximum = automaton.BreakPointMax is { } value ? new((ulong)value) : null;
         var reason = automaton.BreakPoint is null || automaton.BreakPointMax is null ? "combat.breakGaugeUnknown" : null;
-        var gauge = new CombatBreakGauge(automaton.BreakPoint, maximum, clockUtc, ObservationQuality.Confirmed, Reason: reason);
+        var gauge = new CombatBreakGauge(automaton.BreakPoint, maximum, clockUtc, ObservationQuality.Confirmed, Reason: reason, Immune: automaton.BreakImmune);
         entities[automaton.EntityId] = monster with { BreakGauge = automaton.BreakRemaining is { } seconds
             ? Breaking(gauge, seconds, carried ?? monster.BreakGauge)
             : carried is { BreakEndsMs: { } ends } && ends > inputMs ? gauge with { BreakStartedMs = carried.BreakStartedMs, BreakEndsMs = ends } : gauge };
@@ -413,7 +414,8 @@ public sealed partial class TwCombatObserver
         // 归零即破防结束（或怪物死亡）；破防期间的其他更新沿用已知的结束时刻。
         var running = update.Current > 0 && entity.BreakGauge is { BreakEndsMs: { } ends } && ends > inputMs ? entity.BreakGauge : null;
         entities[update.Entity] = entity with { BreakGauge = new(update.Current, maximum, clockUtc, ObservationQuality.Confirmed,
-            Reason: maximum is null ? "combat.breakMaximumUnknown" : null, BreakStartedMs: running?.BreakStartedMs, BreakEndsMs: running?.BreakEndsMs) };
+            Reason: maximum is null ? "combat.breakMaximumUnknown" : null, BreakStartedMs: running?.BreakStartedMs, BreakEndsMs: running?.BreakEndsMs,
+            Immune: entity.BreakGauge?.Immune) };
         MarkSnapshot();
     }
 
@@ -425,13 +427,27 @@ public sealed partial class TwCombatObserver
     private void OnBreakState(ReadOnlySpan<byte> body, byte encoding, bool ended)
     {
         TwBreakStateUpdate update;
-        try { update = TwCombatWire.BreakState(body, encoding); }
+        try { update = ended ? new(TwCombatWire.BreakEnd(body, encoding), 0, false) : TwCombatWire.BreakState(body, encoding); }
         catch (InvalidDataException) { ProtocolRejections++; return; }
         if (!entities.TryGetValue(update.Entity, out var entity) || entity.Role.KnownValue != CombatEntityRole.Monster) return;
         var gauge = entity.BreakGauge ?? new(null, null, clockUtc, ObservationQuality.Confirmed, Reason: "combat.breakGaugeUnknown");
         if (!ended && (!TwBreakRemaining.Valid(update.RemainingSeconds) || actors.GetValueOrDefault(update.Entity) is { Dead: true })) return;
         entities[update.Entity] = entity with { BreakGauge = ended ? gauge with { BreakStartedMs = null, BreakEndsMs = null }
             : Breaking(gauge, update.RemainingSeconds, gauge, update.Extended) };
+        MarkSnapshot();
+    }
+
+    /// <summary>免疫标志变化：只取是否免疫破防，免疫期间破防值停在原处。正文读不出时同样只计拒绝。</summary>
+    private void OnImmune(ReadOnlySpan<byte> body, byte encoding)
+    {
+        TwImmuneUpdate update;
+        try { update = TwCombatWire.Immune(body, encoding); }
+        catch (InvalidDataException) { ProtocolRejections++; return; }
+        if (!entities.TryGetValue(update.Entity, out var entity) || entity.Role.KnownValue != CombatEntityRole.Monster) return;
+        var immune = TwImmuneFlags.Break(update.Flags);
+        if (entity.BreakGauge?.Immune == immune) return;
+        var gauge = entity.BreakGauge ?? new(null, null, clockUtc, ObservationQuality.Confirmed, Reason: "combat.breakGaugeUnknown");
+        entities[update.Entity] = entity with { BreakGauge = gauge with { Immune = immune } };
         MarkSnapshot();
     }
 
@@ -456,7 +472,7 @@ public sealed partial class TwCombatObserver
         var maximum = new UInt64String((ulong)value);
         entities[id] = entity with { BreakGauge = entity.BreakGauge is { Current: not null } gauge
             ? gauge with { Maximum = maximum, Reason = gauge.Stale ? gauge.Reason : null }
-            : new(null, maximum, clockUtc, ObservationQuality.Confirmed, Reason: "combat.breakGaugeUnknown") };
+            : new(null, maximum, clockUtc, ObservationQuality.Confirmed, Reason: "combat.breakGaugeUnknown", Immune: entity.BreakGauge?.Immune) };
         MarkSnapshot();
     }
 

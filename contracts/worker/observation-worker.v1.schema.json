@@ -1513,6 +1513,7 @@
         "stale": { "type": "boolean" },
         "breakStartedMs": { "type": ["number", "null"], "minimum": 0 },
         "breakEndsMs": { "type": ["number", "null"], "minimum": 0 },
+        "immune": { "type": ["boolean", "null"] },
         "reason": { "type": ["string", "null"], "maxLength": 128, "pattern": "^[^\\u0000-\\u001f]*(?![\\s\\S])" }
       }
     },

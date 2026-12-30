@@ -212,6 +212,46 @@ public sealed class MonsterHealthProtocolTests
         replay.Raw(Op.BreakOccurred, BreakBody(4990, 3f)[..20]);
         Assert.Equal((null, null), Span(4990));
         Assert.Equal(1UL, replay.Observer.ProtocolRejections);
+        // 怪物死亡时的清空消息没有有效时刻（非有限值）：开始当没有，结束照常结束，都不计拒绝。
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, float.NegativeInfinity));
+        Assert.Equal((null, null), Span(4990));
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, 3f));
+        replay.Raw(Op.BreakEnded, BreakBody(4990, float.NaN));
+        Assert.Equal((null, null), Span(4990));
+        Assert.Equal(1UL, replay.Observer.ProtocolRejections);
+        Assert.Empty(replay.Frames.SelectMany(frame => frame.Gaps));
+    }
+
+    [Fact]
+    public void BreakImmunityFollowsTheAppearanceAndItsUpdates()
+    {
+        const long Break = 0x2, SuperArmor = 0x7, Buff = 0x8;
+        static byte[] Immune(ulong id, long flags) => [.. BitConverter.GetBytes(id), .. BitConverter.GetBytes(flags), 0];
+        static byte[] Point(ulong id, float current) => [.. BitConverter.GetBytes(id), .. BitConverter.GetBytes(current), 0];
+        var replay = new Replay();
+        (double?, bool?) Gauge(ulong id = Monster) => replay.Entity(id).BreakGauge is var gauge ? (gauge!.Current, gauge.Immune) : default;
+        // 出现时就免疫破防（全程积累不了的首领）；之后的破防值更新不丢掉这个状态。
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingAutomaton, TwAutomatonAppearanceTests.Prefix(entity: Monster, breakPointMax: 75, immune: SuperArmor), 1));
+        Assert.Equal((0d, true), Gauge());
+        replay.Raw(Op.UpdateImmune, Immune(Monster, Buff));
+        Assert.Equal((0d, (bool?)null), Gauge());
+        replay.Raw(Op.SetBreakPoint, Point(Monster, 40f));
+        // 战斗中途免疫：停在原值，结束后恢复。
+        replay.Raw(Op.UpdateImmune, Immune(Monster, Break | Buff));
+        Assert.Equal((40d, true), Gauge());
+        replay.Raw(Op.SetBreakPoint, Point(Monster, 40f));
+        Assert.Equal((40d, true), Gauge());
+        // 换实体编号以新实体出现时的标志为准。
+        replay.Raw(Op.HandoverAutomaton, [.. BitConverter.GetBytes(Monster), .. TwAutomatonAppearanceTests.Prefix(entity: 4990, breakPoint: 40f, breakPointMax: 75, immune: Break)]);
+        Assert.Equal((40d, true), Gauge(4990));
+        replay.Raw(Op.UpdateImmune, Immune(4990, 0));
+        Assert.Equal((40d, (bool?)null), Gauge(4990));
+        // 未知实体忽略；正文长度不符只计拒绝，不记缺口。
+        replay.Raw(Op.UpdateImmune, Immune(7777, Break));
+        Assert.Equal(0UL, replay.Observer.ProtocolRejections);
+        replay.Raw(Op.UpdateImmune, Immune(4990, Break)[..16]);
+        Assert.Equal((40d, (bool?)null), Gauge(4990));
+        Assert.Equal(1UL, replay.Observer.ProtocolRejections);
         Assert.Empty(replay.Frames.SelectMany(frame => frame.Gaps));
     }
 

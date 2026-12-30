@@ -77,14 +77,14 @@ public static class TwBuildVerification
     /// <summary>
     /// 核对规则版本；规则变化后旧缓存失效（3：协议按名称对应，缓存带换算表；4：加副本房间信号；5：战斗加 NPC 出现；
     /// 6：变长消息按当前客户端生成解码字段表，缓存带字段表；7：换算表加自动体与 NPC 交接；
-    /// 8：换算表加破防开始与结束）。
+    /// 8：换算表加破防开始与结束；9：换算表加免疫标志变化）。
     /// </summary>
-    public const int RulesVersion = 8;
+    public const int RulesVersion = 9;
     public const string ProtocolChanged = "gameBuild.protocolChanged", LayoutChanged = "gameBuild.layoutChanged",
         VerifyFailed = "gameBuild.verifyFailed", IdentityUnavailable = "gameBuild.identityUnavailable";
     private const string Handler = "MM.Client.Framework.Network.GC.IGCPacketHandler";
     private const string Replicated = "Shared.Protocols.Replications.IReplicatedGroups.";
-    private const string ActorBreak = Replicated + "IActorBreakReplicated";
+    private const string ActorBreak = Replicated + "IActorBreakReplicated", Immune = Replicated + "IImmuneReplicated";
     /// <summary>破防开始与结束的参数：破防类型、结束时刻（线上为剩余秒数）、施加者，以及是否技能破防、覆盖、由效果改写动作、延长。</summary>
     private static readonly string[] BreakParameters = ["Shared.GameLogic.ChannelObjects.Actors.ActorStates.BreakStateType",
         "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime", "Shared.ChannelObjects.ChannelObjectId", "bool", "bool", "bool", "bool"];
@@ -148,7 +148,9 @@ public static class TwBuildVerification
         ("CHANNEL_HandoverNPC_NTF", Tw20261110CombatProtocol.HandoverNpc, Handler, "CHANNEL_HandoverNPC_NTF",
             ["Shared.ChannelObjects.ChannelObjectId", "Shared.Protocols.Replications.GroupReplicatedDatas.NPCPublicReplicatedData"]),
         ("REPLICATION_ActorBreak_BreakOccurred_REPL", Tw20261110CombatProtocol.BreakOccurred, ActorBreak, "BreakOccurred", BreakParameters),
-        ("REPLICATION_ActorBreak_BreakEnded_REPL", Tw20261110CombatProtocol.BreakEnded, ActorBreak, "BreakEnded", BreakParameters)
+        ("REPLICATION_ActorBreak_BreakEnded_REPL", Tw20261110CombatProtocol.BreakEnded, ActorBreak, "BreakEnded", BreakParameters),
+        ("REPLICATION_Immune_UpdateImmune_REPL", Tw20261110CombatProtocol.UpdateImmune, Immune, "UpdateImmune",
+            ["Shared.GameLogic.ChannelObjects.Actors.ImmuneFlags", "bool"])
     ];
 
     private static readonly Lazy<JsonDocument> Baseline = new(() => JsonDocument.Parse(
@@ -163,7 +165,7 @@ public static class TwBuildVerification
         .Distinct(StringComparer.Ordinal).ToArray();
     /// <summary>读取客户端事实时需要的接口（收包处理器与各复制组）。</summary>
     public static IReadOnlyCollection<string> Interfaces { get; } = Requirements.SelectMany(value => value.ReplicatedMethods)
-        .Select(value => Replicated + value[..value.IndexOf('.')]).Prepend(Handler).Append(ActorBreak).Distinct(StringComparer.Ordinal).ToArray();
+        .Select(value => Replicated + value[..value.IndexOf('.')]).Prepend(Handler).Append(ActorBreak).Append(Immune).Distinct(StringComparer.Ordinal).ToArray();
 
     /// <summary>按登记基线逐项核对客户端事实；身份核对不过时战斗一并停用。</summary>
     public static TwBuildVerdict Verify(string build, ClientBuildFacts facts)

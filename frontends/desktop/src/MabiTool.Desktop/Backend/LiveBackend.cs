@@ -739,8 +739,8 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         var aim = workspace?.CurrentTarget;
         var next = string.Join('|', resource, workspace?.Revision, summary?.DurationMs, summary?.EncounterDps, summary?.RollingDps,
             aim?.EntityId, aim?.Health?.Current, aim?.Health?.Maximum, aim?.Health?.State, aim?.Health?.Reason, aim?.Health?.Stale, aim?.Dead,
-            aim?.BreakGauge?.Current, aim?.BreakGauge?.Maximum, aim?.BreakGauge?.Stale, aim?.BreakGauge?.BreakStartedMs, aim?.BreakGauge?.BreakEndsMs,
-            aim?.IsBoss, aim?.RedirectedFrom, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
+            aim?.BreakGauge?.Current, aim?.BreakGauge?.Maximum, aim?.BreakGauge?.Stale, aim?.BreakGauge?.BreakStartedMs, aim?.BreakGauge?.BreakEndsMs, aim?.BreakGauge?.Immune,
+            aim?.IsBoss, aim?.RedirectedFrom, aim?.RedirectedFromName?.State, aim?.RedirectedFromName?.Text, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
             page.Revision, target.Effects?.Revision, target.Id, target.Problem, aimEffects.Effects?.Revision, aimEffects.Id, range?.Result.Revision,
             range?.Result.Summary.AttributedDamage, range?.TargetId, rangeProblem, chosen.Key, measurement?.Revision, measurement?.Phase,
             measurement?.Damage, measurement?.CurrentDps, measurement?.Available, measurement?.UnavailableReason,

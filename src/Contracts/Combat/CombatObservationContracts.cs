@@ -20,12 +20,13 @@ public sealed record CombatResolvedName(string Kind, UInt64String SheetId, strin
 /// <summary>
 /// 怪物的破防值：从 0 涨到 Maximum 即破防，破防期间停在上限，结束后归零。BreakStartedMs、BreakEndsMs 为正在进行的破防的开始与结束时点
 /// （观察单调毫秒，与伤害的 monotonicMs 同一时间轴；实时抓包时即本机单调时钟），结束时点由服务器下发的剩余秒数算出；不在破防中或没有读到时为空。
-/// 技能造成的破防在 Current 没有到上限时也会出现，是否破防以这两项为准。
+/// 技能造成的破防在 Current 没有到上限时也会出现，是否破防以这两项为准。Immune 为真时怪物当前免疫破防，破防值停在原处不再累积；其余情况不出现。
 /// </summary>
 public sealed record CombatBreakGauge(double? Current, UInt64String? Maximum, DateTimeOffset ObservedAt,
     OpenEnum<ObservationQuality> Quality, bool Stale = false, string? Reason = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? BreakStartedMs = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? BreakEndsMs = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? BreakEndsMs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Immune = null);
 /// <summary>
 /// 实体 HP。Current、Maximum 为十进制整数字符串；State：read（当前值已读）、unread（当前值未读取）、shared（服务器不下发该实体的血量，
 /// 由同场首领体现）。Reason：combat.healthUnread（缺出现帧或解码信息）、combat.healthUndecryptable（解密失败）、
@@ -65,8 +66,8 @@ public sealed record CombatMainTarget(EntityKey? Target, DateTimeOffset Observed
 /// <summary>
 /// 后端选定的当前攻击目标。Basis：main-target、recent-damage、fallback-main-target、fallback-previous、fallback-boss。
 /// RedirectedFrom 为原目标的实体 ID：原目标的血量由同场首领体现（health.state=shared）时，投影改指该首领。
-/// SelectedAt 为切换到该目标的时刻，ObservedAt 为本次评估的观测时刻。BreakGauge 为该目标的破防值，
-/// 没有读到时为空。
+/// RedirectedFromName 为原目标的名称。SelectedAt 为切换到该目标的时刻，ObservedAt 为本次评估的观测时刻。
+/// BreakGauge 为本机正在攻击的实体的破防值，没有读到时为空：破防值各算各的，改指时仍取原目标的，不取首领的。
 /// </summary>
 public sealed record CombatCurrentTarget(string EntityId, EntityKey Key, string DisplayName, string Basis,
     DateTimeOffset SelectedAt, DateTimeOffset ObservedAt,
@@ -76,7 +77,8 @@ public sealed record CombatCurrentTarget(string EntityId, EntityKey Key, string 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? ResolvedName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RedirectedFrom = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ActorType = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatBreakGauge? BreakGauge = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatBreakGauge? BreakGauge = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CombatResolvedName? RedirectedFromName = null);
 /// <summary>
 /// 单条伤害事件。BreakedHit 为游戏内的“无防备”（命中处于破防状态的目标），BreakOccurred 为“破防”（本击造成破防），
 /// MultiHit 为“多重打擊”，AdditionalHit 为“追加打擊”（HitFlags 0x800）。

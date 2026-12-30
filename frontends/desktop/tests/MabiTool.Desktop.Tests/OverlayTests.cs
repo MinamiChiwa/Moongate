@@ -2063,7 +2063,7 @@ public sealed class OverlayTests
                 (Named<TextBlock>(view, "HealthName").Text, Named<TextBlock>(view, "HealthPercent").Text, Named<TextBlock>(view, "HealthValue").Text));
             Assert.Equal(0.8, gauge.Shown, 6);
             // 破防条紧贴血量槽下方、左右对齐，比血量槽细。
-            Assert.Equal("破防 234 / 300", Named<TextBlock>(view, "BreakValue").Text);
+            Assert.Equal("234 / 300 破防", Named<TextBlock>(view, "BreakValue").Text);
             Assert.Equal(234.5 / 300, breaking.Shown, 6);
             Assert.Equal((gauge.Bounds.X, gauge.Bounds.Width), (breaking.Bounds.X, breaking.Bounds.Width));
             Assert.True(breaking.Bounds.Height < gauge.Bounds.Height && breaking.Bounds.Top - gauge.Bounds.Bottom is >= 0 and <= 4);
@@ -2075,14 +2075,23 @@ public sealed class OverlayTests
             backend.SampleCurrentTarget = backend.SampleCurrentTarget! with
                 { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Current = 300, BreakStartedMs = now - 1000, BreakEndsMs = now + 3000 } };
             backend.RaiseChanged();
-            Assert.Equal(("破防中 3.0s", true, 0.75), (text.Text, text.Classes.Contains("broken"), Math.Round(breaking.Shown, 6)));
+            Assert.Equal(("3.0s 破防中", true, 0.75), (text.Text, text.Classes.Contains("broken"), Math.Round(breaking.Shown, 6)));
             Assert.True(CountdownTicker.Running && !breaking.IsTransitioning);
             now += 2000;
             Tick();
-            Assert.Equal(("破防中 1.0s", 0.25), (text.Text, Math.Round(breaking.Shown, 6)));
+            Assert.Equal(("1.0s 破防中", 0.25), (text.Text, Math.Round(breaking.Shown, 6)));
             backend.SampleCurrentTarget = backend.SampleCurrentTarget with { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Current = 0, BreakStartedMs = null, BreakEndsMs = null } };
             backend.RaiseChanged();
-            Assert.Equal(("破防 0 / 300", false, 0d, false), (text.Text, text.Classes.Contains("broken"), breaking.Shown, CountdownTicker.Running));
+            Assert.Equal(("0 / 300 破防", false, 0d, false), (text.Text, text.Classes.Contains("broken"), breaking.Shown, CountdownTicker.Running));
+
+            // 破防值冻结：条盖斜纹、文字换说明，数字仍从同一位置开始，区块尺寸不变。
+            Assert.Equal((false, false), (breaking.IsFrozen, text.Classes.Contains("frozen")));
+            var before = (text.Bounds.X, text.Bounds.Height, breaking.Bounds);
+            backend.SampleCurrentTarget = backend.SampleCurrentTarget with { BreakGauge = backend.SampleCurrentTarget.BreakGauge! with { Immune = true } };
+            backend.RaiseChanged();
+            LayoutProbe.Settle();
+            Assert.Equal(("0 / 300 破防冻结", true, true), (text.Text, breaking.IsFrozen, text.Classes.Contains("frozen")));
+            Assert.Equal(before, (text.Bounds.X, text.Bounds.Height, breaking.Bounds));
 
             // 后端换了目标：名称、数值与血量槽在同一次刷新里一起换，血量槽直接到新目标的比例（动效开启也不从旧比例过渡）。
             backend.SampleCurrentTarget = SampleBackend.SampleTarget("ce-b", 20, 100, "怪物乙");
@@ -2097,7 +2106,7 @@ public sealed class OverlayTests
             backend.RaiseChanged();
             LayoutProbe.Settle();
             Assert.Equal(0, gauge.Shown);
-            Assert.Equal(["—", "首领", "怪物乙", "未读取", "破防 234 / 300"], VisibleTexts(Named<TargetHealthPanel>(view, "DpsHealth")));
+            Assert.Equal(["—", "首领", "怪物乙", "未读取", "234 / 300 破防"], VisibleTexts(Named<TargetHealthPanel>(view, "DpsHealth")));
 
             // 能力停用：整块只有停用原因。
             backend.CapabilityNotices = id => id == CapabilityIds.MonsterHealth ? "暂不可用：客户端版本不支持" : null;
@@ -2114,7 +2123,7 @@ public sealed class OverlayTests
             Assert.True(Named<ExpandPanel>(view, "DpsHealthExpander").IsExpanded);
             Assert.Equal(("没有攻击目标", "—", "—"),
                 (Named<TextBlock>(view, "HealthName").Text, Named<TextBlock>(view, "HealthPercent").Text, Named<TextBlock>(view, "HealthValue").Text));
-            Assert.Equal("破防 —", Named<TextBlock>(view, "BreakValue").Text);
+            Assert.Equal("— 破防", Named<TextBlock>(view, "BreakValue").Text);
             Assert.Equal((0d, 0d), (gauge.Shown, breaking.Shown));
             Assert.Equal(frame.Size, window.Canvas.BoundsOf("combat.dps")!.Value.Size);
         }

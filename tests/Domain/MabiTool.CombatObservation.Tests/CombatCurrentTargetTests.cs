@@ -179,6 +179,37 @@ public sealed class CombatCurrentTargetTests
     }
 
     [Fact]
+    public void TheBreakGaugeStaysWithTheStruckTargetWhenHealthRedirectsToTheBoss()
+    {
+        static CombatBreakGauge Gauge(double current, double at) => new(current, new(150), At.AddMilliseconds(at), ObservationQuality.Confirmed);
+        CombatEntityObservation Black(CombatBreakGauge? gauge, bool dead = false) => Mob(Locked, 2000, encrypted: true, updated: false, dead: dead) with { BreakGauge = gauge };
+        var white = Mob(BossKey, 1500, boss: true, encrypted: true) with { BreakGauge = Gauge(40, 0) };
+        var driver = new Driver { Entities = All(white, Black(Gauge(90, 0))) };
+        // 打锁血的一只：血量取首领，破防值取它自己的。
+        driver.Hit(1000, Locked, 1000);
+        var target = driver.Target!;
+        Assert.Equal((CombatSession.EntityId(BossKey), CombatSession.EntityId(Locked), 1500UL, 90d),
+            (target.EntityId, target.RedirectedFrom, target.Health!.Current!.Value.Value, target.BreakGauge!.Current));
+        // 破防倒计时同样是它自己的。
+        driver.Entities = All(white, Black(Gauge(150, 1100) with { BreakStartedMs = 1100, BreakEndsMs = 16_100 }));
+        driver.Hit(1100, Locked, 1000);
+        Assert.Equal((150d, 1100d, 16_100d), (driver.Target!.BreakGauge!.Current, driver.Target.BreakGauge.BreakStartedMs, driver.Target.BreakGauge.BreakEndsMs));
+        // 换打首领：不再改指，血量与破防值都是首领的。
+        driver.Main = new(BossKey, At.AddMilliseconds(1200), 1200);
+        driver.Hit(1200, BossKey);
+        Assert.Equal((CombatSession.EntityId(BossKey), (string?)null, 40d), (driver.Target!.EntityId, driver.Target.RedirectedFrom, driver.Target.BreakGauge!.Current));
+        // 锁血的一只没有读到破防值，或已经死亡：为空，不拿首领的顶替。
+        foreach (var black in new[] { Black(null), Black(Gauge(150, 0), dead: true) })
+        {
+            var other = new Driver { Entities = All(white, black with { Dead = false }) };
+            other.Hit(1000, Locked, 1000);
+            other.Entities = All(white, black);
+            other.Step(1100);
+            Assert.Equal((CombatSession.EntityId(Locked), (CombatBreakGauge?)null), (other.Target!.RedirectedFrom, other.Target.BreakGauge));
+        }
+    }
+
+    [Fact]
     public void DuplicateDamageIsDroppedAndChangedContentIsAConflict()
     {
         var session = Session();

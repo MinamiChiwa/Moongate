@@ -234,8 +234,10 @@ public sealed class CombatSession
     private CombatCurrentTarget? CurrentTarget()
     {
         if (selection is not { } chosen || !entities.TryGetValue(chosen.Target, out var entity)) return null;
+        // 双首领共用血量时破防值仍各算各的：改指后血量取首领，破防值取原目标（已死亡的不再给出）。
+        var struck = chosen.RedirectedFrom is { } original ? entities.GetValueOrDefault(original) is { Dead: not true } alive ? alive : null : entity;
         return new(entity.Id, entity.Key, entity.DisplayName, chosen.Basis, SelectedAt(chosen.SelectedMs), lastObserved ?? startedAt, EffectiveHealth(entity), entity.IsBoss, entity.Dead, null,
-            chosen.RedirectedFrom is { } from ? EntityId(from) : null, entity.ActorType, entity.BreakGauge);
+            chosen.RedirectedFrom is { } from ? EntityId(from) : null, entity.ActorType, struck?.BreakGauge);
     }
     /// <summary>观察单调时点换算为观测时刻：以最近一帧的观测时刻与单调时点为基准。</summary>
     private DateTimeOffset SelectedAt(double ms) => (lastObserved ?? startedAt).AddMilliseconds(ms - mono);

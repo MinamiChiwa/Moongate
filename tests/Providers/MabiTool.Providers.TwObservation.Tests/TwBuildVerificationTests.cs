@@ -151,6 +151,21 @@ public sealed class TwBuildVerificationTests
         Assert.Equal((true, true), (changed.Combat.Enabled, changed.ProtocolTranslation.IsEmpty));
     }
 
+    [Fact]
+    public void TheImmunityProtocolIsOptionalAndMatchedByTheReplicatedSignature()
+    {
+        TwBuildVerdict Verify(params string[] signature) => TwBuildVerification.Verify(Build, Facts(baseline =>
+        {
+            baseline["protocols"]!["REPLICATION_Immune_UpdateImmune_REPL"] = 170990;
+            baseline["replicated"]!["IImmuneReplicated.UpdateImmune"] = new JsonArray(signature.Select(value => (JsonNode?)value).ToArray());
+        }));
+        Assert.Contains("Shared.Protocols.Replications.IReplicatedGroups.IImmuneReplicated", TwBuildVerification.Interfaces);
+        var verdict = Verify("Shared.GameLogic.ChannelObjects.Actors.ImmuneFlags", "bool");
+        Assert.Equal((true, Tw20261110CombatProtocol.UpdateImmune), (verdict.Combat.Enabled, verdict.ProtocolTranslation.ToBaseline(170990)));
+        var changed = Verify("Shared.GameLogic.ChannelObjects.Actors.ImmuneFlags");
+        Assert.Equal((true, true), (changed.Combat.Enabled, changed.ProtocolTranslation.IsEmpty));
+    }
+
     /// <summary>
     /// 台服 2026-12-16：角色与自动体出现经过的 ActorDisplayReplicatedData 中间插入 MoveAnimSpeed，频道全局数据末尾增加字段。
     /// 按客户端生成解码字段表后全部能力启用，结论带字段表；所需字段改名则身份停用，其余随之停用。

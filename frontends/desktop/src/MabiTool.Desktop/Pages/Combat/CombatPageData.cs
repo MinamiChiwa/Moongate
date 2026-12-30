@@ -335,8 +335,8 @@ public sealed record TargetDetailView(string Name, string Damage, string Contrib
 /// <summary>血量槽的语气：剩余正常、剩余不超过 30%（警示色）、没有可画的比例（置灰不填充）。</summary>
 public enum HealthTone { Normal, Low, Empty }
 
-/// <summary>一条槽在某一时刻的画面：比例（0–1）、没有可画的比例（只画暗底）、换醒目色。</summary>
-public readonly record struct GaugeFrame(double Fill, bool Empty, bool Alert);
+/// <summary>一条槽在某一时刻的画面：比例（0–1）、没有可画的比例（只画暗底）、换醒目色、整条盖斜纹（破防值冻结）。</summary>
+public readonly record struct GaugeFrame(double Fill, bool Empty, bool Alert, bool Frozen = false);
 
 /// <summary>当前攻击目标的一条槽（血量或破防值）。<see cref="Counting"/> 为真时比例随时间变化，由控件按节拍重画。</summary>
 public interface ITargetGauge
@@ -348,18 +348,25 @@ public interface ITargetGauge
 }
 
 /// <summary>
-/// 当前攻击目标的破防条，画在血量槽下方：平时从 0 涨到上限；破防期间换色，从满格随剩余时间缩短，文字写“破防中 2.4s”。
-/// <see cref="Text"/> 是平时的文字行：“破防 当前值 / 上限”，没有读到时为“破防 —”，条只画暗底。
+/// 当前攻击目标的破防条，画在血量槽下方：平时从 0 涨到上限；破防期间换色，从满格随剩余时间缩短；
+/// 破防值冻结（<see cref="Frozen"/>）期间条停在原处并盖上斜纹。文字数字在前、说明在后：“62 / 150 破防”“2.4s 破防中”“62 / 150 破防冻结”，
+/// 说明的长短变化不会带动数字；<see cref="Value"/> 是平时的数字，没有读到时为“—”，条只画暗底。
 /// 破防的起止（<see cref="StartedMs"/>、<see cref="EndsMs"/>）由服务器下发的剩余秒数从抓包时点算出，与本机单调时钟同一时间轴，和效果倒计时的算法相同；
 /// 没有起止时按破防值是否涨满（<see cref="Full"/>）判断，只写“破防中”。
 /// </summary>
-public sealed record TargetBreakView(string EntityId, string Text, double Fill, bool Empty) : ITargetGauge
+public sealed record TargetBreakView(string EntityId, string Value, double Fill, bool Empty) : ITargetGauge
 {
+    /// <summary>附在说明之后的备注（上限未知）。</summary>
+    public string Note { get; init; } = string.Empty;
+    /// <summary>怪物当前免疫破防，破防值不再累积；破防中时以破防为准。</summary>
+    public bool Frozen { get; init; }
     /// <summary>破防值已涨满，目标活着且数值没有过期。</summary>
     public bool Full { get; init; }
     public double? StartedMs { get; init; }
     public double? EndsMs { get; init; }
     public string Tip { get; init; } = string.Empty;
+    /// <summary>血量由同场首领体现时，这条破防值所属怪物的名称，注在文字之后（放不下时先截断它）；与血量同属一只怪物时为空。</summary>
+    public string Owner { get; init; } = string.Empty;
 
     /// <summary>距破防结束的毫秒数；不在破防中、已到结束时刻，或时点不在本机时钟上（开始晚于此刻 1 秒以上）时为空。</summary>
     public double? Remaining(double nowMs) =>
@@ -369,16 +376,21 @@ public sealed record TargetBreakView(string EntityId, string Text, double Fill, 
 
     public GaugeFrame At(double nowMs) => Remaining(nowMs) is { } left ? new(left / (EndsMs!.Value - StartedMs!.Value), false, true)
         // 时间已到而归零的消息还没到：停在空条，不跳回满格；超过 2 秒仍没有归零，说明时点不可用，按涨满画满格。
-        : Full ? new(EndsMs is { } end && nowMs >= end && nowMs < end + 2000 ? 0 : 1, false, true) : new(Fill, Empty, false);
+        : Full ? new(JustEnded(nowMs) ? 0 : 1, false, true) : new(Fill, Empty, false, Frozen);
+    private bool JustEnded(double nowMs) => Full && EndsMs is { } end && nowMs >= end && nowMs < end + 2000;
 
-    /// <summary>此刻的文字：破防期间为“破防中”与剩余秒数（一位小数，向上取整，走完之前不写成 0.0）。</summary>
-    public string TextAt(double nowMs) => Remaining(nowMs) is { } left
-        ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"破防中 {Math.Ceiling(left / 100) / 10:0.0}s") : Full ? "破防中" : Text;
+    /// <summary>此刻的文字：破防期间为剩余秒数（一位小数，向上取整，走完之前不写成 0.0，归零的消息到达之前停在 0.0）与“破防中”。</summary>
+    public string TextAt(double nowMs) => (Remaining(nowMs) is { } left
+        ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Ceiling(left / 100) / 10:0.0}s 破防中")
+        : JustEnded(nowMs) ? "0.0s 破防中" : Value + (Full ? " 破防中" : Frozen ? Localization.UiText.Pick(" 破防冻结", " 破防凍結") : " 破防") + Note)
+        + (Owner.Length > 0 ? " " + Owner : string.Empty);
+    /// <summary>此刻显示为冻结：不在破防中。</summary>
+    public bool FrozenAt(double nowMs) => Frozen && !Broken(nowMs);
 
-    public string? TextTip => Tip.Length > 0 ? Tip : null;
+    public string? TextTip => Tip.Length > 0 ? Tip : Owner.Length > 0 ? Localization.UiText.Pick($"正在攻击的 {Owner} 的破防值", $"正在攻擊的 {Owner} 的破防值") : null;
 
     /// <summary>没有读到破防值，或没有当前目标。</summary>
-    public static TargetBreakView None(string entityId = "", string tip = "") => new(entityId, "破防 —", 0, true) { Tip = tip };
+    public static TargetBreakView None(string entityId = "", string tip = "") => new(entityId, "—", 0, true) { Tip = tip };
 }
 
 /// <summary>

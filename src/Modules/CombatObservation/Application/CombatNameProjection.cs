@@ -39,7 +39,11 @@ public static partial class CombatNameProjection
             Entities = value.Entities.Select(entity => Project(entity, names)).ToArray(),
             SelfEffects = value.SelfEffects is { } effects ? Project(effects, names) : null,
             CurrentTarget = value.CurrentTarget is { } target
-                ? target with { ResolvedName = labels.TryGetValue(target.EntityId, out var name) ? Resolve(name, names) : null } : null
+                ? target with
+                {
+                    ResolvedName = labels.TryGetValue(target.EntityId, out var name) ? Resolve(name, names) : null,
+                    RedirectedFromName = target.RedirectedFrom is { } from && labels.TryGetValue(from, out var original) ? Resolve(original, names) : null
+                } : null
         };
     }
     public static CombatEncounterPage Project(CombatEncounterPage value, ICombatNameResolver names) =>
