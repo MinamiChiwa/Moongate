@@ -250,6 +250,15 @@ public sealed partial class TwCombatObserver
         nextPurgeMs = Math.Min(nextPurgeMs, inputMs + DepartedRetentionMs);
     }
 
+    /// <summary>交接：原实体离场，本机主目标与“本机命中过”转到新实体（新实体随后由 <see cref="Register"/> 登记）。</summary>
+    private void HandOver(ulong previous, ulong next)
+    {
+        if (!interest.Health || previous == localEntity || next == localEntity) return;
+        OnDisappearing(previous);
+        if (localTargets.Contains(previous)) NoteLocalTarget(next);
+        if (mainTarget?.Target == previous) mainTarget = (next, inputMs, clockUtc);
+    }
+
     /// <summary>移除离场满保留期的实体及其效果实例与自动体状态。</summary>
     private void PurgeDeparted(double nowMs)
     {

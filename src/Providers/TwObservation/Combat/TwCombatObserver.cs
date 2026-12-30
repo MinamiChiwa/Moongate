@@ -112,8 +112,10 @@ public sealed partial class TwCombatObserver
         carriedConfirmed = true; localCarried = false;
     }
     public CombatProtocolUsage Usage => new(entities.Count, unboundCharacters.Count, unboundBytes, queue.Count, recentSkills.Count, activeBuffs.Count);
-    /// <summary>因帧内容无法解析而记为 combat.protocolInvalid 缺口的帧数，供 Worker 诊断计数。</summary>
+    /// <summary>因帧内容无法解析而拒绝的帧数（除交接帧外各记一条 combat.protocolInvalid 缺口），供 Worker 诊断计数。</summary>
     public ulong ProtocolRejections { get; private set; }
+    /// <summary>已处理的自动体与 NPC 交接（怪物换实体 ID）次数，供 Worker 诊断计数。</summary>
+    public ulong EntityHandovers { get; private set; }
     public void Configure(CombatProtocolInterest value)
     {
         interest = value;
@@ -150,6 +152,7 @@ public sealed partial class TwCombatObserver
             case Op.AppearingAutomaton:
             // NPC 出现与自动体出现共用前缀：修練用稻草人等 NPC 由此取得类型与 NPC 表 ID，伤害目标不再是未知实体。
             case Op.AppearingNpc: OnAutomatonAppeared(body, encoding); break;
+            case Op.HandoverAutomaton or Op.HandoverNpc: OnAutomatonHandedOver(body); break;
             case Op.HitPresentation when interest.Damage:
                 OnHitPresentation(TwCombatWire.HitPresentation(body, encoding), offset); break;
             case Op.DamageFloater when interest.Damage:
@@ -351,7 +354,26 @@ public sealed partial class TwCombatObserver
     private void OnAutomatonAppeared(ReadOnlySpan<byte> body, byte encoding)
     {
         TwCombatWire.RequireCompressed(encoding);
-        var automaton = TwAutomatonAppearance.Decode(body, WireSchemas);
+        Register(TwAutomatonAppearance.Decode(body, WireSchemas));
+    }
+
+    /// <summary>
+    /// 自动体交接：服务器给同一只怪物换了实体 ID（四人副本里常见），正文为原实体 ID 加完整的出现正文。新实体按出现帧登记类型、表 ID、首领标志、
+    /// 破防与 HP，原实体按离场处理，本机主目标与“本机命中过”随之转到新实体；之后的伤害与 HP 都按新实体 ID 下发。
+    /// 正文读不出时只计拒绝、不记缺口：交接不含伤害，不影响统计完整性。
+    /// </summary>
+    private void OnAutomatonHandedOver(ReadOnlySpan<byte> body)
+    {
+        ulong previous; TwAutomatonIdentity automaton;
+        try { previous = TwCombatWire.HandoverSource(body); automaton = TwAutomatonAppearance.Decode(body[8..], WireSchemas); }
+        catch (InvalidDataException) { ProtocolRejections++; return; }
+        EntityHandovers++;
+        if (previous != automaton.EntityId) HandOver(previous, automaton.EntityId);
+        Register(automaton);
+    }
+
+    private void Register(TwAutomatonIdentity automaton)
+    {
         memo.Remove(automaton.EntityId);
         if (!automaton.IsMonster && automaton.OwnerPlayerId is not (0 or ulong.MaxValue) && automaton.OwnerPlayerId != automaton.EntityId)
             owners[automaton.EntityId] = automaton.OwnerPlayerId;

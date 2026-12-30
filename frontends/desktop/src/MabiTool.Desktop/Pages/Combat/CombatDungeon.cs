@@ -25,18 +25,18 @@ public sealed record DungeonClock(bool Live, double? UntilMonotonicMs, DateTimeO
 }
 
 /// <summary>
-/// 副本里的一个房间（契约 CombatDungeonRoom）：序号（小于 1 为未知）、是否有战斗（假为过道）、状态、中途接入与跨实例标注、
+/// 副本里的一个房间（契约 CombatDungeonRoom）：战斗房间的序号（只数战斗房间，小于 1 为未知；过道没有序号）、是否有战斗（假为过道）、状态、中途接入与跨实例标注、
 /// 清场用时与房间用时（毫秒，抓包单调时钟）与开始时点。<see cref="Open"/> 为真表示一局进行中、房间还没结束，用时随时间增长。
 /// </summary>
 public sealed record DungeonRoomView(int Ordinal, bool Combat, DungeonRoomState State, bool Partial, bool Transferred,
     double? ClearMs, double? DurationMs, double StartedMonotonicMs, DateTimeOffset StartedAt, bool Open)
 {
     public string Number => Ordinal > 0 ? Ordinal.ToString(CultureInfo.InvariantCulture) : "?";
-    public string Label => UiText.Pick($"房间 {Number}", $"房間 {Number}");
+    public string Label => Combat ? UiText.Pick($"房间 {Number}", $"房間 {Number}") : UiText.Pick("过道", "過道");
 }
 
 /// <summary>
-/// 房间表的一行（DPS检测页“副本房间”卡片与明细窗口“房间耗时”表）：房间（序号，过道另注）、房间用时、清场用时、状态与悬停说明。
+/// 房间表的一行（DPS检测页“副本房间”卡片与明细窗口“房间耗时”表）：房间（战斗房间的序号，过道写“过道”）、房间用时、清场用时、状态与悬停说明。
 /// <see cref="Current"/> 为进行中的房间，<see cref="Corridor"/> 为没有战斗的过道（或折叠后的一组过道）。
 /// </summary>
 public sealed record DungeonRow(string Room, string Duration, string Clear, string State, string Tip, bool Current, bool Corridor);
@@ -76,21 +76,21 @@ public sealed record DungeonView(string RunId, string Title, string TitleTip, st
     public double? Duration(DungeonRoomView room, DateTimeOffset now) =>
         room.DurationMs ?? (room.Open ? Clock.Since(room.StartedMonotonicMs, room.StartedAt, now) : null);
 
-    /// <summary>标题旁的一句：副本总耗时、入口段用时与房间数（含过道数），例如“总耗时 2:54 · 入口 0:14 · 6 个房间（过道 3 个）”。</summary>
+    /// <summary>标题旁的一句：副本总耗时、入口段用时、战斗房间数与过道数，例如“总耗时 2:54 · 入口 0:14 · 3 个房间 · 过道 3 个”。</summary>
     public string Summary(DateTimeOffset now)
     {
         var total = UiText.Pick($"总耗时 {TotalDurationText(now)}", $"總耗時 {TotalDurationText(now)}");
         var entrance = UiText.Pick($"入口 {Time(Entrance(now))}", $"入口 {Time(Entrance(now))}");
         var corridors = Rooms.Count(room => !room.Combat);
         var rooms = Rooms.Count == 0 ? UiText.Pick("还没有进入房间", "還沒有進入房間")
-            : corridors > 0 ? UiText.Pick($"{Rooms.Count} 个房间（过道 {corridors} 个）", $"{Rooms.Count} 個房間（過道 {corridors} 個）")
+            : corridors > 0 ? UiText.Pick($"{Rooms.Count - corridors} 个房间 · 过道 {corridors} 个", $"{Rooms.Count - corridors} 個房間 · 過道 {corridors} 個")
             : UiText.Pick($"{Rooms.Count} 个房间", $"{Rooms.Count} 個房間");
         return $"{total} · {entrance} · {rooms}";
     }
 
     /// <summary>
     /// 房间表的行，按房间顺序。<paramref name="foldCorridors"/> 为真时相邻的两个以上过道合成一行“过道 N 个”（用时为合计），
-    /// 单个过道仍单独一行并注明“过道”。
+    /// 单个过道仍单独一行写“过道”。
     /// </summary>
     public IReadOnlyList<DungeonRow> Rows(DateTimeOffset now, bool foldCorridors)
     {
@@ -106,11 +106,11 @@ public sealed record DungeonView(string RunId, string Title, string TitleTip, st
         return rows;
     }
 
-    /// <summary>浮窗的大字一行：当前房间（过道另注）或入口段，与已用时间；不在副本或没有进行中的房间时为空。</summary>
+    /// <summary>浮窗的大字一行：当前房间、“过道”或入口段，与已用时间；不在副本或没有进行中的房间时为空。</summary>
     public DungeonLine? CurrentLine(DateTimeOffset now)
     {
         if (Current is { } room)
-            return new(room.Combat ? room.Label : UiText.Pick($"{room.Label} · 过道", $"{room.Label} · 過道"), Time(Duration(room, now)));
+            return new(room.Label, Time(Duration(room, now)));
         return EntranceOpen ? new(UiText.Pick("入口", "入口"), Time(Entrance(now))) : null;
     }
 
@@ -131,21 +131,20 @@ public sealed record DungeonView(string RunId, string Title, string TitleTip, st
             : room.ClearMs is { } ms ? CombatMapper.Clock(ms)
             : room.Open && room.State == DungeonRoomState.InProgress ? "—"
             : Unknown;
-        return new(room.Combat ? room.Number : UiText.Pick($"{room.Number} · 过道", $"{room.Number} · 過道"), Time(Duration(room, now)), clear,
+        return new(room.Combat ? room.Number : room.Label, Time(Duration(room, now)), clear,
             StateText(room.State, room.Partial, room.Transferred), Tip(room), room.Open, !room.Combat);
     }
 
     // 相邻的过道合成一行：用时为合计（任一未知时为未知），有进行中的过道时状态为进行中。
     private DungeonRow CorridorGroup(IReadOnlyList<DungeonRoomView> group, DateTimeOffset now)
     {
-        var range = $"{group[0].Number}–{group[^1].Number}";
         var times = group.Select(room => Duration(room, now)).ToList();
         var total = times.All(time => time is not null) ? CombatMapper.Clock(times.Sum(time => time!.Value)) : Unknown;
         var state = group.Any(room => room.Open) ? DungeonRoomState.InProgress
             : group.Any(room => room.State == DungeonRoomState.Incomplete) ? DungeonRoomState.Incomplete : DungeonRoomState.Passed;
-        var tip = UiText.Pick($"没有战斗的过道 {group.Count} 个（房间 {range}），用时为合计；按“展开过道”逐个查看",
-            $"沒有戰鬥的過道 {group.Count} 個（房間 {range}），用時為合計；按「展開過道」逐個查看");
-        return new(UiText.Pick($"{range} · 过道 {group.Count} 个", $"{range} · 過道 {group.Count} 個"), total, UiText.Pick("不适用", "不適用"),
+        var tip = UiText.Pick($"没有战斗的过道 {group.Count} 个，不计入房间数，用时为合计；按“展开过道”逐个查看",
+            $"沒有戰鬥的過道 {group.Count} 個，不計入房間數，用時為合計；按「展開過道」逐個查看");
+        return new(UiText.Pick($"过道 {group.Count} 个", $"過道 {group.Count} 個"), total, UiText.Pick("不适用", "不適用"),
             StateText(state, group.Any(room => room.Partial), group.Any(room => room.Transferred)), tip, group.Any(room => room.Open), true);
     }
 
@@ -170,8 +169,8 @@ public sealed record DungeonView(string RunId, string Title, string TitleTip, st
 
     private static string Tip(DungeonRoomView room)
     {
-        var lines = new List<string> { room.Combat ? room.Label : UiText.Pick($"{room.Label}：没有战斗的过道", $"{room.Label}：沒有戰鬥的過道") };
-        if (room.Ordinal < 1) lines.Add(UiText.Pick("序号未知：抓包从副本中途开始", "序號未知：抓包從副本中途開始"));
+        var lines = new List<string> { room.Combat ? room.Label : UiText.Pick("没有战斗的过道，不计入房间数", "沒有戰鬥的過道，不計入房間數") };
+        if (room.Combat && room.Ordinal < 1) lines.Add(UiText.Pick("序号未知：抓包从副本中途开始", "序號未知：抓包從副本中途開始"));
         if (room.Partial) lines.Add(UiText.Pick("开始时刻不是由开门得到（中途接入），用时可能偏短", "開始時刻不是由開門得到（中途接入），用時可能偏短"));
         if (room.Transferred) lines.Add(UiText.Pick("房间进行中换过副本实例（偶遇等转移），序号与开始时刻延续", "房間進行中換過副本實例（偶遇等轉移），序號與開始時刻延續"));
         if (room.State == DungeonRoomState.Incomplete)

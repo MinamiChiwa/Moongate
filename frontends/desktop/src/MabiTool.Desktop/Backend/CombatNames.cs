@@ -50,6 +50,8 @@ public static class CombatNames
         if (resolved is { } value)
         {
             if (value.State == Resolved && !string.IsNullOrWhiteSpace(value.Text)) return new(value.Text, value.Text);
+            // 没有技能编号的持续伤害（灼烧等）：游戏没有给出技能，不是名称缺失，提示里说明原因。
+            if (value.State == Generic && IsDamageOverTime(value.Kind)) return new(GenericName(value.Kind), ReasonText(value.Reason) ?? GenericName(value.Kind));
             // 通用名称是一类实体的固定文案，不是缺失；同类可能有多个，同样带编号区分。
             if (value.State == Generic) return new(Numbered(GenericName(value.Kind), number), GenericName(value.Kind));
             var label = value.Reason == LoadingReason ? Loading : Unknown(kind);
@@ -62,10 +64,18 @@ public static class CombatNames
         return new(Numbered(unknown, number ?? Readable(raw)), Tip(unknown, raw, null));
     }
 
-    /// <summary>没有名称表的实体种类的固定文案；目前只有 AI 同伴，其他种类按未知目标显示。</summary>
+    private const string DamageOverTime = "damage-over-time";
+    /// <summary>没有技能编号的持续伤害：后端给出的种类为 damage-over-time，或带元素的 damage-over-time:fire。</summary>
+    public static bool IsDamageOverTime(string? kind) =>
+        kind is not null && (kind == DamageOverTime || kind.StartsWith(DamageOverTime + ":", StringComparison.Ordinal));
+
+    /// <summary>没有名称表的种类的固定文案：AI 同伴、没有技能编号的持续伤害（带元素）；其他种类按未知目标显示。</summary>
     public static string GenericName(string? kind) => kind switch
     {
         "ai-companion" => Pick("AI 同伴", "AI 同伴"),
+        DamageOverTime => Pick("持续伤害", "持續傷害"),
+        { } value when IsDamageOverTime(value) =>
+            $"{GenericName(DamageOverTime)}（{CombatMapper.ElementName(value[(DamageOverTime.Length + 1)..])}）",
         _ => UnknownTarget
     };
 
@@ -81,6 +91,7 @@ public static class CombatNames
         null or "" => null,
         "combat.nameNotFound" => Pick("客户端名称表里没有这一项", "用戶端名稱表裡沒有這一項"),
         "combat.skillUnmatched" => Pick("这笔伤害没有对应到技能", "這筆傷害沒有對應到技能"),
+        "combat.damageOverTime" => Pick("灼烧等持续伤害，游戏没有给出来自哪个技能", "灼燒等持續傷害，遊戲沒有給出來自哪個技能"),
         LoadingReason => Pick("正在读取客户端名称表", "正在讀取用戶端名稱表"),
         "combat.nameCatalogUnavailable" => Pick("无法读取客户端名称表", "無法讀取用戶端名稱表"),
         "combat.nameLayoutUnsupported" => Pick("客户端名称表结构与已核对的不符", "用戶端名稱表結構與已核對的不符"),

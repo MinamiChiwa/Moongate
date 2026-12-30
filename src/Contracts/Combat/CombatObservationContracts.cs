@@ -11,6 +11,8 @@ public enum CombatEffectChangeKind { Apply, Refresh, StackChanged, Remove }
 
 /// <summary>
 /// 怪物、技能或效果的游戏原文名称。Kind 为 monster、skill、effect；SheetId 为客户端表的原始 ID（十进制）。
+/// 没有客户端表可查的一类对象 State 为 generic、Text 为空，由前端给出固定文案：ai-companion（AI 同伴）、damage-over-time 与
+/// damage-over-time:元素（没有技能编号的持续伤害，元素为 bleed、dark、fire、holy、ice、lightning、poison、soul）。
 /// State：resolved 时 Text 为当前客户端表的显示名称；unknown 为表中没有该 ID 或名称为空；unavailable 为名称表未读取或读取失败，
 /// Reason 说明原因（例如 combat.nameNotFound、combat.nameCatalogLoading、combat.nameCatalogUnavailable）。Text 为空时不得以 ID 代替名称显示。
 /// </summary>
@@ -187,12 +189,13 @@ public sealed record CombatDamageTotals(DamageAmountString ActualHp, DamageAmoun
 public sealed record CombatDamageClassificationCounts(UInt64String Direct, UInt64String Indirect,
     UInt64String DamageOverTime, UInt64String Unknown);
 /// <summary>
-/// 技能或目标分组统计。Name 保留分组的原始标识（技能为技能 ID，目标为观测显示名）；ResolvedName 为技能或怪物目标的游戏原文名称，
+/// 技能或目标分组统计。Key 为技能 ID 或目标 ID，没有技能编号的持续伤害为 damage-over-time 或 damage-over-time:元素。
+/// Name 保留分组的原始标识（技能为技能 ID，目标为观测显示名）；ResolvedName 为技能或怪物目标的游戏原文名称，
 /// 玩家与 other-* 分组为空。breakedHitCount 为“无防备”次数，breakOccurredCount 为“破防”次数；两者与首击、普通攻击、多段及元素次数
 /// 统计全部已归属伤害（直接、间接、持续），分母为 eventCount；AdditionalHitCount（“追加打擊”）同此口径，旧历史为空。FirstDamageAt／LastDamageAt 为本组第一次与最近一次计入伤害的观测时刻
 /// （目标分组即该目标在本段或范围内首次出现与最近受击的时刻），旧历史为空。
-/// IsBoss 与 HealthMaximum 只出现在目标分组：IsBoss 为该目标受击时带首领标志，HealthMaximum 为受击时观测到的最大 HP 中的最大值（未读取时为空）；
-/// 本人对首领的输出贡献 = AttributedDamage ÷ HealthMaximum。旧历史与非首领目标没有这两项。
+/// IsBoss 与 HealthMaximum 只出现在目标分组：IsBoss 为该目标受击时带首领标志，HealthMaximum 为受击时观测到的最大 HP 中的最大值（未读取、
+/// 或血量由同场首领体现时为空）；本人对目标的输出贡献 = AttributedDamage ÷ HealthMaximum。旧历史没有这两项，或只有首领带 HealthMaximum。
 /// </summary>
 public sealed record CombatDamageGroup(string Key, string Name, CombatDamageTotals Amounts,
     DamageAmountString AttributedDamage, UInt64String EventCount, UInt64String? HitCount, UInt64String? CriticalCount,
@@ -415,8 +418,9 @@ public sealed record CombatDisplayLatencyReport(int Samples, int TotalSamples, d
 public sealed record CombatDisplayLatencyReceipt(bool Recorded);
 
 /// <summary>
-/// 按“时间范围 × 目标”重新统计的查询。Scope 为 <c>encounter</c>（一个战斗记录，含定时测量与保存的记录）或
-/// <c>observation</c>（一次观察里当前整场的全部自动分段）。FromMs/ToMs 相对记录开始，省略为整段；TargetId 为目标实体 ID。
+/// 按“时间范围 × 目标”重新统计的查询。Scope 为 <c>encounter</c>（一个战斗记录，含定时测量与保存的记录）、
+/// <c>observation</c>（一次观察里当前整场的全部自动分段）或 <c>dungeon</c>（EncounterId 所在的一局副本：同一次观察里属于这一局的全部已结束自动分段）。
+/// FromMs/ToMs 相对记录开始，省略为整段，只用于 encounter；TargetId 为目标实体 ID。
 /// </summary>
 public sealed record CombatRangeQuery(string Scope, string? EncounterId = null, string? ObservationId = null,
     double? FromMs = null, double? ToMs = null, string? TargetId = null);

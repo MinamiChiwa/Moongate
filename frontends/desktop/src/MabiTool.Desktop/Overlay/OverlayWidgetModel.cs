@@ -242,7 +242,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     public string DungeonTitle => InDungeon ? DungeonRun!.Title : UiText.Pick("副本房间", "副本房間");
     public string DungeonTitleTip => InDungeon ? DungeonRun!.TitleTip : string.Empty;
     private DungeonLine? DungeonCurrent => InDungeon ? DungeonRun!.CurrentLine(DateTimeOffset.Now) : null;
-    /// <summary>当前房间（过道另注）或“入口”，在标题行右侧。</summary>
+    /// <summary>当前房间（只数战斗房间）、“过道”或“入口”，在标题行右侧。</summary>
     public string DungeonCurrentLabel => DungeonCurrent?.Label ?? string.Empty;
     public string DungeonCurrentTime => DungeonCurrent?.Value ?? "—";
     private DungeonLine? DungeonPrevious => InDungeon ? DungeonRun!.PreviousLine(DateTimeOffset.Now) : null;
@@ -296,6 +296,15 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     public string NowPlayingNote => NowPlaying is { } row ? $"{row.Note}，{row.Length}" : Music.QueueSummary;
     public QueueRow? Upcoming => Music.Queue.SkipWhile(row => !row.Current).Skip(1).FirstOrDefault();
     public string UpcomingTitle => Upcoming?.Title ?? UiText.Pick("没有下一首", "沒有下一首");
+    /// <summary>DPS 元件的标题：写明大字是哪个统计范围的 DPS。</summary>
+    public string DpsTitle => Combat.Scope switch
+    {
+        null => "DPS",
+        { Kind: CombatScopeKind.Segment } => UiText.Pick("分段 DPS", "分段 DPS"),
+        { Kind: CombatScopeKind.Measurement } => UiText.Pick("计时 DPS", "計時 DPS"),
+        { TitleTip.Length: > 0 } => UiText.Pick("上一场 DPS", "上一場 DPS"),
+        _ => UiText.Pick("整场 DPS", "整場 DPS")
+    };
     public string PrimaryDps => CombatNumberFormat.Format(Combat.Kpis.FirstOrDefault(tile => tile.Primary)?.Value ?? "—");
 
     /// <summary>

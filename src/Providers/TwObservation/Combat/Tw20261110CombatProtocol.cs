@@ -54,6 +54,12 @@ public static class Tw20261110CombatProtocol
     public const int PersonalData = 20590, AppearingCharacter = 20054, AppearingAutomaton = 20051;
     /// <summary>NPC 出现（CHANNEL_AppearingNPC_NTF）：正文 NPCPublicReplicatedData 是自动体出现正文（AutomatonPublicReplicatedData）加 NPC 外观，按同一前缀读取。</summary>
     public const int AppearingNpc = 20061;
+    /// <summary>
+    /// 自动体与 NPC 交接（CHANNEL_HandoverAutomaton_NTF、CHANNEL_HandoverNPC_NTF）：同一只怪物换成新的实体 ID，正文为原实体 ID（8 字节）加完整的出现正文。
+    /// 这两项在 tw-20261110 的编号没有登记，此处是协议枚举范围以外的内部编号，不会出现在线上：未登记构建按名称把当前编号换算到这里
+    /// （见 <see cref="TwBuildVerification"/>），已登记构建不解析。
+    /// </summary>
+    public const int HandoverAutomaton = 2_000_000_001, HandoverNpc = 2_000_000_002;
     public const int HitPresentation = 20526, DamageFloater = 21196;
     public const int BuffAdd = 170069, BuffExpire = 170070, BuffRefresh = 170071;
     public const int SetBreakPoint = 170204, UpdateBreakPointMax = 170117;
@@ -72,9 +78,9 @@ public static class Tw20261110CombatProtocol
     /// <summary>v4：v3 加实体血量（SetHealth2–6、UpdateHealthMax 与密钥广播）、死亡、离场与本机主目标。</summary>
     public static IReadOnlySet<int> ProtocolsV4 { get; } = ProtocolsV3.Concat([SetHealth2, SetHealth2 + 1, SetHealth2 + 2, SetHealth2 + 3, SetHealth6,
         UpdateHealthMax, BroadcastKey, SetDead, Disappearing, SetMainTarget]).ToFrozenSet();
-    /// <summary>v5：v4 加副本信号五项；2026-12-01 起另含 NPC 出现（只补实体身份，帧结构不变）。</summary>
+    /// <summary>v5：v4 加副本信号五项；2026-12-01 起另含 NPC 出现、2026-12-30 起另含自动体与 NPC 交接（只补实体身份，帧结构不变）。</summary>
     public static IReadOnlySet<int> ProtocolsV5 { get; } = ProtocolsV4.Concat([AppearingDoor, SetDoorState, SetCurrentDungeon, SetDungeonState, EnteringChannel,
-        AppearingNpc]).ToFrozenSet();
+        AppearingNpc, HandoverAutomaton, HandoverNpc]).ToFrozenSet();
     public static GameStreamProfile StreamProfile { get; } = new(Known(), ProtocolsV5);
     private static IReadOnlySet<int> Known()
     {

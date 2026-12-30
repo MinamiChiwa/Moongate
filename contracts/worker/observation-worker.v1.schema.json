@@ -1033,6 +1033,7 @@
           }
         },
         "frames": {
+          "description": "分帧与解析计数。可选的 entityHandovers 为战斗解析处理的自动体与 NPC 交接（怪物换实体 ID）次数（旧 Worker 不报）。",
           "type": "object",
           "additionalProperties": false,
           "required": ["total", "dispatched", "decompressFailures", "rejected", "types", "otherFrames"],
@@ -1052,7 +1053,8 @@
               "propertyNames": { "pattern": "^(?:0|[1-9][0-9]{0,9})(?![\\s\\S])" },
               "additionalProperties": { "$ref": "#/$defs/uint64" }
             },
-            "otherFrames": { "$ref": "#/$defs/uint64" }
+            "otherFrames": { "$ref": "#/$defs/uint64" },
+            "entityHandovers": { "$ref": "#/$defs/uint64" }
           }
         },
         "devices": {

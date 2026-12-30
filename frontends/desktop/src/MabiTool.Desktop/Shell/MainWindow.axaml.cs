@@ -48,6 +48,8 @@ public sealed partial class MainWindow : Window
         // 最小化、隐藏或关闭时告诉外壳，后台不再为当前页面拉数据；还原后补读。
         void ReportShown() => (DataContext as ShellViewModel)?.SetWindowShown(IsVisible && WindowState != WindowState.Minimized);
         Opened += (_, _) => ReportShown();
+        Activated += (_, _) => (DataContext as ShellViewModel)?.SetWindowActive(true);
+        Deactivated += (_, _) => (DataContext as ShellViewModel)?.SetWindowActive(false);
         PropertyChanged += (_, e) =>
         {
             if (e.Property == IsVisibleProperty || e.Property == WindowStateProperty) ReportShown();

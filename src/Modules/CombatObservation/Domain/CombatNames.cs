@@ -18,6 +18,27 @@ public static class CombatNames
     public const string Resolved = "resolved", Unknown = "unknown", Unavailable = "unavailable";
     /// <summary>没有客户端表的实体（AI 同伴）：前端显示固定的本地化文案。</summary>
     public const string Generic = "generic", GenericReason = "combat.nameGeneric";
+    /// <summary>
+    /// 没有技能编号的持续伤害（灼烧等，客户端下发的技能编号就是 0）：名称种类与技能分组键都是 damage-over-time，只有一种元素时为 damage-over-time:元素
+    /// （例如 damage-over-time:fire）；状态为 generic，前端显示“持续伤害（元素）”。
+    /// </summary>
+    public const string DamageOverTime = "damage-over-time", DamageOverTimeReason = "combat.damageOverTime";
+    private const string ElementPrefix = DamageOverTime + ":";
+    public static bool IsDamageOverTime(string kind) => kind == DamageOverTime || kind.StartsWith(ElementPrefix, StringComparison.Ordinal);
+    /// <summary>技能编号为 0 的持续伤害给出种类；有技能编号或不是持续伤害时为空。</summary>
+    public static string? DamageOverTimeKind(CombatDamageEvent value) =>
+        value.SkillId.Value != 0 || value.Classification?.KnownValue != CombatDamageClassification.DamageOverTime ? null
+            : value.Elements is [{ IsKnown: true } only] ? ElementPrefix + only.RawValue : DamageOverTime;
+    /// <summary>旧记录里技能编号 0 的分组整组都是持续伤害时给出种类；还含其他伤害或没有分类计数时为空。</summary>
+    public static string? DamageOverTimeKind(CombatDamageGroup value)
+    {
+        var total = value.EventCount.Value;
+        if (total == 0 || value.ClassificationCounts?.DamageOverTime.Value != total) return null;
+        if (value.ElementCounts is not { } counts) return DamageOverTime;
+        (string Name, ulong Count)[] present = [("bleed", counts.Bleed.Value), ("dark", counts.Dark.Value), ("fire", counts.Fire.Value), ("holy", counts.Holy.Value),
+            ("ice", counts.Ice.Value), ("lightning", counts.Lightning.Value), ("poison", counts.Poison.Value), ("soul", counts.Soul.Value)];
+        return present.Where(item => item.Count > 0).ToArray() is [var only] && only.Count == total ? ElementPrefix + only.Name : DamageOverTime;
+    }
     /// <summary>领域内的占位原因：分组已知是哪个表的哪一行，名称等待读取侧解析。</summary>
     public const string PendingReason = "combat.nameCatalogPending";
 

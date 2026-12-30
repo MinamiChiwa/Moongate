@@ -127,11 +127,18 @@ public sealed partial class LiveBackend
 
     /// <summary>
     /// 界面报告某一处显示或隐藏（成对调用，按次数计）：<c>main</c> 主窗口、<c>mini</c> 迷你窗、<c>overlay</c> 任一浮窗元件、
-    /// <c>overlay.combat</c> 战斗浮窗元件；页面与元件按所需数据报告 <c>music</c>（乐谱库、清单、队列与乐器）、<c>color</c>（染色方案与引擎）、
+    /// <c>overlay.combat</c> 战斗浮窗元件；<c>main.active</c> 主窗口是当前窗口（只决定测量结果停留到何时，不引起读取）；页面与元件按所需数据报告 <c>music</c>（乐谱库、清单、队列与乐器）、<c>color</c>（染色方案与引擎）、
     /// <c>settings</c>（快捷键清单与设置）、<c>inventory</c>（背包快照与透视表）。变为可见时立即补读对应数据。
     /// </summary>
     public void SetSurfaceVisible(string surface, bool visible)
     {
+        if (surface == "main.active")
+        {
+            lock (gate) surfaces[surface] = Math.Max(0, surfaces.GetValueOrDefault(surface) + (visible ? 1 : -1));
+            // 切到别的窗口：等着返回实时范围的测量结果可以换掉了。
+            if (!visible) SignalCombat();
+            return;
+        }
         bool appeared;
         lock (gate)
         {
@@ -212,6 +219,7 @@ public sealed partial class LiveBackend
             if ((due & Due.Combat) != 0) At(CombatReadyAt(now));
             At(lastSnapshotRead + Span(SnapshotInterval));
             if (followUpAt != 0) At(followUpAt);
+            if (LiveReturnAt() is { } back) At(back);
             var wait = next - now;
             return wait <= 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(Math.Min(wait, Span(TimeSpan.FromSeconds(5))) / (double)Stopwatch.Frequency);
         }
@@ -324,9 +332,15 @@ public sealed partial class LiveBackend
     {
         lock (gate)
         {
-            if (measurementState is { } shown && shown.Revision.Value > value.Revision.Value && shown.MeasurementId == value.MeasurementId) return;
+            if (measurementState is { } shown && shown.Revision.Value > value.Revision.Value) return;
             var next = FollowMeasurement(selection.Scope, seenMeasurementRun, seenMeasurementResult, value);
             if (next.Scope != selection.Scope) selection.Follow(selection.Version, next.Scope);
+            // 测量结束后不一直停在这次测量上：出了结果停留一会儿再回到原来的范围，取消的立即回去。
+            switch (ReturnAfterMeasurement(selection.Scope, selection.Followed, seenMeasurementRun, seenMeasurementResult, value))
+            {
+                case MeasurementReturn.Later: liveReturn = (at + Span(MeasurementHold), selection.Version); break;
+                case MeasurementReturn.Now: liveReturn = null; selection.ReturnToLive(selection.Version); break;
+            }
             (seenMeasurementRun, seenMeasurementResult) = (next.SeenRun, next.SeenResult);
             measurementState = value;
             measurementAt = at;

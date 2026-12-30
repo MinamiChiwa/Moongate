@@ -149,7 +149,7 @@ public sealed class CombatMapperTests
         Assert.True(missing.Missing); Assert.Empty(missing.Rows);
     }
 
-    // 副本房间：房间用时与清场用时取后端，进行中的房间从进入时刻计时；相邻过道折叠成一行、展开后逐个列出；
+    // 副本房间：房间用时与清场用时取后端，进行中的房间从进入时刻计时；只给战斗房间编号，过道不占编号也不计入房间数；相邻过道折叠成一行、展开后逐个列出；
     // 浮窗的上一房间与已结束房间不算过道；不在副本、未连接、记录不在副本时写明原因，不显示 0。
     [AvaloniaFact]
     public void DungeonRoomsFoldCorridorsAndTimeTheOpenRoomFromItsEntry()
@@ -171,17 +171,23 @@ public sealed class CombatMapperTests
         // 进入第 4 个房间 83 秒后。
         var now = Now.AddMilliseconds(91_000 + 83_000);
         var rows = view.Rows(now, foldCorridors: true);
-        Assert.Equal(["1", "2–3 · 过道 2 个", "4"], rows.Select(row => row.Room));
+        Assert.Equal(["1", "过道 2 个", "2"], rows.Select(row => row.Room));
         Assert.Equal(["1:01", "0:16", "1:23"], rows.Select(row => row.Duration));
         Assert.Equal(["0:52", "不适用", "—"], rows.Select(row => row.Clear));
         Assert.Equal(["已通过 · 中途接入", "已通过 · 跨实例", "进行中"], rows.Select(row => row.State));
         Assert.Equal([false, false, true], rows.Select(row => row.Current));
-        Assert.Equal(["1", "2 · 过道", "3 · 过道", "4"], view.Rows(now, foldCorridors: false).Select(row => row.Room));
+        Assert.Equal(["1", "过道", "过道", "2"], view.Rows(now, foldCorridors: false).Select(row => row.Room));
         Assert.Equal("2:54", view.TotalDurationText(now));
-        Assert.Equal("总耗时 2:54 · 入口 0:14 · 4 个房间（过道 2 个）", view.Summary(now));
-        Assert.Equal(new DungeonLine("房间 4", "1:23"), view.CurrentLine(now));
+        Assert.Equal("总耗时 2:54 · 入口 0:14 · 2 个房间 · 过道 2 个", view.Summary(now));
+        Assert.Equal(new DungeonLine("房间 2", "1:23"), view.CurrentLine(now));
         Assert.Equal(new DungeonLine("上一房间 · 房间 1", "1:01"), view.PreviousLine(now));
         Assert.Equal([new DungeonLine("房间 1（不完整）", "1:01")], view.Finished(now));
+
+        // 正在过道里：只写“过道”，不写房间号；中途接入、序号未知的房间仍写“?”，过道不受影响。
+        var passing = Map(workspace with { Dungeon = run with { Rooms = [Room(0, 14_000, 52_000, 61_000, true, CombatDungeonRoomState.Passed, partial: true),
+            Room(0, 75_000, null, null, false, CombatDungeonRoomState.InProgress)] } }).Dungeon!;
+        Assert.Equal(new DungeonLine("过道", "0:05"), passing.CurrentLine(Now.AddMilliseconds(80_000)));
+        Assert.Equal(["?", "过道"], passing.Rows(now, true).Select(row => row.Room));
 
         // 明细窗口的当前分段属于同一局：取当前一局，同样随时间计时。
         var scoped = Map(workspace with { Encounter = workspace.Encounter! with { Dungeon = run } }).ScopeDungeon!;
@@ -868,7 +874,7 @@ public sealed class CombatMapperTests
 
         var hit = Show(Boss("巨魔首領", 8_000));
         Assert.Equal(("本人贡献 12.5%", true), (hit.Contribution, hit.HasContribution));
-        Assert.Contains("首领最大血量", hit.ContributionTip);
+        Assert.Contains("目标最大血量", hit.ContributionTip);
         Assert.Equal("本人贡献 0.0%", Show(Boss("另一只首領", 8_000)).Contribution);
         Assert.Equal("本人贡献 100.0%", Show(Boss("巨魔首領", 800)).Contribution);
         Assert.Equal("本人贡献 12.5%", Show(Boss("巨魔首領", 8_000) with { Dead = true }).Contribution);
@@ -879,13 +885,15 @@ public sealed class CombatMapperTests
         Assert.False(Show(Boss("巨魔首領", 8_000), Workspace([]) with { Encounter = null }).HasContribution);
         Assert.Null(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).ContributionTip);
 
-        // 明细表按目标：首领行写本人伤害占其最大 HP，最大 HP 未读取写“—”，普通目标与旧记录为空。
+        // 明细表按目标：写本人伤害占目标最大 HP，首领的最大 HP 未读取写“—”，没有最大 HP 的普通目标与旧记录为空。
         var data = Map(WithGroups(Workspace([]).Encounter!.Skills,
         [
             Group("巨魔首領", 1000, 10, null, null, null, null, null) with { IsBoss = true, HealthMaximum = new(3_000) },
             Group("未讀首領", 500, 5, null, null, null, null, null) with { IsBoss = true },
-            Group("巨魔弓手", 300, 3, null, null, null, null, null)
+            Group("巨魔弓手", 300, 3, null, null, null, null, null),
+            Group("巨魔小兵", 200, 2, null, null, null, null, null) with { HealthMaximum = new(200) }
         ]));
+        Assert.Equal("100.0%", data.Targets.Single(row => row.Damage == "200").Contribution);
         Assert.Equal(("33.3%", "—", ""), (data.Targets.Single(row => row.Damage == "1,000").Contribution,
             data.Targets.Single(row => row.Damage == "500").Contribution, data.Targets.Single(row => row.Damage == "300").Contribution));
         Assert.All(data.Skills, row => Assert.Equal(string.Empty, row.Contribution));
@@ -953,6 +961,15 @@ public sealed class CombatMapperTests
         // 新的名称种类：AI 同伴为固定文案带实体编号，客户端名称为空的怪物为未知目标并写明原因。
         var companion = CombatNames.Of(new("ai-companion", new(0), null, "generic", "combat.nameGeneric"), CombatNameKind.Target, number: "77");
         Assert.Equal("AI 同伴 #77", companion.Text);
+        // 没有技能编号的持续伤害写明是持续伤害与元素，不写“未知技能”，也不重复标“(Dot)”。
+        var burn = CombatNames.Of(new("damage-over-time:fire", new(0), null, "generic", "combat.damageOverTime"), CombatNameKind.Skill, "0", "damage-over-time:fire");
+        Assert.Equal("持续伤害（火焰）", burn.Text);
+        Assert.Contains("没有给出来自哪个技能", burn.Tip);
+        Assert.Equal("持续伤害", CombatNames.Of(new("damage-over-time", new(0), null, "generic", "combat.damageOverTime"), CombatNameKind.Skill, "0").Text);
+        var tick = Group("0", 30, 3, null, null, null, null, new(new(0), new(0), new(3), new(0))) with { Key = "damage-over-time:fire",
+            ResolvedName = new("damage-over-time:fire", new(0), null, "generic", "combat.damageOverTime") };
+        var ticking = Workspace([]);
+        Assert.Equal("持续伤害（火焰）", Map(ticking with { Encounter = ticking.Encounter! with { Skills = [tick] } }).Skills.Single().Name);
         var empty = CombatNames.Of(new("monster", new(762736525), null, "unknown", "combat.nameEmpty"), CombatNameKind.Target, number: "9");
         Assert.Equal("未知目标 #9", empty.Text);
         Assert.Contains("客户端名称为空", empty.Tip);

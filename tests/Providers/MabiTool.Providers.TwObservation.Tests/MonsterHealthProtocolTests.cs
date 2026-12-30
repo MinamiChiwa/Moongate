@@ -39,6 +39,51 @@ public sealed class MonsterHealthProtocolTests
     }
 
     [Fact]
+    public void HandoverGivesTheNewEntityTheMonsterIdentityAndRetiresTheOldOne()
+    {
+        // 四人副本里服务器给同一只怪物换实体 ID：正文为原实体 ID 加完整的出现正文，之后的伤害与 HP 只用新 ID。
+        const ulong next = 4990; const uint sheet = 0x0C11E09E;
+        var replay = new Replay();
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingAutomaton,
+            TwAutomatonAppearanceTests.Prefix(entity: Boss, sheet: sheet, healthMax: 1000, boss: 1, encrypted: true, payload: Cipher(Boss, 1000), iv: Iv), 1));
+        replay.Raw(Op.SetMainTarget, MainTargetBody(Local, (long)Boss));
+        replay.Raw(Op.HandoverAutomaton, [.. BitConverter.GetBytes(Boss),
+            .. TwAutomatonAppearanceTests.Prefix(entity: next, sheet: sheet, healthMax: 1000, boss: 1, encrypted: true, payload: Cipher(next, 900), iv: Iv)]);
+        var entity = replay.Entity(next);
+        Assert.Equal((CombatEntityRole.Monster, "9EE0110C", "monster", true, true),
+            (entity.Role.KnownValue, entity.RawName, entity.ActorType, entity.IsBoss == true, entity.InScope));
+        Assert.Equal((900UL, 1000UL, "read"), Health(replay, next));
+        Assert.False(replay.Entity(Boss).InScope);
+        Assert.Equal(next, replay.Last.MainTarget!.Target!.RawInstanceId.Value);
+        // 换编号之后的加密 HP 与伤害照常归到新实体；原实体满保留期后移除，也不进入延续记录。
+        replay.Health(Op.SetHealth2, next, Cipher(next, 850));
+        replay.Feed(CombatProtocolTests.Damage(Local, next, 50));
+        Assert.Equal(850UL, replay.Entity(next).Health!.Current!.Value.Value);
+        Assert.Equal("9EE0110C", replay.Entity(next).RawName);
+        replay.Tick(replay.Now + 3500);
+        Assert.DoesNotContain(replay.Last.Entities, value => value.Key.RawInstanceId.Value == Boss);
+        Assert.Equal(next, Assert.Single(replay.Observer.ExportCarry()).Id.Value);
+        Assert.Equal((1UL, 0UL), (replay.Observer.EntityHandovers, replay.Observer.ProtocolRejections));
+    }
+
+    [Fact]
+    public void NpcHandoverIsReadTheSameWayAndAnUnreadableHandoverIsOnlyCounted()
+    {
+        const ulong npc = 5003, next = 5004;
+        var replay = new Replay();
+        // 原实体没有出现过（中途接入）：新实体照常登记。
+        replay.Raw(Op.HandoverNpc, [.. BitConverter.GetBytes(npc), .. TwAutomatonAppearanceTests.Prefix(type: 1, entity: next, sheet: 1135507964, healthMax: 1000), .. new byte[8]]);
+        Assert.Equal(("npc", "1135507964"), (replay.Entity(next).ActorType, replay.Entity(next).SheetId?.ToString()));
+        // 读不出的交接不含伤害：只计拒绝，不记缺口，已有实体不变。
+        replay.Appear(Monster, healthMax: 1000, payload: Plain(800));
+        replay.Raw(Op.HandoverAutomaton, [.. BitConverter.GetBytes(Monster), 1, 2, 3]);
+        replay.Raw(Op.HandoverAutomaton, BitConverter.GetBytes(Monster));
+        Assert.Equal((1UL, 2UL), (replay.Observer.EntityHandovers, replay.Observer.ProtocolRejections));
+        Assert.True(replay.Entity(Monster).InScope);
+        Assert.Empty(replay.Frames.SelectMany(frame => frame.Gaps));
+    }
+
+    [Fact]
     public void EncryptedHealthIsDecryptedWithTheEntityKeyAndAppearanceIv()
     {
         var replay = new Replay();

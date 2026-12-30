@@ -31,9 +31,9 @@ public static class DiagnosticEvents
     public static readonly DiagnosticEventDefinition CaptureSummary = new("observation.capture.summary", Observation, "observation.capture", DiagnosticLevel.Info,
         ["elapsedSeconds", "source", "packets", "bytes", "filtered", "truncated", "driverDropped", "connections", "segments"]);
     /// <summary>抓包流量摘要（解析与产出状态），与 <see cref="CaptureSummary"/> 同时写出：frames 为分帧成功数，dispatched 为分发数，
-    /// decompressFailures 与 rejected 为解码失败与拒绝数，identity 为是否已取得本机身份，各 *AgeMs 为对应产出距今毫秒（没有产出时省略）。</summary>
+    /// decompressFailures 与 rejected 为解码失败与拒绝数，entityHandovers 为怪物换实体 ID（交接）的次数（旧 Worker 不报时省略），identity 为是否已取得本机身份，各 *AgeMs 为对应产出距今毫秒（没有产出时省略）。</summary>
     public static readonly DiagnosticEventDefinition CaptureParse = new("observation.capture.parse", Observation, "observation.capture", DiagnosticLevel.Info,
-        ["elapsedSeconds", "frames", "dispatched", "decompressFailures", "rejected", "identity", "reportAgeMs", "combatAgeMs", "inventoryAgeMs"]);
+        ["elapsedSeconds", "frames", "dispatched", "decompressFailures", "rejected", "entityHandovers", "identity", "reportAgeMs", "combatAgeMs", "inventoryAgeMs"]);
     /// <summary>抓包流量摘要（重组重置分项），与 <see cref="CaptureSummary"/> 同时写出：各原因的累计重置次数（新连接 connectionSyn、
     /// 结束或复位 connectionEnded、移除 connectionRemoved、缺口超时 gapTimeout、驱动丢包 captureDrops、重传不一致 conflictingRetransmission、
     /// 帧头失步 invalidFrameHeader，其余原因合计 other），gapSkippedBytes 为缺口超时跳过的字节数，combatGapResets 为同一连接内的重置使战斗解析
