@@ -23,7 +23,7 @@ public sealed record OverlayColorItem(string Key, OverlayColorGroup Group, strin
 public static class OverlayColors
 {
     public const string Plate = "plate", Text = "text", Muted = "muted", Accent = "accent", Positive = "positive", Warning = "warning",
-        BarFill = "barFill", BarTrack = "barTrack", EffectPositive = "effectPositive", EffectNegative = "effectNegative",
+        BarFill = "barFill", BarTrack = "barTrack", BreakBar = "breakBar", EffectPositive = "effectPositive", EffectNegative = "effectNegative",
         EffectOther = "effectOther", EffectWarning = "effectWarning", EffectText = "effectText", EffectMuted = "effectMuted",
         EffectTrack = "effectTrack", EffectOverflow = "effectOverflow", EffectFull = "effectFull", EffectFullEdge = "effectFullEdge",
         IconAttribute = "iconAttribute", IconExposed = "iconExposed";
@@ -51,6 +51,7 @@ public static class OverlayColors
         new(Warning, OverlayColorGroup.Status, "警示／负面", "警示／負面", "#FF8A80"),
         new(BarFill, OverlayColorGroup.Bars, "进度填充", "進度填充", "#FF9C7F"),
         new(BarTrack, OverlayColorGroup.Bars, "轨道", "軌道", "#FFFFFF"),
+        new(BreakBar, OverlayColorGroup.Bars, "破防条", "破防條", "#7FB4FF"),
         new(EffectPositive, OverlayColorGroup.Effects, "正面底", "正面底", "#2563EB"),
         new(EffectNegative, OverlayColorGroup.Effects, "负面底", "負面底", "#DC2626"),
         new(EffectOther, OverlayColorGroup.Effects, "其他底", "其他底", "#6B7280"),
@@ -142,6 +143,9 @@ public static class OverlayColors
         Set(resources, "OverlayWaitingBrush", Of(Warning));
         Set(resources, "OverlayBarFillBrush", Of(BarFill));
         Set(resources, "OverlayBarTrackBrush", Of(BarTrack, TrackAlpha));
+        Set(resources, "OverlayBreakBarBrush", Of(BreakBar));
+        // 破防中与“无防备”是同一状态，用同一个颜色。
+        Set(resources, "OverlayBreakFullBrush", Of(IconExposed));
         Set(resources, "OverlayEffectPositiveBrush", Of(EffectPositive));
         Set(resources, "OverlayEffectNegativeBrush", Of(EffectNegative));
         Set(resources, "OverlayEffectOtherBrush", Of(EffectOther));

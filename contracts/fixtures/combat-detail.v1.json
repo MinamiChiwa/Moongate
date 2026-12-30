@@ -19,7 +19,7 @@
       { "key": { "gameSessionId": "fixture-game", "observationGeneration": "1", "rawInstanceId": "9007199254740993", "spawnGeneration": "1" },
         "rawName": "同名怪物", "displayName": "同名怪物", "role": "monster", "ownerKey": null,
         "ownerConfirmed": false, "inScope": true, "quality": "confirmed",
-        "breakGauge": { "current": 125.5, "maximum": "18446744073709551615", "observedAt": "2026-11-10T00:00:00+00:00", "quality": "confirmed", "stale": false, "reason": null } },
+        "breakGauge": { "current": 125.5, "maximum": "18446744073709551615", "observedAt": "2026-11-10T00:00:00+00:00", "quality": "confirmed", "stale": false, "reason": null, "breakStartedMs": 800, "breakEndsMs": 3800, "immune": true } },
       { "key": { "gameSessionId": "fixture-game", "observationGeneration": "1", "rawInstanceId": "9007199254740995", "spawnGeneration": "1" },
         "rawName": "同名怪物", "displayName": "同名怪物", "role": "monster", "ownerKey": null,
         "ownerConfirmed": false, "inScope": true, "quality": "partial",

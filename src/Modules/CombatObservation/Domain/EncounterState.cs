@@ -181,7 +181,7 @@ internal readonly record struct TargetVitals(bool Boss, ulong? Maximum)
 {
     /// <summary>
     /// 首领给出标志与最大 HP（未读取时为空），其他目标在最大 HP 已读时给出；两项都没有时为空。
-    /// 加密形态、出现后一直没有 HP 更新的非首领目标可能由同场首领体现血量，它的最大 HP 不能用来算贡献，等收到更新后再记。
+    /// 加密形态、出现后一直没有 HP 更新的非首领目标可能锁血（打它不掉血），它的最大 HP 不能用来算贡献，等收到更新后再记。
     /// </summary>
     public static TargetVitals? Of(CombatEntity? entity)
     {

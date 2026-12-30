@@ -465,6 +465,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
                     due = Due.All; urgent = true;
                     lastStatusRead = lastSnapshotRead = lastCaptureRead = lastRoomRead = lastColorRunRead = lastSurfacesRead = lastAutoRead = 0;
                     historyPage = null; rangeRead = null; coverageRead = null; targetRead = default; aimRead = default; measurementState = null;
+                    namesRevision = null;
                     pagesDue = true; systemInfo = null; iconCatalogDue = true;
                     ResetConnector();
                     ResetFishing();
@@ -674,14 +675,27 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
             ? TryRead(() => api.GetCombatMeasurementAsync(token)) : null;
         var autoRead = (flags & Due.Auto) != 0 || autoObservation is null ? TryRead(() => api.GetCombatAutoObservationAsync(token)) : null;
         var workspace = current.Workspace;
+        var renamed = false;
         if (snapshotRead is not null)
         {
             var snapshot = await snapshotRead;
             workspace = snapshot.Data;
             var effectsAt = EffectClock(workspace?.SelfEffects?.MonotonicMs ?? workspace?.Observation.MonotonicMs, simulation);
-            lock (gate) { combatResourceRevision = snapshot.ResourceRevision.ToString(); selfEffectsAt = effectsAt; }
+            lock (gate)
+            {
+                combatResourceRevision = snapshot.ResourceRevision.ToString(); selfEffectsAt = effectsAt;
+                renamed = snapshot.NamesRevision?.ToString() != namesRevision;
+                namesRevision = snapshot.NamesRevision?.ToString();
+            }
         }
         if (historyRead is not null) historyPage = await historyRead;
+        if (renamed)
+        {
+            // 与快照并行读到的历史可能还是旧名称，一并重读；先清空，读取中断时下一轮补读。
+            historyPage = null; rangeRead = null; targetRead = default; aimRead = default; secondary = true;
+            historyPage = await ReadHistoryAsync(api, token);
+            lock (gate) foreach (var view in recordDetails.Values) view.Renamed = true;
+        }
         // 能否开始测量取决于观察是否在进行并已收到观测帧，宿主不为它推送事件：测量尚不可用、或观察换了或状态变了时随快照补读一次。
         if (measurementRead is null && snapshotRead is not null
             && (measurementState is { Available: false } || workspace?.Observation.Id != current.Workspace?.Observation.Id
@@ -731,15 +745,16 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
         if (!secondary && (visible || combatDetailOpen || chosen.Scope != "segment" || chosen.Target is not null))
             lock (gate) { var at = lastSecondaryRead + Span(SecondaryInterval); followUpAt = followUpAt == 0 ? at : Math.Min(followUpAt, at); }
 
-        string? resource;
-        lock (gate) resource = combatResourceRevision;
+        string? resource, names;
+        lock (gate) { resource = combatResourceRevision; names = namesRevision; }
         // 分段进行中停手时宿主不再推送摘要事件，快照里的时长与近期 DPS 仍在变：签名纳入它们，兜底读到的变化照常通知界面。
         var summary = workspace?.Encounter?.Summary;
-        // 当前攻击目标的血量变化不推进工作区修订：签名纳入目标与血量，例行读取读到的变化照常通知界面。
+        // 当前攻击目标的血量变化不推进工作区修订：签名纳入目标、血量与破防值，例行读取读到的变化照常通知界面。
         var aim = workspace?.CurrentTarget;
-        var next = string.Join('|', resource, workspace?.Revision, summary?.DurationMs, summary?.EncounterDps, summary?.RollingDps,
+        var next = string.Join('|', resource, names, workspace?.Revision, summary?.DurationMs, summary?.EncounterDps, summary?.RollingDps,
             aim?.EntityId, aim?.Health?.Current, aim?.Health?.Maximum, aim?.Health?.State, aim?.Health?.Reason, aim?.Health?.Stale, aim?.Dead,
-            aim?.IsBoss, aim?.RedirectedFrom, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
+            aim?.BreakGauge?.Current, aim?.BreakGauge?.Maximum, aim?.BreakGauge?.Stale, aim?.BreakGauge?.BreakStartedMs, aim?.BreakGauge?.BreakEndsMs, aim?.BreakGauge?.Immune,
+            aim?.IsBoss, aim?.ResolvedName?.State, aim?.ResolvedName?.Text, aim?.ResolvedName?.Reason,
             page.Revision, target.Effects?.Revision, target.Id, target.Problem, aimEffects.Effects?.Revision, aimEffects.Id, range?.Result.Revision,
             range?.Result.Summary.AttributedDamage, range?.TargetId, rangeProblem, chosen.Key, measurement?.Revision, measurement?.Phase,
             measurement?.Damage, measurement?.CurrentDps, measurement?.Available, measurement?.UnavailableReason,

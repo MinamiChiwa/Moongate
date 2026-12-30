@@ -6,7 +6,7 @@ using MabiTool.Desktop.Pages.Character;
 namespace MabiTool.Desktop.Backend;
 
 // 角色页“装备”卡：宿主 GET /api/v1/inventory/equipment（抓包记下的装备栏，只读宿主内存，不调用 CLI）。
-// 与角色页其他卡同一可见处 character：页面出现时读一次，之后每 30 秒，点“刷新”或收到库存变化事件（登录同步、装备槽变化）时再读（两次读取至少相隔 3 秒）；
+// 与角色页其他卡同一可见处 character：页面出现时读一次，之后每 30 秒（客户端文字表还没读到时每 3 秒），点“刷新”或收到库存变化事件（登录同步、装备槽变化）时再读（两次读取至少相隔 3 秒）；
 // 页面切走或窗口隐藏后不读。
 // 读取在后台任务里进行；宿主没有该接口（404）时本次连接不再探测，读取失败保留上次结果并标为旧数据，没有结果时写明原因。
 public sealed partial class LiveBackend
@@ -28,7 +28,7 @@ public sealed partial class LiveBackend
         equipmentReadAt = 0;
     }
 
-    // 调用方持有 gate。装备栏下一次读取的时刻：角色页可见时，页面刚出现或点了“刷新”（距上次至少 3 秒）立即，否则每 30 秒；不可见或宿主没有接口时为空。
+    // 调用方持有 gate。装备栏下一次读取的时刻：角色页可见时，页面刚出现、点了“刷新”或上次还没有客户端文字表时距上次至少 3 秒，否则每 30 秒；不可见或宿主没有接口时为空。
     private long? EquipmentDueAt(long now)
     {
         var shown = surfaces.GetValueOrDefault("character") > 0;
@@ -36,7 +36,7 @@ public sealed partial class LiveBackend
         equipmentShown = shown;
         if (!shown || equipmentUnsupported || equipmentTask is { IsCompleted: false }) return null;
         if (equipmentReadAt == 0) return now;
-        return equipmentReadAt + Span(equipmentForced ? ForcedSpacing : EquipmentInterval);
+        return equipmentReadAt + Span(equipmentForced || equipmentView?.TextsReason == "inventory.equipmentTextsLoading" ? ForcedSpacing : EquipmentInterval);
     }
 
     // 调用方持有 gate。

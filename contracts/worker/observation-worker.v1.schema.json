@@ -1511,6 +1511,9 @@
         "observedAt": { "type": "string", "format": "date-time", "pattern": "(?:Z|\\+00:00)(?![\\s\\S])" },
         "quality": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\u0000-\\u001f]*(?![\\s\\S])" },
         "stale": { "type": "boolean" },
+        "breakStartedMs": { "type": ["number", "null"], "minimum": 0 },
+        "breakEndsMs": { "type": ["number", "null"], "minimum": 0 },
+        "immune": { "type": ["boolean", "null"] },
         "reason": { "type": ["string", "null"], "maxLength": 128, "pattern": "^[^\\u0000-\\u001f]*(?![\\s\\S])" }
       }
     },

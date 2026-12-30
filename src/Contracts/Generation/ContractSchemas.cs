@@ -85,7 +85,8 @@ public static class ContractSchemas
                 if (actualType == typeof(CombatBreakGauge) &&
                     schema is JsonObject detail && detail["properties"] is JsonObject detailProperties)
                 {
-                    if (detailProperties["current"] is JsonObject number) number["minimum"] = 0;
+                    foreach (var name in new[] { "current", "breakStartedMs", "breakEndsMs" })
+                        if (detailProperties[name] is JsonObject number) number["minimum"] = 0;
                     if (detailProperties["reason"] is JsonObject reason)
                     {
                         reason["maxLength"] = 128;

@@ -49,11 +49,12 @@ public sealed partial class SampleBackend
     /// </summary>
     internal MabiTool.Contracts.CombatCurrentTarget? SampleCurrentTarget { get; set; } = SampleTarget("sample-boss", 1_234_567, 12_345_678);
 
-    /// <summary>示例目标：首领标志为真、血量已读，名称为“示例首领”。</summary>
+    /// <summary>示例目标：首领标志为真、血量与破防值已读，名称为“示例首领”。</summary>
     internal static MabiTool.Contracts.CombatCurrentTarget SampleTarget(string id, ulong current, ulong? maximum, string? name = null) => new(id,
         new("sample", new(1), new(4_242), new(1)), id, "main-target", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch,
         new(new(current), maximum is { } max ? new(max) : null, DateTimeOffset.UnixEpoch, "read"), IsBoss: true,
-        ResolvedName: new("monster", new(1), name ?? Pick("示例首领", "示例首領"), CombatNames.Resolved), ActorType: "monster");
+        ResolvedName: new("monster", new(1), name ?? Pick("示例首领", "示例首領"), CombatNames.Resolved), ActorType: "monster",
+        BreakGauge: new(234.5, new(300), DateTimeOffset.UnixEpoch, MabiTool.Contracts.ObservationQuality.Confirmed));
 
     /// <summary>
     /// 示例的一局副本（契约形状，经与真实后端相同的映射显示）：入口段，两个已通过的战斗房间，三个过道（相邻两个之一跨实例），

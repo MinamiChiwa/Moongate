@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace MabiTool.Providers.TwObservation.ItemCatalog;
 
@@ -106,6 +107,8 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
     private readonly Dictionary<int, string> slotNames;
     private readonly Dictionary<int, string> slotKeys;
     private readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> localized;
+    /// <summary>用到的客户端文字分组（<see cref="Localized"/> 查询的组）；备份只存这些组。</summary>
+    private static readonly string[] LocalizedGroups = ["Common", "EquipmentSlotEnhanced", "EnchantScroll", "Rarity"];
 
     public string Id { get; }
     public IReadOnlyDictionary<string, string> Unsupported { get; }
@@ -151,7 +154,7 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
         IReadOnlyDictionary<string, int> slotTypes, string id, byte[] meta)
     {
         Id = id;
-        this.localized = localized;
+        this.localized = localized.Where(group => LocalizedGroups.Contains(group.Key, StringComparer.Ordinal)).ToDictionary(StringComparer.Ordinal);
         effects = First(sheets.Load(EffectKind, "MagicEffect", EffectColumns, ReadEffects));
         runeOptions = First(sheets.Load(RuneOptionKind, "RuneOption", RuneOptionColumns, ReadRuneOptions));
         runeParameters = First(sheets.Load(RuneParameterKind, "MagicEffectRuneParameter", RuneParameterColumns, ReadRuneParameters));
@@ -185,6 +188,31 @@ public sealed partial class ClientEquipmentCatalog : IEquipmentTexts
                 ? format.Replace("{0}", display, StringComparison.Ordinal) : display;
         }
         Unsupported = new Dictionary<string, string>(sheets.Problems, StringComparer.Ordinal);
+    }
+
+    private sealed record Saved(string Id, Dictionary<string, string> Unsupported, Dictionary<uint, EffectRow>? Effects, Dictionary<uint, RuneOptionRow>? RuneOptions,
+        Dictionary<uint, int?[]>? RuneParameters, Dictionary<uint, RuneRow>? Runes, Dictionary<uint, string>? RuneNames, Dictionary<uint, SocketableRow>? Socketables,
+        Dictionary<uint, JewelRow>? Jewels, Dictionary<string, string>? JewelTypes, Dictionary<uint, EnchantRow>? Enchants, Dictionary<uint, EquipmentRow>? Equipment,
+        Dictionary<string, string>? EquipmentTypes, Dictionary<uint, BuffRow>? Buffs, Dictionary<string, ClientParameterIcon>? Parameters,
+        Dictionary<int, string>? SlotNames, Dictionary<int, string>? SlotKeys, Dictionary<string, Dictionary<string, string>>? Localized);
+
+    /// <summary>整份文字表写成 JSON，供本机备份；<see cref="Restore"/> 读回。</summary>
+    public byte[] Save(JsonSerializerOptions options) => JsonSerializer.SerializeToUtf8Bytes(new Saved(Id, new(Unsupported, StringComparer.Ordinal), effects, runeOptions,
+        runeParameters, runes, runeNames, socketables, jewels, jewelTypes, enchants, equipment, equipmentTypes, buffs, new(parameters, StringComparer.Ordinal),
+        slotNames, slotKeys, localized.ToDictionary(group => group.Key, group => new Dictionary<string, string>(group.Value, StringComparer.Ordinal), StringComparer.Ordinal)), options);
+
+    /// <summary>从备份读回；内容残缺（没有标识）时为空，缺少的表按空表处理。</summary>
+    public static ClientEquipmentCatalog? Restore(byte[] json, JsonSerializerOptions options) =>
+        JsonSerializer.Deserialize<Saved>(json, options) is { Id: not null, Unsupported: not null } saved ? new(saved) : null;
+
+    private ClientEquipmentCatalog(Saved saved)
+    {
+        Id = saved.Id; Unsupported = saved.Unsupported;
+        effects = saved.Effects ?? []; runeOptions = saved.RuneOptions ?? []; runeParameters = saved.RuneParameters ?? []; runes = saved.Runes ?? [];
+        runeNames = saved.RuneNames ?? []; socketables = saved.Socketables ?? []; jewels = saved.Jewels ?? []; jewelTypes = saved.JewelTypes ?? [];
+        enchants = saved.Enchants ?? []; equipment = saved.Equipment ?? []; equipmentTypes = saved.EquipmentTypes ?? []; buffs = saved.Buffs ?? [];
+        parameters = saved.Parameters ?? []; slotNames = saved.SlotNames ?? []; slotKeys = saved.SlotKeys ?? [];
+        localized = (saved.Localized ?? []).ToDictionary(group => group.Key, IReadOnlyDictionary<string, string> (group) => group.Value, StringComparer.Ordinal);
     }
 
     public string? SlotName(int slotType) => slotNames.GetValueOrDefault(slotType);

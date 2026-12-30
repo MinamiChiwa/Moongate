@@ -94,16 +94,17 @@ public sealed class TwAutomatonAppearanceTests
     internal static byte[] Prefix(int type = 3, ulong entity = 1, uint sheet = 0x11223344,
         string text = "", byte boss = 0, float offset = 0, int? countOverride = null, int? stringBytesOverride = null,
         float breakPoint = 0, long breakPointMax = 0, long healthMax = 0, bool encrypted = false, byte[]? payload = null, byte[]? iv = null,
-        ulong owner = 0, JsonElement? types = null)
+        ulong owner = 0, JsonElement? types = null, float breakRemaining = 0, long immune = 0)
     {
         using var schema = JsonDocument.Parse(typeof(TwAutomatonAppearance).Assembly.GetManifestResourceStream("MabiTool.Tw20261110AutomatonSchema")!);
         using var stream = new MemoryStream(); using var writer = new BinaryWriter(stream, Encoding.Unicode, true);
+        var inBreak = false; var inImmune = false;
         void Write(string name, string field = "")
         {
             if (name is "object" or "System.Object" or "System.ValueType" or "System.Enum") return;
             if (name == "Shared.ChannelObjects.ChannelObjectId") { writer.Write(field is "Id" or "ChannelObjectId" ? entity : field == "OwnerPlayerId" ? owner : 0UL); return; }
             if (name == "uint8[]" && field is "Payload" or "IV" && (field == "Payload" ? payload : iv) is { } raw) { writer.Write(raw.Length); writer.Write(raw); return; }
-            if (name == "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime") { writer.Write(0f); return; }
+            if (name == "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime") { writer.Write(inBreak ? breakRemaining : 0f); return; }
             if (name == "Silvervine.ManualMemory.UniqueString") { Write("string"); return; }
             if (name is "Shared.Symbols.ActorModelId" or "Shared.Symbols.ModelPartId" or "Shared.Symbols.MountPartId") { writer.Write(0); return; }
             switch (name)
@@ -112,7 +113,7 @@ public sealed class TwAutomatonAppearanceTests
                 case "uint8": case "int8": writer.Write((byte)0); return;
                 case "int16": case "uint16": writer.Write((short)0); return;
                 case "int32": case "uint32": writer.Write(0); return;
-                case "int64": case "uint64": writer.Write(field == "BreakPointMax" ? breakPointMax : field == "HealthMax" ? healthMax : 0L); return;
+                case "int64": case "uint64": writer.Write(field == "BreakPointMax" ? breakPointMax : field == "HealthMax" ? healthMax : inImmune ? immune : 0L); return;
                 case "float32": writer.Write(field == "OffsetY" ? offset : field == "BreakPoint" ? breakPoint : 0f); return;
                 case "float64": writer.Write(0d); return;
                 case "string": var bytes = Encoding.Unicode.GetBytes(text); writer.Write(stringBytesOverride ?? bytes.Length); writer.Write(bytes); return;
@@ -129,7 +130,11 @@ public sealed class TwAutomatonAppearanceTests
             var record = (types ?? schema.RootElement).GetProperty(name);
             if (record.GetProperty("parent").GetString() == "System.Enum") { Write(record.GetProperty("fields")[0].GetProperty("type").GetString()!); return; }
             Write(record.GetProperty("parent").GetString()!);
+            if (name == "Shared.Protocols.Replications.ReplicatedDatas.ActorBreakReplicatedData") inBreak = true;
+            if (name == "Shared.Protocols.Replications.ReplicatedDatas.ImmuneReplicatedData") inImmune = true;
             foreach (var item in record.GetProperty("fields").EnumerateArray()) Write(item.GetProperty("type").GetString()!, item.GetProperty("name").GetString()!);
+            if (name == "Shared.Protocols.Replications.ReplicatedDatas.ActorBreakReplicatedData") inBreak = false;
+            if (name == "Shared.Protocols.Replications.ReplicatedDatas.ImmuneReplicatedData") inImmune = false;
         }
         Write("Shared.Protocols.Replications.GroupReplicatedDatas.AutomatonPublicReplicatedData");
         return stream.ToArray();

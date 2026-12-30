@@ -158,6 +158,9 @@ public sealed partial class TwCombatObserver
             case Op.DamageFloater when interest.Damage:
                 OnDamage(TwCombatWire.DamageFloater(body, encoding), offset, wireLength); break;
             case Op.SetBreakPoint when interest.Damage: OnBreakPoint(TwCombatWire.BreakPoint(body, encoding)); break;
+            case Op.UpdateBreakPointMax when interest.Damage: OnBreakPointMax(body, encoding); break;
+            case Op.BreakOccurred or Op.BreakEnded when interest.Damage: OnBreakState(body, encoding, ended: opcode == Op.BreakEnded); break;
+            case Op.UpdateImmune when interest.Damage: OnImmune(body, encoding); break;
             case Op.BuffAdd when effects: OnBuffUpdate(TwCombatWire.BuffUpdate(body, encoding), CombatEffectChangeKind.Apply); break;
             case Op.BuffRefresh when effects: OnBuffUpdate(TwCombatWire.BuffUpdate(body, encoding), CombatEffectChangeKind.Refresh); break;
             case Op.BuffExpire when effects: OnBuffExpire(TwCombatWire.BuffExpire(body, encoding)); break;
@@ -187,7 +190,6 @@ public sealed partial class TwCombatObserver
                 OnCombatState(TwCombatWire.CombatState(body, encoding), offset); break;
             case Op.AppearingDoor or Op.SetDoorState or Op.SetCurrentDungeon or Op.SetDungeonState or Op.EnteringChannel when interest.Dungeon:
                 OnDungeon(opcode, body, offset, encoding); break;
-            // UpdateBreakPointMax 170117 的负载在留存样本中为加密形态，读不出实体与数值；帧照常推进时钟，内容不使用。
         }
     }
 
@@ -368,11 +370,13 @@ public sealed partial class TwCombatObserver
         try { previous = TwCombatWire.HandoverSource(body); automaton = TwAutomatonAppearance.Decode(body[8..], WireSchemas); }
         catch (InvalidDataException) { ProtocolRejections++; return; }
         EntityHandovers++;
+        var gauge = entities.GetValueOrDefault(previous)?.BreakGauge;
         if (previous != automaton.EntityId) HandOver(previous, automaton.EntityId);
-        Register(automaton);
+        Register(automaton, gauge);
     }
 
-    private void Register(TwAutomatonIdentity automaton)
+    /// <param name="carried">交接前同一只怪物的破防值：正在破防时沿用原来的开始时刻，倒计时的总时长不变。</param>
+    private void Register(TwAutomatonIdentity automaton, CombatBreakGauge? carried = null)
     {
         memo.Remove(automaton.EntityId);
         if (!automaton.IsMonster && automaton.OwnerPlayerId is not (0 or ulong.MaxValue) && automaton.OwnerPlayerId != automaton.EntityId)
@@ -389,21 +393,86 @@ public sealed partial class TwCombatObserver
         if (!entities.TryGetValue(automaton.EntityId, out var monster)) return;
         UInt64String? maximum = automaton.BreakPointMax is { } value ? new((ulong)value) : null;
         var reason = automaton.BreakPoint is null || automaton.BreakPointMax is null ? "combat.breakGaugeUnknown" : null;
-        entities[automaton.EntityId] = monster with
-            { BreakGauge = new(automaton.BreakPoint, maximum, clockUtc, ObservationQuality.Confirmed, Reason: reason) };
+        var gauge = new CombatBreakGauge(automaton.BreakPoint, maximum, clockUtc, ObservationQuality.Confirmed, Reason: reason, Immune: automaton.BreakImmune);
+        entities[automaton.EntityId] = monster with { BreakGauge = automaton.BreakRemaining is { } seconds
+            ? Breaking(gauge, seconds, carried ?? monster.BreakGauge)
+            : carried is { BreakEndsMs: { } ends } && ends > inputMs ? gauge with { BreakStartedMs = carried.BreakStartedMs, BreakEndsMs = ends } : gauge };
         RecordActor(automaton);
     }
 
     /// <summary>
-    /// 当前破防值只更新已登记的怪物。上限沿用同一实体出现帧的值（2026-11-10 两份留存样本中当前值从未超过出现帧上限）；
-    /// 缺口只使当前值过期，同一实体重新取得当前值时沿用上限。
+    /// 当前破防值只更新已登记的怪物：从 0 涨到上限即破防，破防期间停在上限，结束后归零。上限沿用出现帧或 <see cref="OnBreakPointMax"/> 的值；
+    /// 缺口只使当前值过期，同一实体重新取得当前值时沿用上限。上限随同场人数提高（2026-12-30 实录：出现帧 37，队友进场后涨到 62 才破防），
+    /// 当前值超过记下的上限说明上限已变而没有读到更新，此后按上限未知处理，不给出错误的比例。
     /// </summary>
     private void OnBreakPoint(TwBreakPointUpdate update)
     {
         if (!entities.TryGetValue(update.Entity, out var entity) || entity.Role.KnownValue != CombatEntityRole.Monster) return;
         var maximum = entity.BreakGauge?.Maximum;
+        // 上限是截断后的整数（25 × 1.5 记为 37），留 1 的余量。
+        if (maximum is { } most && update.Current > most.Value + 1d) maximum = null;
+        // 归零即破防结束（或怪物死亡）；破防期间的其他更新沿用已知的结束时刻。
+        var running = update.Current > 0 && entity.BreakGauge is { BreakEndsMs: { } ends } && ends > inputMs ? entity.BreakGauge : null;
         entities[update.Entity] = entity with { BreakGauge = new(update.Current, maximum, clockUtc, ObservationQuality.Confirmed,
-            Reason: maximum is null ? "combat.breakMaximumUnknown" : null) };
+            Reason: maximum is null ? "combat.breakMaximumUnknown" : null, BreakStartedMs: running?.BreakStartedMs, BreakEndsMs: running?.BreakEndsMs,
+            Immune: entity.BreakGauge?.Immune) };
+        MarkSnapshot();
+    }
+
+    /// <summary>
+    /// 破防开始与结束。时长取服务器下发的剩余秒数，与效果时长同样以收到该帧的抓包单调时点起算，不含抓包、传输与刷新的延迟；
+    /// 破防条没有涨满时也会进入破防（技能破防），以这两条消息为准。破防期间再次触发而结束时刻不推后，或标为延长时，开始时刻不变。
+    /// 正文读不出时只计拒绝、不记缺口：它不含伤害，不影响统计完整性，界面仍按破防值是否涨满判断。
+    /// </summary>
+    private void OnBreakState(ReadOnlySpan<byte> body, byte encoding, bool ended)
+    {
+        TwBreakStateUpdate update;
+        try { update = ended ? new(TwCombatWire.BreakEnd(body, encoding), 0, false) : TwCombatWire.BreakState(body, encoding); }
+        catch (InvalidDataException) { ProtocolRejections++; return; }
+        if (!entities.TryGetValue(update.Entity, out var entity) || entity.Role.KnownValue != CombatEntityRole.Monster) return;
+        var gauge = entity.BreakGauge ?? new(null, null, clockUtc, ObservationQuality.Confirmed, Reason: "combat.breakGaugeUnknown");
+        if (!ended && (!TwBreakRemaining.Valid(update.RemainingSeconds) || actors.GetValueOrDefault(update.Entity) is { Dead: true })) return;
+        entities[update.Entity] = entity with { BreakGauge = ended ? gauge with { BreakStartedMs = null, BreakEndsMs = null }
+            : Breaking(gauge, update.RemainingSeconds, gauge, update.Extended) };
+        MarkSnapshot();
+    }
+
+    /// <summary>免疫标志变化：只取是否免疫破防，免疫期间破防值停在原处。正文读不出时同样只计拒绝。</summary>
+    private void OnImmune(ReadOnlySpan<byte> body, byte encoding)
+    {
+        TwImmuneUpdate update;
+        try { update = TwCombatWire.Immune(body, encoding); }
+        catch (InvalidDataException) { ProtocolRejections++; return; }
+        if (!entities.TryGetValue(update.Entity, out var entity) || entity.Role.KnownValue != CombatEntityRole.Monster) return;
+        var immune = TwImmuneFlags.Break(update.Flags);
+        if (entity.BreakGauge?.Immune == immune) return;
+        var gauge = entity.BreakGauge ?? new(null, null, clockUtc, ObservationQuality.Confirmed, Reason: "combat.breakGaugeUnknown");
+        entities[update.Entity] = entity with { BreakGauge = gauge with { Immune = immune } };
+        MarkSnapshot();
+    }
+
+    /// <summary>结束时刻比已知的晚这么多以上才算新的一次破防：同一次破防重发时，剩余秒数按发送时点折算，会有毫秒级出入。</summary>
+    private const double SameBreakToleranceMs = 250;
+    private CombatBreakGauge Breaking(CombatBreakGauge gauge, double seconds, CombatBreakGauge? previous, bool extended = false)
+    {
+        var ends = inputMs + seconds * 1000;
+        var started = previous is { BreakStartedMs: { } from, BreakEndsMs: { } until } && until > inputMs && (extended || ends <= until + SameBreakToleranceMs)
+            ? from : inputMs;
+        return gauge with { BreakStartedMs = started, BreakEndsMs = ends };
+    }
+
+    /// <summary>
+    /// UpdateBreakPointMax 170117：与 UpdateHealthMax 同组、同签名（一个 Int64），按同一形态以本连接的广播密钥解出实体与新上限；
+    /// 没有广播密钥、解不出或不是已登记的怪物时忽略。
+    /// </summary>
+    private void OnBreakPointMax(ReadOnlySpan<byte> body, byte encoding)
+    {
+        if (encoding != 0 || broadcast is not { } key || !cipher.TryHealthMax(key.Key, key.Iv, body, out var id, out var value) || value <= 0 ||
+            !entities.TryGetValue(id, out var entity) || entity.Role.KnownValue != CombatEntityRole.Monster) return;
+        var maximum = new UInt64String((ulong)value);
+        entities[id] = entity with { BreakGauge = entity.BreakGauge is { Current: not null } gauge
+            ? gauge with { Maximum = maximum, Reason = gauge.Stale ? gauge.Reason : null }
+            : new(null, maximum, clockUtc, ObservationQuality.Confirmed, Reason: "combat.breakGaugeUnknown", Immune: entity.BreakGauge?.Immune) };
         MarkSnapshot();
     }
 

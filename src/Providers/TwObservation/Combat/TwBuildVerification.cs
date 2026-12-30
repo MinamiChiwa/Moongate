@@ -76,13 +76,18 @@ public static class TwBuildVerification
 {
     /// <summary>
     /// 核对规则版本；规则变化后旧缓存失效（3：协议按名称对应，缓存带换算表；4：加副本房间信号；5：战斗加 NPC 出现；
-    /// 6：变长消息按当前客户端生成解码字段表，缓存带字段表；7：换算表加自动体与 NPC 交接）。
+    /// 6：变长消息按当前客户端生成解码字段表，缓存带字段表；7：换算表加自动体与 NPC 交接；
+    /// 8：换算表加破防开始与结束；9：换算表加免疫标志变化）。
     /// </summary>
-    public const int RulesVersion = 7;
+    public const int RulesVersion = 9;
     public const string ProtocolChanged = "gameBuild.protocolChanged", LayoutChanged = "gameBuild.layoutChanged",
         VerifyFailed = "gameBuild.verifyFailed", IdentityUnavailable = "gameBuild.identityUnavailable";
     private const string Handler = "MM.Client.Framework.Network.GC.IGCPacketHandler";
     private const string Replicated = "Shared.Protocols.Replications.IReplicatedGroups.";
+    private const string ActorBreak = Replicated + "IActorBreakReplicated", Immune = Replicated + "IImmuneReplicated";
+    /// <summary>破防开始与结束的参数：破防类型、结束时刻（线上为剩余秒数）、施加者，以及是否技能破防、覆盖、由效果改写动作、延长。</summary>
+    private static readonly string[] BreakParameters = ["Shared.GameLogic.ChannelObjects.Actors.ActorStates.BreakStateType",
+        "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime", "Shared.ChannelObjects.ChannelObjectId", "bool", "bool", "bool", "bool"];
 
     /// <summary>一项能力的依赖：协议、收包与复制方法签名、按完全相同核对的定长类型，以及使用的变长消息字段表视图（<see cref="TwWireSchemas"/>）。</summary>
     private sealed record Requirement(string[] Protocols, string[] Handlers, string[] ReplicatedMethods, string[] Types, string[] Views);
@@ -133,15 +138,19 @@ public static class TwBuildVerification
     private static readonly Requirement[] Requirements = [IdentityRequirement, MusicRequirement, CombatRequirement, HealthRequirement, DungeonRequirement];
 
     /// <summary>
-    /// 可选协议：基线没有登记编号，当前客户端有同名协议且收包签名相同时，把当前编号换算到 <see cref="Tw20261110CombatProtocol"/> 的内部编号；
+    /// 可选协议：基线没有登记编号，当前客户端有同名协议且收包（或复制）方法签名相同时，把当前编号换算到 <see cref="Tw20261110CombatProtocol"/> 的内部编号；
     /// 没有或签名不同时不解析，不影响任何能力的核对。
     /// </summary>
-    private static readonly (string Name, int Code, string[] Parameters)[] OptionalProtocols =
+    private static readonly (string Name, int Code, string Interface, string Method, string[] Parameters)[] OptionalProtocols =
     [
-        ("CHANNEL_HandoverAutomaton_NTF", Tw20261110CombatProtocol.HandoverAutomaton,
+        ("CHANNEL_HandoverAutomaton_NTF", Tw20261110CombatProtocol.HandoverAutomaton, Handler, "CHANNEL_HandoverAutomaton_NTF",
             ["Shared.ChannelObjects.ChannelObjectId", "Shared.Protocols.Replications.GroupReplicatedDatas.AutomatonPublicReplicatedData"]),
-        ("CHANNEL_HandoverNPC_NTF", Tw20261110CombatProtocol.HandoverNpc,
-            ["Shared.ChannelObjects.ChannelObjectId", "Shared.Protocols.Replications.GroupReplicatedDatas.NPCPublicReplicatedData"])
+        ("CHANNEL_HandoverNPC_NTF", Tw20261110CombatProtocol.HandoverNpc, Handler, "CHANNEL_HandoverNPC_NTF",
+            ["Shared.ChannelObjects.ChannelObjectId", "Shared.Protocols.Replications.GroupReplicatedDatas.NPCPublicReplicatedData"]),
+        ("REPLICATION_ActorBreak_BreakOccurred_REPL", Tw20261110CombatProtocol.BreakOccurred, ActorBreak, "BreakOccurred", BreakParameters),
+        ("REPLICATION_ActorBreak_BreakEnded_REPL", Tw20261110CombatProtocol.BreakEnded, ActorBreak, "BreakEnded", BreakParameters),
+        ("REPLICATION_Immune_UpdateImmune_REPL", Tw20261110CombatProtocol.UpdateImmune, Immune, "UpdateImmune",
+            ["Shared.GameLogic.ChannelObjects.Actors.ImmuneFlags", "bool"])
     ];
 
     private static readonly Lazy<JsonDocument> Baseline = new(() => JsonDocument.Parse(
@@ -156,7 +165,7 @@ public static class TwBuildVerification
         .Distinct(StringComparer.Ordinal).ToArray();
     /// <summary>读取客户端事实时需要的接口（收包处理器与各复制组）。</summary>
     public static IReadOnlyCollection<string> Interfaces { get; } = Requirements.SelectMany(value => value.ReplicatedMethods)
-        .Select(value => Replicated + value[..value.IndexOf('.')]).Prepend(Handler).Distinct(StringComparer.Ordinal).ToArray();
+        .Select(value => Replicated + value[..value.IndexOf('.')]).Prepend(Handler).Append(ActorBreak).Append(Immune).Distinct(StringComparer.Ordinal).ToArray();
 
     /// <summary>按登记基线逐项核对客户端事实；身份核对不过时战斗一并停用。</summary>
     public static TwBuildVerdict Verify(string build, ClientBuildFacts facts)
@@ -178,9 +187,9 @@ public static class TwBuildVerification
                 !translation.TryAdd(current, baseline))
                 return TwBuildVerdict.Failed(build, VerifyFailed);
         if (combat.Enabled)
-            foreach (var (name, code, parameters) in OptionalProtocols)
+            foreach (var (name, code, type, method, parameters) in OptionalProtocols)
                 if (facts.Protocols.TryGetValue(name, out var current) && current > 0 &&
-                    Method(facts, Handler, name) is { } actual && actual.SequenceEqual(parameters, StringComparer.Ordinal))
+                    Method(facts, type, method) is { } actual && actual.SequenceEqual(parameters, StringComparer.Ordinal))
                     translation.TryAdd(current, code);
         return new(build, false, null, identity, music, combat, known, health, translation.Count == 0 ? null : new(translation), dungeon, schemas);
     }

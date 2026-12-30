@@ -25,6 +25,8 @@ public sealed partial class LiveBackend
         public string? Anchor;
         public CombatTimelineView? Curve;
         public bool Loaded, Loading;
+        /// <summary>名称表变了（见 namesRevision）：例行刷新时重读，读到前保留已显示的内容。</summary>
+        public bool Renamed;
         public int Version;
     }
 
@@ -90,7 +92,7 @@ public sealed partial class LiveBackend
         var history = Read().State.History;
         string[] pending;
         lock (gate)
-            pending = recordDetails.Where(item => !item.Value.Loading && (!item.Value.Loaded || SegmentsChanged(item.Key, item.Value)))
+            pending = recordDetails.Where(item => !item.Value.Loading && (!item.Value.Loaded || item.Value.Renamed || SegmentsChanged(item.Key, item.Value)))
                 .Select(item => item.Key).ToArray();
         foreach (var id in pending) await LoadRecordAsync(id);
 
@@ -131,7 +133,7 @@ public sealed partial class LiveBackend
         lock (gate)
         {
             if (!recordDetails.TryGetValue(id, out var view)) return;
-            target = view.Target; version = ++view.Version; view.Loading = true;
+            target = view.Target; version = ++view.Version; view.Loading = true; view.Renamed = false;
         }
         var token = lifetime.Token;
         if (CombatMapper.IsDungeonRecord(id)) { await LoadDungeonRecordAsync(api, current, id, target, version, token); return; }

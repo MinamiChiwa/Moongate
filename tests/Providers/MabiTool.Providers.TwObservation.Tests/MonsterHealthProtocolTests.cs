@@ -133,6 +133,143 @@ public sealed class MonsterHealthProtocolTests
     }
 
     [Fact]
+    public void BreakMaximumFollowsTheBroadcastKeyedUpdateAndAnOutgrownMaximumBecomesUnknown()
+    {
+        // 破防上限随同场人数提高：与最大 HP 同组同形态，以广播密钥加密下发。
+        static (double?, string?, string?) Gauge(CombatEntityObservation entity) =>
+            (entity.BreakGauge!.Current, entity.BreakGauge.Maximum?.ToString(), entity.BreakGauge.Reason);
+        static byte[] Point(ulong id, float current) => [.. BitConverter.GetBytes(id), .. BitConverter.GetBytes(current), 0];
+        var replay = new Replay();
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingAutomaton, TwAutomatonAppearanceTests.Prefix(entity: Monster, breakPoint: 5f, breakPointMax: 37), 1));
+        var key = Enumerable.Range(40, 16).Select(value => (byte)value).ToArray();
+        replay.Raw(Op.UpdateBreakPointMax, MaxCipher(key, Iv, Monster, 62));    // 还没有广播密钥：忽略
+        replay.Raw(Op.BroadcastKey, BroadcastBody(key, Iv));
+        replay.Raw(Op.UpdateBreakPointMax, MaxCipher(Iv, key, Monster, 62));    // 解不出、其他实体：忽略
+        replay.Raw(Op.UpdateBreakPointMax, MaxCipher(key, Iv, 7777, 62));
+        Assert.Equal((5d, "37", null), Gauge(replay.Entity(Monster)));
+        replay.Raw(Op.UpdateBreakPointMax, MaxCipher(key, Iv, Monster, 62));
+        Assert.Equal((5d, "62", null), Gauge(replay.Entity(Monster)));
+        replay.Raw(Op.SetBreakPoint, Point(Monster, 62f));
+        Assert.Equal((62d, "62", null), Gauge(replay.Entity(Monster)));
+        // 当前值超过记下的上限：上限已变而没有读到更新，按未知处理；读到新上限后恢复。
+        replay.Raw(Op.SetBreakPoint, Point(Monster, 70f));
+        Assert.Equal((70d, null, "combat.breakMaximumUnknown"), Gauge(replay.Entity(Monster)));
+        replay.Raw(Op.UpdateBreakPointMax, MaxCipher(key, Iv, Monster, 75));
+        Assert.Equal((70d, "75", null), Gauge(replay.Entity(Monster)));
+        Assert.Empty(replay.Frames.SelectMany(frame => frame.Gaps));
+    }
+
+    /// <summary>破防开始与结束的正文：实体、类型、剩余秒数、施加者与四个布尔（最后一个为延长）。</summary>
+    private static byte[] BreakBody(ulong id, float seconds, bool extended = false) =>
+        [.. BitConverter.GetBytes(id), .. BitConverter.GetBytes(3), .. BitConverter.GetBytes(seconds), .. BitConverter.GetBytes(Local), 0, 0, 0, extended ? (byte)1 : (byte)0];
+
+    [Fact]
+    public void BreakEndFollowsTheServerRemainingTimeFromTheCaptureMoment()
+    {
+        var replay = new Replay();
+        (double?, double?) Span(ulong id = Monster) => replay.Entity(id).BreakGauge is var gauge ? (gauge!.BreakStartedMs, gauge.BreakEndsMs) : default;
+        static byte[] Point(ulong id, float current) => [.. BitConverter.GetBytes(id), .. BitConverter.GetBytes(current), 0];
+        // Raw 在 Now+10 送入该帧，随后推进 300 ms：起点是收到该帧的时点，不含之后的发布延迟。
+        double Sent() => replay.Now - 300;
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingAutomaton, TwAutomatonAppearanceTests.Prefix(entity: Monster, breakPoint: 50f, breakPointMax: 100), 1));
+        Assert.Equal((null, null), Span());
+        // 破防条没有涨满也进入破防（技能破防）。
+        replay.Raw(Op.BreakOccurred, BreakBody(Monster, 3f));
+        var started = Sent();
+        Assert.Equal((started, started + 3000), Span());
+        // 破防期间破防值更新、再次触发而结束时刻不推后：起止不变。
+        replay.Raw(Op.SetBreakPoint, Point(Monster, 100f));
+        Assert.Equal((started, started + 3000), Span());
+        replay.Raw(Op.BreakOccurred, BreakBody(Monster, (float)((started + 3000 - replay.Now - 10) / 1000)));
+        Assert.Equal((started, started + 3000), (Span().Item1, Math.Round(Span().Item2!.Value)));
+        // 延长：开始时刻不变，结束时刻推后；没有标延长而推后的是新的一次。
+        replay.Raw(Op.BreakOccurred, BreakBody(Monster, 4f, extended: true));
+        Assert.Equal((started, Sent() + 4000), Span());
+        replay.Raw(Op.BreakOccurred, BreakBody(Monster, 12f));
+        Assert.Equal((Sent(), Sent() + 12000), Span());
+        // 换实体编号时沿用原来的开始时刻。
+        started = Sent();
+        replay.Raw(Op.HandoverAutomaton, [.. BitConverter.GetBytes(Monster), .. TwAutomatonAppearanceTests.Prefix(entity: 4990, breakPoint: 100f, breakPointMax: 100)]);
+        Assert.Equal((started, started + 12000), Span(4990));
+        replay.Raw(Op.BreakEnded, BreakBody(4990, 0f));
+        Assert.Equal((null, null), Span(4990));
+        // 归零即结束，没有收到结束消息也一样。
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, 3f));
+        replay.Raw(Op.SetBreakPoint, Point(4990, 0f));
+        Assert.Equal((0d, null, null), (replay.Entity(4990).BreakGauge!.Current, Span(4990).Item1, Span(4990).Item2));
+        // 最后一击同时造成破防：死亡即结束，死后再给出的破防不算。
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, 3f));
+        Assert.NotNull(Span(4990).Item2);
+        replay.Raw(Op.SetDead, DeathBody(4990, true));
+        Assert.Equal((null, null), Span(4990));
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, 3f));
+        Assert.Equal((null, null), Span(4990));
+        replay.Raw(Op.SetDead, DeathBody(4990, false));
+        // 时长超出合理范围、未知实体时忽略；正文读不出只计拒绝，不记缺口。
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, 99999f));
+        replay.Raw(Op.BreakOccurred, BreakBody(7777, 3f));
+        Assert.Equal(0UL, replay.Observer.ProtocolRejections);
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, 3f)[..20]);
+        Assert.Equal((null, null), Span(4990));
+        Assert.Equal(1UL, replay.Observer.ProtocolRejections);
+        // 怪物死亡时的清空消息没有有效时刻（非有限值）：开始当没有，结束照常结束，都不计拒绝。
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, float.NegativeInfinity));
+        Assert.Equal((null, null), Span(4990));
+        replay.Raw(Op.BreakOccurred, BreakBody(4990, 3f));
+        replay.Raw(Op.BreakEnded, BreakBody(4990, float.NaN));
+        Assert.Equal((null, null), Span(4990));
+        Assert.Equal(1UL, replay.Observer.ProtocolRejections);
+        Assert.Empty(replay.Frames.SelectMany(frame => frame.Gaps));
+    }
+
+    [Fact]
+    public void BreakImmunityFollowsTheAppearanceAndItsUpdates()
+    {
+        const long Break = 0x2, SuperArmor = 0x7, Buff = 0x8;
+        static byte[] Immune(ulong id, long flags) => [.. BitConverter.GetBytes(id), .. BitConverter.GetBytes(flags), 0];
+        static byte[] Point(ulong id, float current) => [.. BitConverter.GetBytes(id), .. BitConverter.GetBytes(current), 0];
+        var replay = new Replay();
+        (double?, bool?) Gauge(ulong id = Monster) => replay.Entity(id).BreakGauge is var gauge ? (gauge!.Current, gauge.Immune) : default;
+        // 出现时就免疫破防（全程积累不了的首领）；之后的破防值更新不丢掉这个状态。
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingAutomaton, TwAutomatonAppearanceTests.Prefix(entity: Monster, breakPointMax: 75, immune: SuperArmor), 1));
+        Assert.Equal((0d, true), Gauge());
+        replay.Raw(Op.UpdateImmune, Immune(Monster, Buff));
+        Assert.Equal((0d, (bool?)null), Gauge());
+        replay.Raw(Op.SetBreakPoint, Point(Monster, 40f));
+        // 战斗中途免疫：停在原值，结束后恢复。
+        replay.Raw(Op.UpdateImmune, Immune(Monster, Break | Buff));
+        Assert.Equal((40d, true), Gauge());
+        replay.Raw(Op.SetBreakPoint, Point(Monster, 40f));
+        Assert.Equal((40d, true), Gauge());
+        // 换实体编号以新实体出现时的标志为准。
+        replay.Raw(Op.HandoverAutomaton, [.. BitConverter.GetBytes(Monster), .. TwAutomatonAppearanceTests.Prefix(entity: 4990, breakPoint: 40f, breakPointMax: 75, immune: Break)]);
+        Assert.Equal((40d, true), Gauge(4990));
+        replay.Raw(Op.UpdateImmune, Immune(4990, 0));
+        Assert.Equal((40d, (bool?)null), Gauge(4990));
+        // 未知实体忽略；正文长度不符只计拒绝，不记缺口。
+        replay.Raw(Op.UpdateImmune, Immune(7777, Break));
+        Assert.Equal(0UL, replay.Observer.ProtocolRejections);
+        replay.Raw(Op.UpdateImmune, Immune(4990, Break)[..16]);
+        Assert.Equal((40d, (bool?)null), Gauge(4990));
+        Assert.Equal(1UL, replay.Observer.ProtocolRejections);
+        Assert.Empty(replay.Frames.SelectMany(frame => frame.Gaps));
+    }
+
+    [Fact]
+    public void AMonsterThatAppearsWhileBrokenCarriesItsRemainingTime()
+    {
+        var replay = new Replay();
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingAutomaton,
+            TwAutomatonAppearanceTests.Prefix(entity: Monster, breakPoint: 100f, breakPointMax: 100, breakRemaining: 2.5f), 1));
+        var gauge = replay.Entity(Monster).BreakGauge!;
+        Assert.Equal(2500, gauge.BreakEndsMs!.Value - gauge.BreakStartedMs!.Value, 3);
+        // 不在破防中时带的是默认时刻（很大的负值）。
+        replay.Feed(CombatProtocolTests.Message(Op.AppearingAutomaton,
+            TwAutomatonAppearanceTests.Prefix(entity: Boss, breakPoint: 10f, breakPointMax: 100, breakRemaining: -94608474112f), 1));
+        Assert.Null(replay.Entity(Boss).BreakGauge!.BreakEndsMs);
+    }
+
+    [Fact]
     public void DeathMarksTheEntityAndDisappearanceRemovesItAfterOneScopeFrame()
     {
         var replay = new Replay();

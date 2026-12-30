@@ -132,6 +132,40 @@ public sealed class TwBuildVerificationTests
         Assert.True(TwBuildVerification.Verify(Build, Facts(_ => { })).ProtocolTranslation.IsEmpty);
     }
 
+    /// <summary>破防开始与结束同为可选协议，按复制方法的签名核对；签名不同时不解析，战斗能力照常启用。</summary>
+    [Fact]
+    public void BreakStateProtocolsAreOptionalAndMatchedByTheReplicatedSignature()
+    {
+        string[] signature = ["Shared.GameLogic.ChannelObjects.Actors.ActorStates.BreakStateType", "Shared.Protocols.ProtocolDatas.ReplicatedDatas.ReplicatedTime",
+            "Shared.ChannelObjects.ChannelObjectId", "bool", "bool", "bool", "bool"];
+        void Add(JsonObject baseline, string method, int code, string[] parameters)
+        {
+            baseline["protocols"]!["REPLICATION_ActorBreak_" + method + "_REPL"] = code;
+            baseline["replicated"]!["IActorBreakReplicated." + method] = new JsonArray(parameters.Select(value => (JsonNode?)value).ToArray());
+        }
+        Assert.Contains("Shared.Protocols.Replications.IReplicatedGroups.IActorBreakReplicated", TwBuildVerification.Interfaces);
+        var verdict = TwBuildVerification.Verify(Build, Facts(baseline => { Add(baseline, "BreakOccurred", 170990, signature); Add(baseline, "BreakEnded", 170991, signature); }));
+        Assert.Equal((true, Tw20261110CombatProtocol.BreakOccurred, Tw20261110CombatProtocol.BreakEnded),
+            (verdict.Combat.Enabled, verdict.ProtocolTranslation.ToBaseline(170990), verdict.ProtocolTranslation.ToBaseline(170991)));
+        var changed = TwBuildVerification.Verify(Build, Facts(baseline => Add(baseline, "BreakOccurred", 170990, signature[..6])));
+        Assert.Equal((true, true), (changed.Combat.Enabled, changed.ProtocolTranslation.IsEmpty));
+    }
+
+    [Fact]
+    public void TheImmunityProtocolIsOptionalAndMatchedByTheReplicatedSignature()
+    {
+        TwBuildVerdict Verify(params string[] signature) => TwBuildVerification.Verify(Build, Facts(baseline =>
+        {
+            baseline["protocols"]!["REPLICATION_Immune_UpdateImmune_REPL"] = 170990;
+            baseline["replicated"]!["IImmuneReplicated.UpdateImmune"] = new JsonArray(signature.Select(value => (JsonNode?)value).ToArray());
+        }));
+        Assert.Contains("Shared.Protocols.Replications.IReplicatedGroups.IImmuneReplicated", TwBuildVerification.Interfaces);
+        var verdict = Verify("Shared.GameLogic.ChannelObjects.Actors.ImmuneFlags", "bool");
+        Assert.Equal((true, Tw20261110CombatProtocol.UpdateImmune), (verdict.Combat.Enabled, verdict.ProtocolTranslation.ToBaseline(170990)));
+        var changed = Verify("Shared.GameLogic.ChannelObjects.Actors.ImmuneFlags");
+        Assert.Equal((true, true), (changed.Combat.Enabled, changed.ProtocolTranslation.IsEmpty));
+    }
+
     /// <summary>
     /// 台服 2026-12-16：角色与自动体出现经过的 ActorDisplayReplicatedData 中间插入 MoveAnimSpeed，频道全局数据末尾增加字段。
     /// 按客户端生成解码字段表后全部能力启用，结论带字段表；所需字段改名则身份停用，其余随之停用。

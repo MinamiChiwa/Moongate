@@ -53,6 +53,35 @@ public sealed class CombatCurrentTargetTests
     }
 
     [Fact]
+    public void TheCurrentTargetCarriesItsOwnBreakGauge()
+    {
+        static CombatBreakGauge Gauge(double current, ulong maximum, double at) => new(current, new(maximum), At.AddMilliseconds(at), ObservationQuality.Confirmed);
+        var driver = new Driver { Entities = All(Mob(A) with { BreakGauge = Gauge(10, 50, 0) }, Mob(B)) };
+        driver.Hit(1000, A);
+        Assert.Equal((10d, 50UL), (driver.Target!.BreakGauge!.Current, driver.Target.BreakGauge.Maximum!.Value.Value));
+        // 正在进行的破防起止随目标给出；不成对、先后颠倒或超过 10 分钟的时点丢弃，破防值保留。
+        foreach (var (from, to, kept) in new (double?, double?, bool)[] { (1000, 4000, true), (1000, null, false), (4000, 1000, false), (0, 600_001, false) })
+        {
+            driver.Entities = All(Mob(A) with { BreakGauge = Gauge(50, 50, 1000) with { BreakStartedMs = from, BreakEndsMs = to } }, Mob(B));
+            driver.Step(driver.Now + 1);
+            Assert.Equal((50d, kept ? from : null, kept ? to : null),
+                (driver.Target!.BreakGauge!.Current, driver.Target.BreakGauge.BreakStartedMs, driver.Target.BreakGauge.BreakEndsMs));
+        }
+        // 只有破防值变化：当前目标随之更新；来源之后不再附带时沿用上次的值。
+        driver.Entities = All(Mob(A) with { BreakGauge = Gauge(50, 50, 1100) }, Mob(B));
+        driver.Step(1100);
+        Assert.Equal(50d, driver.Target!.BreakGauge!.Current);
+        driver.Entities = All(Mob(A), Mob(B));
+        driver.Step(1200);
+        Assert.Equal(50d, driver.Target!.BreakGauge!.Current);
+        // 换到没有读到破防值的目标：为空，不沿用前一个目标的。
+        driver.Main = new(B, At.AddMilliseconds(1300), 1300);
+        driver.Hit(1300, B);
+        Assert.Equal(CombatSession.EntityId(B), driver.Target!.EntityId);
+        Assert.Null(driver.Target.BreakGauge);
+    }
+
+    [Fact]
     public void ChangingTheMainTargetSwitchesAtOnceBeforeTheNewTargetIsHit()
     {
         var driver = new Driver();
@@ -135,18 +164,85 @@ public sealed class CombatCurrentTargetTests
     }
 
     [Fact]
-    public void LockedEncryptedTargetRedirectsToTheUpdatingBoss()
+    public void ALockedTargetKeepsItsOwnHealthNextToAnUpdatingBoss()
     {
         var driver = new Driver { Entities = All(Mob(BossKey, 1500, boss: true, encrypted: true), Mob(Locked, 2000, encrypted: true, updated: false)) };
         driver.Hit(1000, Locked, 1000);
+        // 刚打上时血量更新可能还没到，不标锁血；连续命中跨过 1.5 秒仍没有变化才标。
+        Assert.Equal((CombatSession.EntityId(Locked), "read"), (driver.Target!.EntityId, driver.Target.Health!.State));
+        driver.Hit(1800, Locked, 1000);
+        driver.Hit(2400, Locked, 1000);
+        Assert.Equal("read", driver.Target!.Health!.State);
+        driver.Hit(2500, Locked, 1000);
         var target = driver.Target!;
-        Assert.Equal((CombatSession.EntityId(BossKey), CombatSession.EntityId(Locked)), (target.EntityId, target.RedirectedFrom));
-        var locked = driver.Session.Capture().Workspace.Entities.Single(entity => entity.Key == Locked).Health!;
-        Assert.Equal(("shared", "combat.healthShared"), (locked.State, locked.Reason));
-        // 没有可改指的首领：保留原目标与其血量状态。
-        var alone = new Driver { Entities = All(Mob(Locked, 2000, encrypted: true, updated: false)) };
-        alone.Hit(1000, Locked, 1000);
-        Assert.Equal((CombatSession.EntityId(Locked), (string?)null, "shared"), (alone.Target!.EntityId, alone.Target.RedirectedFrom, alone.Target.Health!.State));
+        Assert.Equal((CombatSession.EntityId(Locked), "locked", "combat.healthLocked", 2000UL),
+            (target.EntityId, target.Health!.State, target.Health.Reason, target.Health.Current!.Value.Value));
+        // 没有打过的目标不标；血量一变就恢复。
+        Assert.All(driver.Session.Capture().Workspace.Entities.Where(entity => entity.Key != Locked && entity.Health is not null), entity => Assert.Equal("read", entity.Health!.State));
+        driver.Entities = All(Mob(BossKey, 1500, boss: true, encrypted: true), Mob(Locked, 1800, encrypted: true));
+        driver.Hit(3100, Locked, 1000);
+        Assert.Equal("read", driver.Target!.Health!.State);
+    }
+
+    // 首领中途的锁血阶段：伤害照常显示，血量停在原处；停手不算锁血，机关（训练木桩）不掉血、血量更新解不开也不算。
+    [Fact]
+    public void ABossWhoseHealthStopsMovingUnderHitsIsLockedUntilItMovesAgain()
+    {
+        var driver = new Driver { Entities = All(Mob(BossKey, 1500, boss: true, encrypted: true)) };
+        string State() => driver.Target!.Health!.State;
+        ulong health = 1500;
+        for (var at = 1000; at <= 5000; at += 400)
+        {
+            driver.Entities = All(Mob(BossKey, health -= 10, boss: true, encrypted: true));
+            driver.Hit(at, BossKey);
+            Assert.Equal("read", State());
+        }
+        // 最后一次掉血之后停手 3 秒再打几下，血量更新稍晚才到：命中没有连续，不标。
+        foreach (var at in new[] { 8000, 8010, 8020 }) driver.Hit(at, BossKey);
+        Assert.Equal("read", State());
+        driver.Entities = All(Mob(BossKey, health -= 10, boss: true, encrypted: true));
+        for (var at = 9000; at <= 10_600; at += 400) driver.Hit(at, BossKey);
+        Assert.Equal(("locked", health), (State(), driver.Target!.Health!.Current!.Value.Value));
+        // 判为锁血后中途停手再打仍是锁血，血量变化时恢复。
+        driver.Hit(13_000, BossKey);
+        Assert.Equal("locked", State());
+        driver.Entities = All(Mob(BossKey, health -= 10, boss: true, encrypted: true));
+        driver.Hit(13_400, BossKey);
+        Assert.Equal(("read", health), (State(), driver.Target!.Health!.Current!.Value.Value));
+
+        var gimmick = new Driver { Entities = All(Mob(BossKey, 2000) with { ActorType = "gimmick" }) };
+        for (var at = 1000; at <= 4000; at += 300) gimmick.Hit(at, BossKey);
+        Assert.Equal("read", gimmick.Target!.Health!.State);
+
+        var boss = Mob(BossKey, 1500, boss: true, encrypted: true);
+        var unreadable = new Driver { Entities = All(boss with { Health = boss.Health! with { Reason = "combat.healthUndecryptable" } }) };
+        for (var at = 1000; at <= 4000; at += 300) unreadable.Hit(at, BossKey);
+        Assert.Equal(("read", "combat.healthUndecryptable"), (unreadable.Target!.Health!.State, unreadable.Target.Health.Reason));
+    }
+
+    [Fact]
+    public void TwinBossesShowTheirOwnNameHealthAndBreakGauge()
+    {
+        static CombatBreakGauge Gauge(double current, double at) => new(current, new(150), At.AddMilliseconds(at), ObservationQuality.Confirmed);
+        CombatEntityObservation Black(CombatBreakGauge? gauge, bool dead = false) => Mob(Locked, 2000, encrypted: true, updated: false, dead: dead) with { BreakGauge = gauge };
+        var white = Mob(BossKey, 1500, boss: true, encrypted: true) with { BreakGauge = Gauge(40, 0) };
+        (string Id, ulong Health, double Break, double? Ends) Shown(Driver value) => (value.Target!.EntityId, value.Target.Health!.Current!.Value.Value,
+            value.Target.BreakGauge!.Current!.Value, value.Target.BreakGauge.BreakEndsMs);
+        var driver = new Driver { Entities = All(white, Black(Gauge(90, 0))) };
+        driver.Hit(1000, Locked, 1000);
+        Assert.Equal((CombatSession.EntityId(Locked), 2000UL, 90d, (double?)null), Shown(driver));
+        // 黑的破防倒计时还没走完时白的也破防：切换之前整块都是黑的，切换之后整块都是白的，两只的数值不混在一起。
+        driver.Entities = All(white, Black(Gauge(150, 1100) with { BreakStartedMs = 1100, BreakEndsMs = 16_100 }));
+        driver.Hit(1100, Locked, 1000);
+        Assert.Equal((CombatSession.EntityId(Locked), 2000UL, 150d, 16_100d), Shown(driver));
+        driver.Entities = All(white with { BreakGauge = Gauge(150, 11_000) with { BreakStartedMs = 11_000, BreakEndsMs = 26_000 } },
+            Black(Gauge(150, 1100) with { BreakStartedMs = 1100, BreakEndsMs = 16_100 }));
+        driver.Hit(10_900, Locked, 1000);
+        driver.Hit(11_000, BossKey, 1000);
+        Assert.Equal((CombatSession.EntityId(Locked), 2000UL, 150d, 16_100d), Shown(driver));
+        driver.Main = new(BossKey, At.AddMilliseconds(11_100), 11_100);
+        driver.Hit(11_100, BossKey);
+        Assert.Equal((CombatSession.EntityId(BossKey), 1500UL, 150d, 26_000d), Shown(driver));
     }
 
     [Fact]
