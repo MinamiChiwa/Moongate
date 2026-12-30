@@ -29,8 +29,9 @@ public sealed record CombatBackendState(bool Connected, bool Bound, CombatWorksp
 /// <summary>记录明细窗口的后端状态：记录文档、窗口里的目标筛选、按该记录读取的范围汇总及读取失败的错误码。</summary>
 /// <param name="Loaded">这条记录已读取过一次（成功或得到错误码）。</param>
 /// <param name="Unsupported">后端不提供记录明细。</param>
+/// <param name="Run">合并记录的那一局副本（见 <see cref="CombatMapper.DungeonRecordId"/>）；单条记录为空。</param>
 public sealed record CombatRecordState(bool Connected, string Id, CombatEncounter? Record, string? Target, CombatRangeSummary? Range,
-    string? Problem, bool Loaded = true, bool Unsupported = false);
+    string? Problem, bool Loaded = true, bool Unsupported = false, CombatDungeonRun? Run = null);
 
 /// <summary>
 /// 把后端战斗契约排成页面数据。数值、比率分母和可用性都取自契约字段；
@@ -96,7 +97,7 @@ public static partial class CombatMapper
             EffectChips(ordered, effectEntities, effectTarget),
             Effects(selected is not null && state.TargetEffects?.Snapshot.EntityKey == selected.Key ? state.TargetEffects : null,
                 entities, local, state.Coverage, state.TargetEffectsAt != 0 ? state.TargetEffectsAt : EffectsAt(state), selected?.Id ?? string.Empty),
-            state.History.Select(History).ToList(),
+            HistoryRows(state.History, state.Workspace?.Dungeon),
             new(state.Connected && state.Bound && !observing, observing, observing && encounter is { Summary.Final: false },
                 observing && encounter is { Summary.Final: false }, observing && encounter is not null, state.Connected),
             shown is null ? [] : Traits(shown.Skills),
@@ -150,10 +151,28 @@ public static partial class CombatMapper
         return PercentTenths((int)((dealt * 2000 + whole) / (whole * 2)));
     }
 
-    /// <summary>首领贡献的说明，明细表的列提示与血量区块的悬停提示共用。</summary>
+    /// <summary>本人贡献的说明，明细表的列提示、血量区块与目标卡片的悬停提示共用。</summary>
     public static string ContributionTip => Pick(
-        "本人输出贡献 = 本人对这只首领造成的伤害 ÷ 首领最大血量。只计打在这只首领身上的伤害（计入召唤物时含召唤物）；最后一击超出剩余血量的部分也算在内，最高显示 100%。",
-        "本人輸出貢獻 = 本人對這隻首領造成的傷害 ÷ 首領最大血量。只計打在這隻首領身上的傷害（計入召喚物時含召喚物）；最後一擊超出剩餘血量的部分也算在內，最高顯示 100%。");
+        "本人输出贡献 = 本人对这个目标造成的伤害 ÷ 目标最大血量。只计打在这个目标身上的伤害（计入召唤物时含召唤物）；最后一击超出剩余血量的部分也算在内，最高显示 100%。",
+        "本人輸出貢獻 = 本人對這個目標造成的傷害 ÷ 目標最大血量。只計打在這個目標身上的傷害（計入召喚物時含召喚物）；最後一擊超出剩餘血量的部分也算在內，最高顯示 100%。");
+
+    /// <summary>
+    /// 记录明细主数据里的“本人贡献”，随所选目标变化：选中目标时为对它的贡献；未选时范围里只有一只首领（或只有一个目标）就取它，
+    /// 其余提示先选目标。最大血量没有读到时为“—”并写明。
+    /// </summary>
+    internal static KpiTile ContributionTile(CombatRangeSummary? range)
+    {
+        var label = Pick("本人贡献", "本人貢獻");
+        if (range is null) return new(label, Dash, false);
+        var bosses = range.RangeTargets.Where(group => group.IsBoss == true).ToList();
+        var group = range.TargetId is { } chosen ? range.RangeTargets.FirstOrDefault(item => item.Key == chosen)
+            : bosses.Count == 1 ? bosses[0] : range.RangeTargets.Count == 1 ? range.RangeTargets[0] : null;
+        if (group is null) return new(label, Dash, false, Pick("选中目标后显示", "選取目標後顯示"));
+        var name = GroupName(group, target: true);
+        return group.HealthMaximum?.Value is { } maximum && maximum > 0
+            ? new(label, Contribution(group.AttributedDamage.Value, maximum), false, Pick($"{name} · 最大血量 {Number(maximum)}", $"{name} · 最大血量 {Number(maximum)}"))
+            : new(label, Dash, false, Pick($"{name} · 最大血量未读取", $"{name} · 最大血量未讀取"));
+    }
 
     /// <summary>
     /// 当前攻击目标的血量：目标、切换与清空都取后端 currentTarget，这里只排版。能力停用时只给停用说明；没有当前目标时为空。
@@ -227,9 +246,13 @@ public static partial class CombatMapper
             : !state.Connected && state.Range is null ? Pick("未连接后端", "未連接後端")
             : !state.Loaded ? Pick("正在读取记录…", "正在讀取紀錄…")
             : data.Scope?.Problem ?? string.Empty;
-        if (summaryOnly) data = data with { Kpis = Kpis(null, state.Record, false, state.Record!.Record?.Measurement, null, false) };
-        // 记录覆盖的那一局取记录文档上的 dungeon（没有时取按记录读取的范围结果），算到记录结束时。
-        var run = state.Record?.Dungeon ?? state.Range?.Result.Dungeon;
+        data = data with
+        {
+            Kpis = summaryOnly ? Kpis(null, state.Record, false, state.Record!.Record?.Measurement, null, false)
+                : [.. data.Kpis, ContributionTile(state.Range)]
+        };
+        // 记录覆盖的那一局：副本记录为合并的这一局，其余取记录文档上的 dungeon（没有时取按记录读取的范围结果），算到记录结束时。
+        var run = state.Run ?? state.Record?.Dungeon ?? state.Range?.Result.Dungeon;
         return data with
         {
             ScopeDungeon = Dungeon(run, RecordClock(record)),
@@ -239,7 +262,7 @@ public static partial class CombatMapper
             SelectedScope = scope, SelectedTarget = summaryOnly ? null : state.Target,
             // 刚换目标、新目标的结果还没到：窗口保留上一次的数值，只移动选中标记。
             Pending = !summaryOnly && state.Range is { } shown && shown.TargetId != state.Target,
-            RecordInfo = RecordHeaderOf(record, summaryOnly)
+            RecordInfo = state.Run is { } merged ? DungeonHeaderOf(merged, record) : RecordHeaderOf(record, summaryOnly)
         };
     }
 
@@ -664,7 +687,9 @@ public static partial class CombatMapper
         var total = range.RangeDamage.Value;
         var ratio = total.IsZero ? 0 : (double)damage / (double)total;
         var name = RangeTargetName(state);
-        return new(name.Text, Number(damage), total.IsZero ? Dash : Percent(ratio), ratio, name.Tip);
+        var maximum = range.RangeTargets.FirstOrDefault(group => group.Key == range.TargetId)?.HealthMaximum?.Value;
+        return new(name.Text, Number(damage), total.IsZero ? Dash : Percent(ratio), ratio, name.Tip)
+            { HealthShare = maximum is { } most && most > 0 ? Pick("本人贡献 ", "本人貢獻 ") + Contribution(damage, most) : string.Empty };
     }
 
     // 选中目标的名称：范围汇总的 targetResolvedName，没有时取范围内同一目标分组的 resolvedName。
@@ -1140,8 +1165,8 @@ public static partial class CombatMapper
                 ElementSummary(group.ElementCounts is { } elements ? ElementCounts(elements).ToList() : null,
                     group.EventCount.Value), GroupDisplay(group, targets).Tip, TagCellsOf(group),
                 total.IsZero ? 0 : (double)damage / (double)total,
-                // 首领目标的本人输出贡献；不是首领（含旧记录）时为空串，最大 HP 未读取时为“—”。
-                targets && group.IsBoss == true ? Contribution(damage, group.HealthMaximum?.Value) : string.Empty);
+                // 对目标的本人输出贡献；首领的最大 HP 未读取时为“—”，其他目标（含旧记录）没有最大 HP 时为空串。
+                targets && (group.IsBoss == true || group.HealthMaximum is not null) ? Contribution(damage, group.HealthMaximum?.Value) : string.Empty);
         }).ToList();
 
     // 分组的显示名：后端 resolvedName 的游戏原文；名称缺失时为“未知技能／未知目标”（名称表读取中为“名称读取中”），提示写出编号与原因；

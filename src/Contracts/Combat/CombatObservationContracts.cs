@@ -191,8 +191,8 @@ public sealed record CombatDamageClassificationCounts(UInt64String Direct, UInt6
 /// 玩家与 other-* 分组为空。breakedHitCount 为“无防备”次数，breakOccurredCount 为“破防”次数；两者与首击、普通攻击、多段及元素次数
 /// 统计全部已归属伤害（直接、间接、持续），分母为 eventCount；AdditionalHitCount（“追加打擊”）同此口径，旧历史为空。FirstDamageAt／LastDamageAt 为本组第一次与最近一次计入伤害的观测时刻
 /// （目标分组即该目标在本段或范围内首次出现与最近受击的时刻），旧历史为空。
-/// IsBoss 与 HealthMaximum 只出现在目标分组：IsBoss 为该目标受击时带首领标志，HealthMaximum 为受击时观测到的最大 HP 中的最大值（未读取时为空）；
-/// 本人对首领的输出贡献 = AttributedDamage ÷ HealthMaximum。旧历史与非首领目标没有这两项。
+/// IsBoss 与 HealthMaximum 只出现在目标分组：IsBoss 为该目标受击时带首领标志，HealthMaximum 为受击时观测到的最大 HP 中的最大值（未读取、
+/// 或血量由同场首领体现时为空）；本人对目标的输出贡献 = AttributedDamage ÷ HealthMaximum。旧历史没有这两项，或只有首领带 HealthMaximum。
 /// </summary>
 public sealed record CombatDamageGroup(string Key, string Name, CombatDamageTotals Amounts,
     DamageAmountString AttributedDamage, UInt64String EventCount, UInt64String? HitCount, UInt64String? CriticalCount,
@@ -415,8 +415,9 @@ public sealed record CombatDisplayLatencyReport(int Samples, int TotalSamples, d
 public sealed record CombatDisplayLatencyReceipt(bool Recorded);
 
 /// <summary>
-/// 按“时间范围 × 目标”重新统计的查询。Scope 为 <c>encounter</c>（一个战斗记录，含定时测量与保存的记录）或
-/// <c>observation</c>（一次观察里当前整场的全部自动分段）。FromMs/ToMs 相对记录开始，省略为整段；TargetId 为目标实体 ID。
+/// 按“时间范围 × 目标”重新统计的查询。Scope 为 <c>encounter</c>（一个战斗记录，含定时测量与保存的记录）、
+/// <c>observation</c>（一次观察里当前整场的全部自动分段）或 <c>dungeon</c>（EncounterId 所在的一局副本：同一次观察里属于这一局的全部已结束自动分段）。
+/// FromMs/ToMs 相对记录开始，省略为整段，只用于 encounter；TargetId 为目标实体 ID。
 /// </summary>
 public sealed record CombatRangeQuery(string Scope, string? EncounterId = null, string? ObservationId = null,
     double? FromMs = null, double? ToMs = null, string? TargetId = null);

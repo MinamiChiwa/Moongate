@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using MabiTool.Contracts;
+using MabiTool.Desktop.Backend;
 
 namespace MabiTool.Desktop.Tests;
 
@@ -287,7 +288,9 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
                         false, Epoch, new(1)));
                 case ("GET", "/api/v1/combat/snapshot"):
                     return Json(new CombatSnapshot(Epoch, "cursor", new(workspaceRevision), Workspace(), new(history.Count, new(0), 0, new(0), false, 0, new(0))));
-                case ("GET", "/api/v1/combat/encounters"): return Json(new CombatEncounterPage(history.ToArray(), null, new(historyRevision)));
+                case ("GET", "/api/v1/combat/encounters"): return Json(HistoryPage(0));
+                case ("POST", "/api/v1/combat/encounters/query"):
+                    return Json(HistoryPage(int.Parse(JsonSerializer.Deserialize<CombatEncounterQuery>(content!.ReadAsStream(), ContractJson.Options)!.Cursor!)));
                 case ("GET", "/api/v1/game/connector"): return connector is { } state ? Json(state) : NotFound();
                 case ("POST", "/api/v1/game/connector/commands"):
                     connectorCommands.Add(JsonSerializer.Deserialize<GameConnectorCommand>(content!.ReadAsStream(), ContractJson.Options)!);
@@ -308,6 +311,7 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
                 {
                     var query = JsonSerializer.Deserialize<CombatRangeQuery>(content!.ReadAsStream(), ContractJson.Options)!;
                     if (rangeMissing > 0 && query.EncounterId == encounterId) { rangeMissing--; return NotFound(); }
+                    if (query.Scope == "dungeon") return DungeonRange(query) is { } run ? Json(run) : NotFound();
                     var source = query.EncounterId is { } id ? Find(id) : Current() ?? history.FirstOrDefault();
                     return source is null ? NotFound() : Json(Range(source, query));
                 }
@@ -325,7 +329,21 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
             if (method == "GET" && parts is [_, "api", "v1", "combat", "entities", var entity, "effects"])
                 return effectRevisions.ContainsKey(entity) ? Json(Effects(entity)) : NotFound();
             if (method == "GET" && parts is [_, "api", "v1", "combat", "encounters", var encounter])
-                return Find(encounter) is { } found ? Json(found) : NotFound();
+            {
+                if (Find(encounter) is not { } found) return NotFound();
+                var reply = Json(found);
+                reply.Headers.ETag = new($"\"{found.Id}-{found.Revision}\"");
+                return reply;
+            }
+            if (method == "POST" && parts is [_, "api", "v1", "combat", "encounters", var favored, "favorite"])
+            {
+                var index = history.FindIndex(item => item.Id == favored);
+                if (index < 0) return NotFound();
+                history[index] = history[index] with { Revision = new(history[index].Revision.Value + 1),
+                    Favorite = JsonSerializer.Deserialize<CombatFavoriteRequest>(content!.ReadAsStream(), ContractJson.Options)!.Favorite };
+                historyRevision++;
+                return Json(history[index]);
+            }
             if (method == "POST" && parts is [_, "api", "v1", "combat", "encounters", var timeline, "timeline", "query"])
                 return Find(timeline) is { } source ? Json(Timeline(source)) : NotFound();
             return NotFound();
@@ -343,6 +361,43 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
     private CombatEncounter? Find(string id) => id == encounterId ? Current()
         : id == measurement.MeasurementId && Current() is { } live ? live with { Id = id }
         : history.FirstOrDefault(item => item.Id == id);
+
+    // 每页 25 段；游标为下一页的起点。
+    private CombatEncounterPage HistoryPage(int start) => new(history.Skip(start).Take(25).ToArray(),
+        history.Count > start + 25 ? $"{start + 25}" : null, new(historyRevision));
+
+    /// <summary>一局副本里又结束了一段：打的是 <paramref name="target"/> 这一个目标，最大血量为伤害的 4 倍。</summary>
+    public void FinishRoom(string runId, string target, long amount, CombatDungeonRunState state = CombatDungeonRunState.InProgress, string? id = null)
+    {
+        CombatEncounter closed;
+        lock (gate)
+        {
+            roomNumber++;
+            closed = Encounter(id ?? $"enc-r{roomNumber}", amount, 10_000, final: true, revision: 1);
+            closed = closed with
+            {
+                StartedAt = Start.AddMinutes(roomNumber), EndedAt = Start.AddMinutes(roomNumber).AddSeconds(10),
+                Targets = [Group(target, target, amount, 5) with { HealthMaximum = new((ulong)amount * 4) }],
+                Dungeon = new(runId, new(3101), Start, 0, null, state, null, [], Name: new("dungeon", new(3101), "死靈祭壇", CombatNames.Resolved))
+            };
+            history.Insert(0, closed);
+            historyRevision++;
+        }
+        Push("combat.encounter.closed", closed.Id, 1, new CombatEncounterClosed("owner", ObservationId, closed.Id, closed.Revision, closed.Summary, "combat-left"));
+    }
+
+    private int roomNumber;
+
+    private CombatRangeSummary? DungeonRange(CombatRangeQuery query)
+    {
+        if (Find(query.EncounterId!)?.Dungeon is not { } run) return null;
+        var rooms = history.Where(item => item.Record is null && item.Dungeon?.RunId == run.RunId).OrderBy(item => item.StartedAt).ToList();
+        var targets = rooms.SelectMany(item => item.Targets).ToArray();
+        long Sum(IEnumerable<CombatDamageGroup> groups) => groups.Sum(group => (long)group.AttributedDamage.Value);
+        var merged = Encounter("dungeon:" + run.RunId, Sum(targets.Where(group => query.TargetId is null || group.Key == query.TargetId)),
+            rooms.Sum(item => item.Summary.DurationMs), final: true, revision: 1) with { Targets = targets, Dungeon = rooms[^1].Dungeon, Segment = null };
+        return Range(merged, query) with { EncounterIds = rooms.Select(item => item.Id).ToArray(), RangeDamage = new(new BigInteger(Sum(targets))) };
+    }
 
     private void Push<T>(string type, string resource, ulong revision, T data) where T : notnull
     {

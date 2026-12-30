@@ -447,9 +447,14 @@
                 </StackPanel>
               </DockPanel>
               <controls:MeterBar Value="{Binding TargetDetail.Ratio, FallbackValue=0}" Fill="{StaticResource CombatBrush}" Track="{DynamicResource TrackBrush}" />
-              <TextBlock Classes="name muted" FontSize="12">
-                <Run Text="{DynamicResource C.MyContribution}" /><Run Text=" " /><Run Text="{Binding TargetDetailDamage}" />
-              </TextBlock>
+              <DockPanel>
+                <TextBlock x:Name="TargetDetailHealthShare" DockPanel.Dock="Right" Classes="name muted" FontSize="12" Margin="12,0,0,0"
+                           Text="{Binding TargetDetail.HealthShare, FallbackValue=''}" ToolTip.Tip="{Binding TargetDetail.HealthShareTip, FallbackValue=''}"
+                           IsVisible="{Binding TargetDetail.HasHealthShare, FallbackValue=False}" />
+                <TextBlock Classes="name muted" FontSize="12">
+                  <Run Text="{DynamicResource C.MyContribution}" /><Run Text=" " /><Run Text="{Binding TargetDetailDamage}" />
+                </TextBlock>
+              </DockPanel>
             </StackPanel>
           </Border>
 

@@ -359,6 +359,13 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
                         await ETagAsync(api, encounter.Id, token), token);
                     selection.Follow(issuedAt, "segment", liveToo: true);
                     break;
+                case CombatIntent.ToggleFavorite when CombatMapper.IsDungeonRecord(targetId):
+                    // 副本记录的收藏作用于这一局的全部分段：还有没收藏的就全部收藏，已全部收藏时全部取消。
+                    var segments = CombatMapper.DungeonSegments(current.History, targetId!);
+                    var keep = !segments.All(item => item.Favorite);
+                    foreach (var (segment, index) in segments.Where(item => item.Favorite != keep).Select((item, index) => (item, index)))
+                        await api.FavoriteCombatEncounterAsync(segment.Id, new(keep), $"{key}-{index}", await ETagAsync(api, segment.Id, token), token);
+                    break;
                 case CombatIntent.ToggleFavorite when targetId is not null:
                     var favorite = current.History.FirstOrDefault(item => item.Id == targetId)?.Favorite ?? false;
                     await api.FavoriteCombatEncounterAsync(targetId, new(!favorite), key,
@@ -659,7 +666,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
 
         // 相互独立的读取并行发出。
         var snapshotRead = (flags & Due.Snapshot) != 0 ? api.GetCombatSnapshotAsync(token) : null;
-        var historyRead = (flags & Due.History) != 0 || historyPage is null ? api.GetCombatEncountersAsync(token) : null;
+        var historyRead = (flags & Due.History) != 0 || historyPage is null ? ReadHistoryAsync(api, token) : null;
         // 测量事件只在阶段变化时到达；等待或计时中随每轮读取（与快照同一节拍）取得累计伤害与 DPS。
         bool measuring;
         lock (gate) measuring = MeasurementActive;

@@ -88,7 +88,7 @@ public sealed class CombatPageTests
 
         Assert.Same(model.Data.Targets, model.Rows);
         Assert.Equal("目标", model.NameColumn);
-        // 按目标且有首领行时，占比后多一列“首领贡献”；按技能没有这一列。
+        // 按目标且有目标读到最大血量时，占比后多一列“本人贡献”；按技能没有这一列。
         Assert.Equal(["name", "damage", "share", "contribution", "hits"], model.DamageColumns.Take(5).Select(column => column.Id));
         Assert.Equal(["16.1%", "", ""], model.Rows.Select(row => row.Contribution));
         Assert.Empty(LayoutProbe.FindTextOverflow(window));

@@ -309,7 +309,7 @@ public sealed class CombatRangeMapperTests
         var data = CombatMapper.MapRecord(new(true, saved.Id, saved, null, Range(saved, null) with { Scope = "encounter" }, null));
         Assert.Equal(("首领战", true, false), (data.RecordInfo!.Name, data.RecordInfo.DataIncomplete, data.RecordInfo.SummaryOnly));
         Assert.StartsWith("保存于 ", data.RecordInfo.When);
-        Assert.Equal(["100", "1,000", "0:10", "10"], data.Kpis.Select(tile => tile.Value));
+        Assert.Equal(["100", "1,000", "0:10", "10", "—"], data.Kpis.Select(tile => tile.Value));
         Assert.Equal(["重擊"], data.Skills.Select(row => row.Name));
         Assert.Equal(2, data.Targets.Count);
         Assert.Equal(["全部", "巨魔弓手", "巨魔弓手"], data.RangeTargets!.Select(chip => chip.Name));
@@ -336,6 +336,78 @@ public sealed class CombatRangeMapperTests
         Assert.Null(old.Healing);
         Assert.Equal(string.Empty, old.Scope!.Problem);
         Assert.Equal(string.Empty, old.RecordInfo.GapNote);
+    }
+
+    // 记录明细主数据的“本人贡献”随所选目标变化：伤害 ÷ 目标最大血量。未选目标时取唯一的首领，没有就提示先选；最大血量没读到写“—”。
+    [AvaloniaFact]
+    public void RecordDetailShowsMyContributionToTheSelectedTarget()
+    {
+        var stored = Encounter("enc-r", 1000, 10000, [], 100);
+        CombatDamageGroup boss = Group("boss", "大巫妖", 600, 6) with { IsBoss = true, HealthMaximum = new(4_000) },
+            mob = Group("mob", "骷髏", 300, 3) with { HealthMaximum = new(300) }, old = Group("old", "蝙蝠", 100, 1);
+        KpiTile Show(string? target, params CombatDamageGroup[] targets) => CombatMapper.MapRecord(new(true, stored.Id, stored, target,
+            Range(stored, target) with { Scope = "encounter", RangeTargets = targets }, null)).Kpis[^1];
+
+        Assert.Equal(("本人贡献", "15.0%", "大巫妖 · 最大血量 4,000"), (Show(null, boss, mob, old).Label, Show(null, boss, mob, old).Value, Show(null, boss, mob, old).Note));
+        Assert.Equal(("100.0%", "骷髏 · 最大血量 300"), (Show("mob", boss, mob, old).Value, Show("mob", boss, mob, old).Note));
+        Assert.Equal(("—", "蝙蝠 · 最大血量未读取"), (Show("old", boss, mob, old).Value, Show("old", boss, mob, old).Note));
+        // 只有一个目标就取它；多个普通目标或多只首领时先选目标。
+        Assert.Equal("100.0%", Show(null, mob).Value);
+        Assert.Equal(("—", "选中目标后显示"), (Show(null, mob, old).Value, Show(null, mob, old).Note));
+        Assert.Equal("—", Show(null, boss, boss with { Key = "boss-2" }).Value);
+
+        // 页面选中目标的卡片同样写出；没有最大血量时不写。
+        TargetDetailView Detail(string target) => CombatMapper.Map(new(true, true, Workspace(null), [], null, null, [], null, "observation", target,
+            Range(stored with { Summary = stored.Summary with { AttributedDamage = new(new BigInteger(600)) } }, target) with { RangeTargets = [boss, mob, old] })).TargetDetail!;
+        Assert.Equal(("本人贡献 15.0%", true, false), (Detail("boss").HealthShare, Detail("boss").HasHealthShare, Detail("old").HasHealthShare));
+    }
+
+    private static CombatDungeonRun Run(string id, CombatDungeonRunState state, string? name = "死靈祭壇") =>
+        new(id, new(3101), Now, 0, null, state, null, [], Name: name is null ? null : new("dungeon", new(3101), name, CombatNames.Resolved));
+
+    // 战斗记录：同一局副本的自动分段合成一行（首领在前、目标按个体计数、时长与伤害相加），定时测量与不在副本的分段各自一行。
+    [AvaloniaFact]
+    public void HistoryShowsOneRowForEachDungeonRun()
+    {
+        CombatEncounter Segment(string id, int minute, CombatDungeonRun? run, long damage, double ms, params CombatDamageGroup[] targets) =>
+            Encounter(id, damage, ms, targets, 1) with { StartedAt = Now.AddMinutes(minute), Dungeon = run };
+        var boss = Group("boss", "大巫妖", 400, 4) with { IsBoss = true };
+        var field = Segment("field", 9, null, 100, 1000, Group("w", "野狼", 100, 1));
+        var last = Segment("r1-3", 8, Run("r1", CombatDungeonRunState.Cleared), 400, 1000, boss) with { Favorite = true };
+        var timed = Segment("timed", 7, Run("r1", CombatDungeonRunState.InProgress), 400, 1000, boss) with { Record = new("timed-measurement", null, null, null) };
+        var second = Segment("r1-2", 6, Run("r1", CombatDungeonRunState.InProgress), 500, 2000, Group("a", "骷髏", 300, 3), Group("b", "骷髏", 200, 2));
+        var first = Segment("r1-1", 5, Run("r1", CombatDungeonRunState.InProgress), 600, 3000, Group("a", "骷髏", 600, 3)) with
+            { Gaps = [new("capture-gap", 0, 10, new(1))] };
+        var other = Segment("r0-1", 1, Run("r0", CombatDungeonRunState.InProgress, null), 100, 1000, Group("c", "蝙蝠", 100, 1));
+        CombatEncounter[] history = [field, last, timed, second, first, other];
+
+        var rows = CombatMapper.HistoryRows(history, null);
+        Assert.Equal(["field", "dungeon:r1", "timed", "dungeon:r0"], rows.Select(row => row.Id));
+        var run = rows[1];
+        Assert.Equal(("死靈祭壇 · 已通关", "大巫妖 等 3 个目标", "整局副本 · 3 段战斗", "0:06", "DPS 250"), (run.Record, run.Target, run.Segment, run.Length, run.Dps));
+        Assert.Equal((false, true), (run.Favorite, run.DataIncomplete));
+        Assert.True(CombatMapper.HistoryRows([last, second with { Favorite = true }], null)[0].Favorite);
+        // 没有名称时写副本表 ID；快照停在进行中的旧一局不写结局，正在进行的一局写进行中，已离开的取观测工作区的结局。
+        Assert.Equal("副本 #3101", rows[3].Record);
+        Assert.Equal("副本 #3101 · 进行中", CombatMapper.HistoryRows(history, other.Dungeon)[3].Record);
+        Assert.Equal("死靈祭壇 · 已离开", CombatMapper.HistoryRows(history, Run("r0", CombatDungeonRunState.Left))[3].Record);
+        Assert.Equal(4, CombatMapper.HistoryRowCount(history));
+
+        // 后面还有没读的历史时，末尾可能没读全的那一局不列出；只有这一局时保留。
+        Assert.DoesNotContain(CombatMapper.WithoutOpenRun(history), item => item.Id == "r0-1");
+        Assert.Equal(["field"], CombatMapper.WithoutOpenRun([field, last, timed, second]).Where(item => item.Record is null).Select(item => item.Id));
+        Assert.Equal(2, CombatMapper.WithoutOpenRun([last, second]).Count);
+        Assert.Equal(6, CombatMapper.WithoutOpenRun([.. history[..5], field]).Count);
+
+        // 明细窗口：标题为副本名与结局，目标标签列出这一局的每个目标。
+        var merged = Encounter("dungeon:r1", 1500, 6000, [], 250) with { Dungeon = first.Dungeon };
+        var detail = CombatMapper.MapRecord(new(true, "dungeon:r1", null, null, Range(merged, null) with { Scope = "dungeon", RangeTargets = [boss, .. second.Targets] },
+            null, Run: CombatMapper.DungeonRecordRun([last, second, first], null)));
+        Assert.Equal(("死靈祭壇", false), (detail.RecordInfo!.Name, detail.RecordInfo.SummaryOnly));
+        Assert.EndsWith(" · 已通关", detail.RecordInfo.When);
+        Assert.Equal(4, detail.RangeTargets!.Count);
+        Assert.Equal("已通关", detail.ScopeDungeon!.State);
+        Assert.Equal(["250", "1,500", "0:06"], detail.Kpis.Take(3).Select(tile => tile.Value));
     }
 
     [Fact]

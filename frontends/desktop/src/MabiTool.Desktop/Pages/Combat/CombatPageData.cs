@@ -222,7 +222,7 @@ public sealed record EffectUptimeRow(string EffectId, string Name, string Share,
 public sealed record EncounterRow(string Id, string When, string Target, string Length, string Dps, string Quality,
     bool Favorite, string Segment = "", string Record = "", bool DataIncomplete = false)
 {
-    /// <summary>定时测量或保存的记录：“定时测量 1:00”或记录名称；自动分段为空。</summary>
+    /// <summary>定时测量或保存的记录：“定时测量 1:00”或记录名称；一局副本合成的记录为副本名称；自动分段为空。</summary>
     public bool HasRecord => Record.Length > 0;
     public bool HasSegment => Segment.Length > 0;
     public string FavoriteLabel => Favorite ? "已收藏" : "收藏";
@@ -322,9 +322,13 @@ public sealed class RangeTargetMore
     public bool Pinned => false;
 }
 
-/// <summary>选中单个目标时的详情：目标名、对它的伤害与我的贡献（占范围内全部伤害）。</summary>
+/// <summary>选中单个目标时的详情：目标名、对它的伤害与占比（占范围内全部伤害）。</summary>
 public sealed record TargetDetailView(string Name, string Damage, string Contribution, double Ratio, string NameTip = "")
 {
+    /// <summary>本人对它的输出贡献（“本人贡献 12.3%”，伤害 ÷ 最大血量）；最大血量没有读到时为空。</summary>
+    public string HealthShare { get; init; } = string.Empty;
+    public bool HasHealthShare => HealthShare.Length > 0;
+    public string HealthShareTip => CombatMapper.ContributionTip;
     public string Tip => NameTip.Length > 0 ? NameTip : Name;
 }
 
@@ -1004,7 +1008,7 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
     {
         get
         {
-            // 按目标且有首领行时在占比后加“首领贡献”一列；没有首领时不占位。
+            // 按目标且有行读到最大血量时在占比后加“本人贡献”一列；都没有时不占位。
             var contribution = byTarget && Data.Targets.Any(row => row.Contribution.Length > 0);
             var key = $"{byTarget}|{contribution}|{Data.ShowTraitColumns}|{string.Join(',', Data.TagIds)}|{UiText.Language}";
             if (columnKey == key) return damageColumns;
@@ -1021,7 +1025,7 @@ public sealed partial class CombatPageModel : ObservableObject, IDisposable, IPa
                 Number("range", "C.ColRange", nameof(DamageRow.Range), 170, CombatNumberFormat.Format)
             };
             if (contribution)
-                list.Insert(3, new() { Id = "contribution", HeaderKey = "C.ColBossContribution", Path = nameof(DamageRow.Contribution),
+                list.Insert(3, new() { Id = "contribution", HeaderKey = "C.ColContribution", Path = nameof(DamageRow.Contribution),
                     Kind = ColumnKind.Number, Width = 96, ToolTip = _ => CombatMapper.ContributionTip });
             for (var i = 0; i < CombatMapper.Tags.Count; i++)
             {

@@ -49,7 +49,7 @@ public sealed partial class CombatHistoryStore
 
     /// <summary>
     /// 范围结果挂的一局副本：取范围内最后一个带副本的记录的快照（分段、定时测量与保存的记录各自保存结束时的快照）。
-    /// 整场或进行中的记录在观察的工作区仍是同一局时取工作区里的最新快照（分段结束后这一局还在继续）。不在副本时为空。
+    /// 整场、整局副本或进行中的记录在观察的工作区仍是同一局时取工作区里的最新快照（分段结束后这一局还在继续）。不在副本时为空。
     /// </summary>
     private CombatDungeonRun? RangeDungeon(string principal, bool owner, CombatRangeQuery query, IReadOnlyList<RangeSource> sources)
     {
@@ -63,15 +63,15 @@ public sealed partial class CombatHistoryStore
             var lastEnd = sources[^1].Encounter.EndedAt ?? DateTimeOffset.MaxValue;
             return liveRun.StartedAt <= lastEnd && (liveRun.EndedAt ?? DateTimeOffset.MaxValue) >= firstStart ? liveRun : null;
         }
-        if (query.Scope != "observation" && sources[^1].Encounter.Summary.Final) return recorded;
+        if (query.Scope == "encounter" && sources[^1].Encounter.Summary.Final) return recorded;
         return Workspace(principal, owner, sources[^1].Encounter.ObservationId)?.Dungeon is { } live && live.RunId == recorded.RunId ? live : recorded;
     }
 
     private IReadOnlyList<RangeSource> ResolveRange(string principal, bool owner, CombatRangeQuery query)
     {
-        if (query is null || query.Scope is not ("encounter" or "observation") || query.TargetId?.Length > 128 ||
+        if (query is null || query.Scope is not ("encounter" or "observation" or "dungeon") || query.TargetId?.Length > 128 ||
             query.FromMs is { } from && (!double.IsFinite(from) || from < 0) || query.ToMs is { } to && (!double.IsFinite(to) || to < (query.FromMs ?? 0)))
-            throw new OperationException("request.invalid", "范围查询需要 encounter 或 observation 范围与有效的起止时间");
+            throw new OperationException("request.invalid", "范围查询需要 encounter、observation 或 dungeon 范围与有效的起止时间");
         if (query.Scope == "encounter")
         {
             if (query.EncounterId is not { Length: > 0 and <= 128 } id) throw new OperationException("request.invalid", "范围查询缺少战斗记录");
@@ -79,6 +79,7 @@ public sealed partial class CombatHistoryStore
             var end = Math.Min(query.ToMs ?? value.Summary.DurationMs, value.Summary.DurationMs);
             return [new(value, Math.Min(query.FromMs ?? 0, end), end)];
         }
+        if (query.Scope == "dungeon") return ResolveDungeon(principal, owner, query);
         if (query.ObservationId is not { Length: > 0 and <= 128 } observation) throw new OperationException("request.invalid", "范围查询缺少观察");
         if (query.FromMs is not null || query.ToMs is not null) throw new OperationException("request.invalid", "整场范围不接受起止时间");
         var segments = database.Read(connection =>
@@ -105,6 +106,30 @@ public sealed partial class CombatHistoryStore
             selected = segments.Skip(Math.Max(0, start)).ToList();
         }
         return selected.Select(x => new RangeSource(x, 0, x.Summary.DurationMs)).ToArray();
+    }
+
+    /// <summary>
+    /// 整局副本：与 EncounterId 这条记录同一次观察、同一局副本的全部已结束自动分段，按开始先后；
+    /// 定时测量与保存的记录和分段重叠，不计入。
+    /// </summary>
+    private RangeSource[] ResolveDungeon(string principal, bool owner, CombatRangeQuery query)
+    {
+        if (query.EncounterId is not { Length: > 0 and <= 128 } id) throw new OperationException("request.invalid", "范围查询缺少战斗记录");
+        if (query.FromMs is not null || query.ToMs is not null) throw new OperationException("request.invalid", "整局副本不接受起止时间");
+        var anchor = Encounter(id, principal, owner);
+        if (anchor.Dungeon is not { } run) throw new OperationException("resource.notFound", "这条战斗记录不在副本中");
+        var segments = database.Read(connection =>
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT document FROM combat_encounters WHERE observation_id=$o AND closed=1 AND ($owner=1 OR owner=$p) AND json_extract(document,'$.record') IS NULL AND json_extract(document,'$.dungeon.runId')=$run ORDER BY json_extract(document,'$.startedMonotonicMs'),id";
+            command.Parameters.AddWithValue("$o", anchor.ObservationId); command.Parameters.AddWithValue("$owner", owner ? 1 : 0);
+            command.Parameters.AddWithValue("$p", principal); command.Parameters.AddWithValue("$run", run.RunId);
+            using var rows = command.ExecuteReader(); var result = new List<CombatEncounter>();
+            while (rows.Read()) result.Add(JsonSerializer.Deserialize<CombatEncounter>(rows.GetString(0), ContractJson.Options)!);
+            return result;
+        });
+        if (segments.Count == 0) throw new OperationException("resource.notFound", "这局副本还没有已结束的战斗记录");
+        return segments.Select(x => new RangeSource(x, 0, x.Summary.DurationMs)).ToArray();
     }
 
     private CombatRangeSummary Summarize(CombatRangeQuery query, IReadOnlyList<RangeSource> sources, CombatDungeonRun? dungeon)
@@ -158,6 +183,7 @@ public sealed partial class CombatHistoryStore
             targetName = named.Name;
         }
         var last = sources[^1].Encounter;
+        var id = query.Scope switch { "encounter" => first.Id, "dungeon" => "dungeon:" + dungeon?.RunId, _ => "observation:" + query.ObservationId };
         var targetSummary = snapshot.Summary;
         if (query.TargetId is not null)
         {
@@ -172,7 +198,7 @@ public sealed partial class CombatHistoryStore
         var summaryReasons = targetSummary.Reasons.Concat(reasons).Distinct(StringComparer.Ordinal).ToArray();
         var result = snapshot with
         {
-            Id = query.Scope == "encounter" ? first.Id : "observation:" + query.ObservationId,
+            Id = id,
             Owner = first.Owner, ObservationId = first.ObservationId, GameSessionId = last.GameSessionId, Generation = last.Generation,
             Revision = last.Revision, StartedAt = first.StartedAt.AddMilliseconds(sources[0].From), EndedAt = last.EndedAt,
             StartedMonotonicMs = 0, EndedMonotonicMs = duration, Favorite = query.Scope == "encounter" && first.Favorite,
@@ -181,7 +207,7 @@ public sealed partial class CombatHistoryStore
             Healing = allSnapshot.Healing is not { } heal ? null : reasons.Contains("healing-not-retained")
                 ? heal with { EncounterHps = null, RollingHps = null, Reasons = heal.Reasons.Append("healing-not-retained").ToArray() }
                 : heal with { RollingHps = null },
-            Summary = targetSummary with { EncounterId = query.Scope == "encounter" ? first.Id : "observation:" + query.ObservationId,
+            Summary = targetSummary with { EncounterId = id,
                 Final = sources.All(x => x.Encounter.Summary.Final), BoundaryReason = last.Summary.BoundaryReason, RollingDps = null,
                 Reasons = summaryReasons, Owner = first.Owner, ObservationId = first.ObservationId, Revision = last.Revision,
                 Healing = null }
@@ -239,7 +265,7 @@ public sealed partial class CombatHistoryStore
         var part = previous ?? new RangePart(Replay(value, value.Healing is not null), target is null ? null : Replay(value, false));
         var names = value.Targets.ToDictionary(x => x.Key, x => x.Name, StringComparer.Ordinal);
         var labels = value.Targets.ToDictionary(x => x.Key, x => x.ResolvedName, StringComparer.Ordinal);
-        var bosses = value.Targets.ToDictionary(x => x.Key, TargetBoss.Of, StringComparer.Ordinal);
+        var vitals = value.Targets.ToDictionary(x => x.Key, TargetVitals.Of, StringComparer.Ordinal);
         var healTargets = value.Healing?.Targets?.ToDictionary(x => x.Key, StringComparer.Ordinal) ?? [];
         var local = value.Summary.LocalEntity;
         database.Read(connection =>
@@ -265,9 +291,9 @@ public sealed partial class CombatHistoryStore
                         var id = CombatSession.EntityId(damage.TargetEntity);
                         var name = names.GetValueOrDefault(id) ?? damage.TargetEntity.RawInstanceId.ToString();
                         var label = labels.GetValueOrDefault(id);
-                        part.All.Add(damage, item.Attribution, id, name, () => true, label, bosses.GetValueOrDefault(id));
+                        part.All.Add(damage, item.Attribution, id, name, () => true, label, vitals.GetValueOrDefault(id));
                         var matches = target is null || id == target;
-                        if (matches && part.Filtered is { } only) only.Add(damage, item.Attribution, id, name, () => true, label, bosses.GetValueOrDefault(id));
+                        if (matches && part.Filtered is { } only) only.Add(damage, item.Attribution, id, name, () => true, label, vitals.GetValueOrDefault(id));
                         var counted = item.Attribution == "local" || item.Attribution == "owned" && value.IncludeOwnedEntities;
                         if (counted) part.Breaks.Damage(id, item.OffsetMs, damage.BreakOccurred, damage.BreakedHit);
                         if (matches && counted)
@@ -324,7 +350,7 @@ public sealed partial class CombatHistoryStore
             var value = source.Encounter;
             var names = value.Targets.ToDictionary(x => x.Key, x => x.Name, StringComparer.Ordinal);
             var labels = value.Targets.ToDictionary(x => x.Key, x => x.ResolvedName, StringComparer.Ordinal);
-            var bosses = value.Targets.ToDictionary(x => x.Key, TargetBoss.Of, StringComparer.Ordinal);
+            var vitals = value.Targets.ToDictionary(x => x.Key, TargetVitals.Of, StringComparer.Ordinal);
             var healTargets = value.Healing?.Targets?.ToDictionary(x => x.Key, StringComparer.Ordinal) ?? [];
             var span = Math.Max(0, source.To - source.From);
             var retainedEvents = 0UL; var retainedDamage = BigInteger.Zero;
@@ -350,7 +376,7 @@ public sealed partial class CombatHistoryStore
                     if (damage.Amount.Value == 0 || item.Attribution is not ("local" or "owned" or "unknown")) continue;
                     var target = CombatSession.EntityId(damage.TargetEntity);
                     state.Add(damage, item.Attribution, target, names.GetValueOrDefault(target) ?? damage.TargetEntity.RawInstanceId.ToString(), () => true,
-                        labels.GetValueOrDefault(target), bosses.GetValueOrDefault(target));
+                        labels.GetValueOrDefault(target), vitals.GetValueOrDefault(target));
                 }
                 else if (item.Heal is { } heal && state.Healing is { } accumulator)
                 {

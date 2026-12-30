@@ -874,7 +874,7 @@ public sealed class CombatMapperTests
 
         var hit = Show(Boss("巨魔首領", 8_000));
         Assert.Equal(("本人贡献 12.5%", true), (hit.Contribution, hit.HasContribution));
-        Assert.Contains("首领最大血量", hit.ContributionTip);
+        Assert.Contains("目标最大血量", hit.ContributionTip);
         Assert.Equal("本人贡献 0.0%", Show(Boss("另一只首領", 8_000)).Contribution);
         Assert.Equal("本人贡献 100.0%", Show(Boss("巨魔首領", 800)).Contribution);
         Assert.Equal("本人贡献 12.5%", Show(Boss("巨魔首領", 8_000) with { Dead = true }).Contribution);
@@ -885,13 +885,15 @@ public sealed class CombatMapperTests
         Assert.False(Show(Boss("巨魔首領", 8_000), Workspace([]) with { Encounter = null }).HasContribution);
         Assert.Null(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).ContributionTip);
 
-        // 明细表按目标：首领行写本人伤害占其最大 HP，最大 HP 未读取写“—”，普通目标与旧记录为空。
+        // 明细表按目标：写本人伤害占目标最大 HP，首领的最大 HP 未读取写“—”，没有最大 HP 的普通目标与旧记录为空。
         var data = Map(WithGroups(Workspace([]).Encounter!.Skills,
         [
             Group("巨魔首領", 1000, 10, null, null, null, null, null) with { IsBoss = true, HealthMaximum = new(3_000) },
             Group("未讀首領", 500, 5, null, null, null, null, null) with { IsBoss = true },
-            Group("巨魔弓手", 300, 3, null, null, null, null, null)
+            Group("巨魔弓手", 300, 3, null, null, null, null, null),
+            Group("巨魔小兵", 200, 2, null, null, null, null, null) with { HealthMaximum = new(200) }
         ]));
+        Assert.Equal("100.0%", data.Targets.Single(row => row.Damage == "200").Contribution);
         Assert.Equal(("33.3%", "—", ""), (data.Targets.Single(row => row.Damage == "1,000").Contribution,
             data.Targets.Single(row => row.Damage == "500").Contribution, data.Targets.Single(row => row.Damage == "300").Contribution));
         Assert.All(data.Skills, row => Assert.Equal(string.Empty, row.Contribution));
