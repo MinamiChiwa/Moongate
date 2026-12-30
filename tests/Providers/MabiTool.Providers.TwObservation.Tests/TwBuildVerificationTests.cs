@@ -97,6 +97,42 @@ public sealed class TwBuildVerificationTests
     }
 
     /// <summary>
+    /// 自动体与 NPC 交接在基线里没有登记编号：客户端有同名协议且签名相同时换算到内部编号，写入缓存后读回相同；
+    /// 缺少或签名不同时只是不解析，各项能力照常启用。
+    /// </summary>
+    [Fact]
+    public void HandoverProtocolsAreOptionalAndMatchedByNameAndSignature()
+    {
+        const string channelObject = "Shared.ChannelObjects.ChannelObjectId", groups = "Shared.Protocols.Replications.GroupReplicatedDatas.";
+        void Add(JsonObject baseline, string name, int code, params string[] parameters)
+        {
+            baseline["protocols"]![name] = code;
+            baseline["handlers"]![name] = new JsonArray(parameters.Select(value => (JsonNode?)value).ToArray());
+        }
+        var verdict = TwBuildVerification.Verify(Build, Facts(baseline =>
+        {
+            Add(baseline, "CHANNEL_HandoverAutomaton_NTF", 20539, channelObject, groups + "AutomatonPublicReplicatedData");
+            Add(baseline, "CHANNEL_HandoverNPC_NTF", 20542, channelObject, groups + "NPCPublicReplicatedData");
+        }));
+        Assert.True(verdict.Combat.Enabled);
+        Assert.Equal((Tw20261110CombatProtocol.HandoverAutomaton, Tw20261110CombatProtocol.HandoverNpc),
+            (verdict.ProtocolTranslation.ToBaseline(20539), verdict.ProtocolTranslation.ToBaseline(20542)));
+        var root = Path.Combine(Path.GetTempPath(), "mabitool-build-verdict-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var hashes = new TwClientHashes(new string('a', 64), new string('b', 64), new string('c', 64));
+            TwBuildVerdictCache.Write(root, hashes, verdict);
+            Assert.Equal(verdict.ProtocolTranslation.Map.OrderBy(pair => pair.Key), TwBuildVerdictCache.Read(root, hashes)!.ProtocolTranslation.Map.OrderBy(pair => pair.Key));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+
+        var changed = TwBuildVerification.Verify(Build, Facts(baseline =>
+            Add(baseline, "CHANNEL_HandoverAutomaton_NTF", 20539, channelObject, "int64", groups + "AutomatonPublicReplicatedData")));
+        Assert.Equal((true, true), (changed.Combat.Enabled, changed.ProtocolTranslation.IsEmpty));
+        Assert.True(TwBuildVerification.Verify(Build, Facts(_ => { })).ProtocolTranslation.IsEmpty);
+    }
+
+    /// <summary>
     /// 台服 2026-12-16：角色与自动体出现经过的 ActorDisplayReplicatedData 中间插入 MoveAnimSpeed，频道全局数据末尾增加字段。
     /// 按客户端生成解码字段表后全部能力启用，结论带字段表；所需字段改名则身份停用，其余随之停用。
     /// </summary>

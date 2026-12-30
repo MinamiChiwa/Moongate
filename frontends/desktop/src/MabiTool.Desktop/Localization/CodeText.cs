@@ -410,6 +410,7 @@ public static class CodeText
         ("combat.skillCapacity", "技能数量超出上限", "技能數量超出上限"),
         ("combat.subscriptionCapacity", "订阅数量超出上限", "訂閱數量超出上限"),
         ("combat.skillUnmatched", "技能未对应", "技能未對應"),
+        ("combat.damageOverTime", "没有技能编号的持续伤害", "沒有技能編號的持續傷害"),
         ("combat.nameCatalogLoading", "正在读取名称表", "正在讀取名稱表"),
         ("combat.nameCatalogPending", "名称表未读取", "名稱表未讀取"),
         ("combat.nameCatalogUnavailable", "名称表不可用", "名稱表不可用"),

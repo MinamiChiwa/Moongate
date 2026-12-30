@@ -59,9 +59,11 @@ public sealed record CaptureReassemblyCounters(UInt64String Segments, UInt64Stri
 /// <param name="Total">已分帧的帧数；Dispatched 为交给至少一个观察器的帧，其余为当前兴趣不使用的已知协议号。</param>
 /// <param name="Types">按十进制协议号的帧数，至多 24 种；之后新出现协议号的帧计入 OtherFrames。</param>
 /// <param name="Rejected">按固定分支码（combat、music、inventory）的解析拒绝数，只含非零项。</param>
+/// <param name="EntityHandovers">战斗解析处理的自动体与 NPC 交接（怪物换实体 ID）次数；旧 Worker 不报。</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CaptureFrameCounters(UInt64String Total, UInt64String Dispatched, UInt64String DecompressFailures,
-    IReadOnlyDictionary<string, UInt64String> Rejected, IReadOnlyDictionary<string, UInt64String> Types, UInt64String OtherFrames);
+    IReadOnlyDictionary<string, UInt64String> Rejected, IReadOnlyDictionary<string, UInt64String> Types, UInt64String OtherFrames,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UInt64String? EntityHandovers = null);
 /// <summary>
 /// 新连接预缓冲（端点过滤器）的计数，只含包数；可省略（旧 Worker）。
 /// </summary>

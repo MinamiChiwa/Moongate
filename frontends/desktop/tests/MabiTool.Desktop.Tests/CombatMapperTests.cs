@@ -961,6 +961,15 @@ public sealed class CombatMapperTests
         // 新的名称种类：AI 同伴为固定文案带实体编号，客户端名称为空的怪物为未知目标并写明原因。
         var companion = CombatNames.Of(new("ai-companion", new(0), null, "generic", "combat.nameGeneric"), CombatNameKind.Target, number: "77");
         Assert.Equal("AI 同伴 #77", companion.Text);
+        // 没有技能编号的持续伤害写明是持续伤害与元素，不写“未知技能”，也不重复标“(Dot)”。
+        var burn = CombatNames.Of(new("damage-over-time:fire", new(0), null, "generic", "combat.damageOverTime"), CombatNameKind.Skill, "0", "damage-over-time:fire");
+        Assert.Equal("持续伤害（火焰）", burn.Text);
+        Assert.Contains("没有给出来自哪个技能", burn.Tip);
+        Assert.Equal("持续伤害", CombatNames.Of(new("damage-over-time", new(0), null, "generic", "combat.damageOverTime"), CombatNameKind.Skill, "0").Text);
+        var tick = Group("0", 30, 3, null, null, null, null, new(new(0), new(0), new(3), new(0))) with { Key = "damage-over-time:fire",
+            ResolvedName = new("damage-over-time:fire", new(0), null, "generic", "combat.damageOverTime") };
+        var ticking = Workspace([]);
+        Assert.Equal("持续伤害（火焰）", Map(ticking with { Encounter = ticking.Encounter! with { Skills = [tick] } }).Skills.Single().Name);
         var empty = CombatNames.Of(new("monster", new(762736525), null, "unknown", "combat.nameEmpty"), CombatNameKind.Target, number: "9");
         Assert.Equal("未知目标 #9", empty.Text);
         Assert.Contains("客户端名称为空", empty.Tip);

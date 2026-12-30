@@ -224,11 +224,12 @@ public sealed class SharedGameStream : IDisposable
         {
             if (known != Tw20261110CombatProtocol.PersonalData) SeedCarriedIdentity();
             SeedCarriedEntities();
-            var before = combat.Generation; var rejections = combat.ProtocolRejections; var hadLocal = combat.LocalEntity is not null;
+            var before = combat.Generation; var rejections = combat.ProtocolRejections; var handovers = combat.EntityHandovers; var hadLocal = combat.LocalEntity is not null;
             // 观察器内部拒绝的帧按计数差记入战斗分支；逃出的解析异常照常交给重组器的拒绝分支，筛选只计数。
             try { combat.Accept(known, body, Stream.FrameStreamOffset, Stream.FrameWireLength, CombatReceipt(), utc, Stream.FrameEncoding); }
             catch (Exception error) when ((error is InvalidDataException or DecoderFallbackException) && RejectedCombat()) { throw; }
             if (combat.ProtocolRejections != rejections) context.Diagnostics.Rejected("combat");
+            if (combat.EntityHandovers != handovers) context.Diagnostics.EntityHandover();
             if (combat.CarriedContradicted) identities.DiscardCarried();
             // 只沿用角色 ID 的连接由本机自疗或本机出现帧确认本机实体：以确认时点作初始化时点，成为主连接。
             if (!hadLocal && combat.LocalEntity is not null && double.IsNegativeInfinity(CombatInitializerAt)) CombatInitializerAt = Stopwatch.GetTimestamp();

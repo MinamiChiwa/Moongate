@@ -76,9 +76,9 @@ public static class TwBuildVerification
 {
     /// <summary>
     /// 核对规则版本；规则变化后旧缓存失效（3：协议按名称对应，缓存带换算表；4：加副本房间信号；5：战斗加 NPC 出现；
-    /// 6：变长消息按当前客户端生成解码字段表，缓存带字段表）。
+    /// 6：变长消息按当前客户端生成解码字段表，缓存带字段表；7：换算表加自动体与 NPC 交接）。
     /// </summary>
-    public const int RulesVersion = 6;
+    public const int RulesVersion = 7;
     public const string ProtocolChanged = "gameBuild.protocolChanged", LayoutChanged = "gameBuild.layoutChanged",
         VerifyFailed = "gameBuild.verifyFailed", IdentityUnavailable = "gameBuild.identityUnavailable";
     private const string Handler = "MM.Client.Framework.Network.GC.IGCPacketHandler";
@@ -132,6 +132,18 @@ public static class TwBuildVerification
         []);
     private static readonly Requirement[] Requirements = [IdentityRequirement, MusicRequirement, CombatRequirement, HealthRequirement, DungeonRequirement];
 
+    /// <summary>
+    /// 可选协议：基线没有登记编号，当前客户端有同名协议且收包签名相同时，把当前编号换算到 <see cref="Tw20261110CombatProtocol"/> 的内部编号；
+    /// 没有或签名不同时不解析，不影响任何能力的核对。
+    /// </summary>
+    private static readonly (string Name, int Code, string[] Parameters)[] OptionalProtocols =
+    [
+        ("CHANNEL_HandoverAutomaton_NTF", Tw20261110CombatProtocol.HandoverAutomaton,
+            ["Shared.ChannelObjects.ChannelObjectId", "Shared.Protocols.Replications.GroupReplicatedDatas.AutomatonPublicReplicatedData"]),
+        ("CHANNEL_HandoverNPC_NTF", Tw20261110CombatProtocol.HandoverNpc,
+            ["Shared.ChannelObjects.ChannelObjectId", "Shared.Protocols.Replications.GroupReplicatedDatas.NPCPublicReplicatedData"])
+    ];
+
     private static readonly Lazy<JsonDocument> Baseline = new(() => JsonDocument.Parse(
         typeof(TwBuildVerification).Assembly.GetManifestResourceStream("MabiTool.Tw20261110BuildFacts")!));
 
@@ -165,6 +177,11 @@ public static class TwBuildVerification
             if (facts.Protocols.TryGetValue(name, out var current) && protocols.GetProperty(name).GetInt32() is var baseline && current != baseline &&
                 !translation.TryAdd(current, baseline))
                 return TwBuildVerdict.Failed(build, VerifyFailed);
+        if (combat.Enabled)
+            foreach (var (name, code, parameters) in OptionalProtocols)
+                if (facts.Protocols.TryGetValue(name, out var current) && current > 0 &&
+                    Method(facts, Handler, name) is { } actual && actual.SequenceEqual(parameters, StringComparer.Ordinal))
+                    translation.TryAdd(current, code);
         return new(build, false, null, identity, music, combat, known, health, translation.Count == 0 ? null : new(translation), dungeon, schemas);
     }
 

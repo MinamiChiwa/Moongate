@@ -141,6 +141,31 @@ public sealed class CurrentCombatStreamTests
         Assert.Null(Identity(renumbered, Tw20261110CombatProtocol.AppearingCharacter));
     }
 
+    /// <summary>怪物换实体 ID 的交接帧按换算表交给战斗解析；这里的正文读不出，记入战斗拒绝数，不算已处理的交接，也不产生缺口。</summary>
+    [Fact]
+    public void HandoverFramesReachTheCombatParserThroughTheTranslation()
+    {
+        const int Current = 20999;
+        List<CombatCaptureReport> reports = [];
+        var profile = new ObservationCombatProfile(Tw20261110CombatProtocol.Profile,
+            new("tw-combat-test", "1", "TW", "synthetic-current-layout"), Simulation: true);
+        var context = new ObservationCaptureContext([profile], _ => { }, reports.Add);
+        context.Configure(new(false, new(new string('a', 32), profile.Id, true, true, true)));
+        ulong generation = 0;
+        using var stream = new SharedGameStream("fixture-current", context, () => ++generation, layout: CombatProtocolLayout.Tw20261110,
+            build: new(TwClientFingerprint.AdaptiveBuild(new string('a', 64), new string('b', 64)), false, null, TwCapabilityCheck.Ok, TwCapabilityCheck.Ok,
+                TwCapabilityCheck.Ok, Tw20261110CombatProtocol.StreamProfile.KnownProtocols.Append(Current).ToHashSet(),
+                Translation: new(new Dictionary<int, int> { [Current] = Tw20261110CombatProtocol.HandoverAutomaton })));
+        using var fixture = JsonDocument.Parse(typeof(CurrentCombatStreamTests).Assembly.GetManifestResourceStream("MabiTool.CurrentCombatIdentity")!);
+        stream.Feed(0, Frame(20590, Convert.FromBase64String(fixture.RootElement.GetProperty("personalBodyBase64").GetString()!), true)
+            .Concat(Frame(20054, Convert.FromBase64String(fixture.RootElement.GetProperty("characterBodyBase64").GetString()!), true))
+            .Concat(Frame(Current, new byte[] { 1, 0, 0, 0, 0, 0, 0, 0, 9, 9 }, true)).ToArray(), 0, 0, new(2026, 12, 30, 0, 0, 0, TimeSpan.Zero));
+        var frames = context.Diagnostics.Snapshot(0, 0).Frames;
+        Assert.Equal(1UL, frames.Rejected["combat"].Value);
+        Assert.Equal(0UL, frames.EntityHandovers!.Value.Value);
+        Assert.Empty(reports.SelectMany(value => value.Frame.Gaps));
+    }
+
     /// <summary>
     /// 未登记构建的变长消息加了字段（此处在最前的基础记录插入 int32，正文前多 4 字节）：结论带按客户端生成的字段表，
     /// 共享流按它解码，识别出与基线正文相同的角色；不带字段表时按内置基线读取会错位。

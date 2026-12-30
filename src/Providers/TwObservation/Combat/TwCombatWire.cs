@@ -198,6 +198,15 @@ internal static class TwCombatWire
 
     /// <summary>登录个人数据 20590 与角色出现 20054 只以 Brotli 形态出现，展开后至少含 8 字节前缀。</summary>
     public static void RequireCompressedPrefix(ReadOnlySpan<byte> body, byte encoding) => Require(encoding == 1 && body.Length >= 8);
+    /// <summary>自动体与 NPC 交接的开头：原实体 ID（8 字节），其后为完整的出现正文。</summary>
+    public static ulong HandoverSource(ReadOnlySpan<byte> body)
+    {
+        Require(body.Length > 8);
+        var entity = U64(body, 0);
+        Require(entity != 0);
+        return entity;
+    }
+
     /// <summary>自动体出现 20051 只以 Brotli 形态出现。</summary>
     public static void RequireCompressed(byte encoding) => Require(encoding == 1);
 

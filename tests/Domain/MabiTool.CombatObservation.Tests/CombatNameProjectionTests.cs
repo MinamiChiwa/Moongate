@@ -48,6 +48,43 @@ public sealed class CombatNameProjectionTests
     }
 
     [Fact]
+    public void DamageOverTimeWithoutASkillIdIsGroupedByElementAndNamedInsteadOfUnknown()
+    {
+        static CombatDamageEvent Unnumbered(string id, CombatDamageClassification kind, params CombatDamageElement[] elements) =>
+            Damage(id, 0) with { SkillId = new(0), Classification = kind, Elements = elements.Select(value => (OpenEnum<CombatDamageElement>)value).ToArray() };
+        var session = Session();
+        Assert.True(session.Apply(Frame(1, 0, [Unnumbered("burn", CombatDamageClassification.DamageOverTime, CombatDamageElement.Fire),
+            Unnumbered("burn-2", CombatDamageClassification.DamageOverTime, CombatDamageElement.Fire),
+            Unnumbered("frost", CombatDamageClassification.DamageOverTime, CombatDamageElement.Ice),
+            Unnumbered("plain", CombatDamageClassification.DamageOverTime),
+            Unnumbered("direct", CombatDamageClassification.Direct, CombatDamageElement.Fire),
+            Unnumbered("named", CombatDamageClassification.DamageOverTime, CombatDamageElement.Fire) with { SkillId = new(1000) }])));
+        var checkpoint = session.Capture();
+        var skills = CombatNameProjection.Project(checkpoint.Workspace, new Names()).Encounter!.Skills.ToDictionary(group => group.Key);
+        Assert.Equal(["0", "1000", "damage-over-time", "damage-over-time:fire", "damage-over-time:ice"], skills.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal((2UL, "0"), (skills["damage-over-time:fire"].EventCount.Value, skills["damage-over-time:fire"].Name));
+        foreach (var key in new[] { "damage-over-time", "damage-over-time:fire", "damage-over-time:ice" })
+            Assert.Equal((key, CombatNames.Generic, (string?)null, CombatNames.DamageOverTimeReason),
+                (skills[key].ResolvedName!.Kind, skills[key].ResolvedName!.State, skills[key].ResolvedName!.Text, skills[key].ResolvedName!.Reason));
+        // 有技能编号的持续伤害照常按技能取名；没有技能编号又不是持续伤害的仍是未对应。
+        Assert.Equal("召喚連結者", skills["1000"].ResolvedName!.Text);
+        Assert.Equal("combat.skillUnmatched", skills["0"].ResolvedName!.Reason);
+        var timeline = checkpoint.Timeline.Select(x => CombatNameProjection.Project(x.Item, new Names())).ToArray();
+        Assert.Equal("damage-over-time:fire", timeline.First(x => x.Damage?.EventId == "burn").SkillName!.Kind);
+        Assert.Equal("combat.skillUnmatched", timeline.First(x => x.Damage?.EventId == "direct").SkillName!.Reason);
+
+        // 旧记录把它们都归在编号 0：整组都是持续伤害时照样给出名称，只有一种元素时带元素；混有其他伤害时仍为未对应。
+        var burn = skills["damage-over-time:fire"] with { Key = "0", ResolvedName = null };
+        var encounter = checkpoint.Workspace.Encounter!;
+        CombatResolvedName Legacy(CombatDamageGroup group) => Assert.Single(CombatNameProjection.Project(encounter with { Skills = [group] }, new Names()).Skills).ResolvedName!;
+        Assert.Equal("damage-over-time:fire", Legacy(burn).Kind);
+        Assert.Equal("damage-over-time", Legacy(burn with { ElementCounts = burn.ElementCounts! with { Ice = new(1) } }).Kind);
+        Assert.Equal("damage-over-time", Legacy(burn with { ElementCounts = null }).Kind);
+        Assert.Equal("combat.skillUnmatched", Legacy(burn with { ClassificationCounts = burn.ClassificationCounts! with { DamageOverTime = new(1), Direct = new(1) } }).Reason);
+        Assert.Equal("combat.skillUnmatched", Legacy(burn with { ClassificationCounts = null }).Reason);
+    }
+
+    [Fact]
     public void AwakeningMarksFollowBuffIdsAndFallBackToTheBuiltinList()
     {
         // 字符串池里找得到开发名的项：按 MD5 规则换算出的 Id 与内置 Id 相同。

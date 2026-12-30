@@ -138,6 +138,7 @@ public sealed partial class GameObservationService
         foreach (var (code, count) in value.Frames.Types.OrderBy(pair => int.Parse(pair.Key, System.Globalization.CultureInfo.InvariantCulture)))
             reading.Count("frames.types.op" + code, U(count));
         reading.Count("frames.types.other", U(value.Frames.OtherFrames));
+        if (value.Frames.EntityHandovers is { } handovers) reading.Count("frames.entityHandovers", U(handovers));
     }
 
     internal DiagnosticProbeReading MusicProbe()

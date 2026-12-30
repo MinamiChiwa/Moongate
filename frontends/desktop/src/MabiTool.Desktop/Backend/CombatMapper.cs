@@ -1211,7 +1211,7 @@ public static partial class CombatMapper
         if (!target && group.Teammate == true) name += Pick("（队友）", "（隊友）");
         if (group.ClassificationCounts is not { } counts) return name;
         var (direct, indirect, overTime) = (counts.Direct.Value, counts.Indirect.Value, counts.DamageOverTime.Value);
-        if (overTime > 0 && direct == 0 && indirect == 0) return $"{name} (Dot)";
+        if (overTime > 0 && direct == 0 && indirect == 0) return CombatNames.IsDamageOverTime(group.ResolvedName?.Kind) ? name : $"{name} (Dot)";
         if (indirect > 0 && direct == 0 && overTime == 0) return $"{name} ({Pick("间接", "間接")})";
         return name;
     }

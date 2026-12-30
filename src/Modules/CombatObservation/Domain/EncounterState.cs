@@ -50,7 +50,10 @@ internal sealed class EncounterState(string id, string owner, string observation
         if (Gaps.Count < 256) Gaps.Add(gap);
         else Gaps[^1] = CombatGapAccumulator.Merge(Gaps[^1], gap);
     }
-    /// <summary>技能分组键的队友后缀：计入的伤害配到的技能表现由本机以外的实体施放（连携）时，分组键为“技能编号:teammate”。</summary>
+    /// <summary>
+    /// 技能分组键的队友后缀：计入的伤害配到的技能表现由本机以外的实体施放（连携）时，分组键为“技能编号:teammate”。
+    /// 没有技能编号的持续伤害以 <see cref="CombatNames.DamageOverTimeKind(CombatDamageEvent)"/> 代替技能编号，按元素各成一组。
+    /// </summary>
     public const string TeammateSuffix = ":teammate";
     /// <param name="targetLabel">怪物目标的名称占位（客户端表 ID），由读取侧按当前名称表解析；玩家与未知目标为空。</param>
     /// <param name="vital">目标受击时的首领标志与最大 HP；既不是首领、最大 HP 也没有读到时为空。</param>
@@ -69,9 +72,9 @@ internal sealed class EncounterState(string id, string owner, string observation
         Uptime?.AddDamage(value.MonotonicMs - StartedMs, value.Amount.Value);
         FirstDamageMs = Math.Min(FirstDamageMs ?? value.MonotonicMs, value.MonotonicMs);
         if (LastDamageAt is null || value.MonotonicMs >= LastDamageMs) LastDamageAt = value.ObservedAt;
-        var skill = value.SkillId.ToString();
+        var skill = value.SkillId.ToString(); var group = CombatNames.DamageOverTimeKind(value) ?? skill;
         // 连携（施放者与攻击者不同）照常计入攻击者；施放者不是本机时单列为队友技能，旧历史中归为 chain 的条目不经过这里。
-        var key = value.Chain == true && value.SkillCasterKey is { } caster && caster != local ? skill + TeammateSuffix : skill;
+        var key = value.Chain == true && value.SkillCasterKey is { } caster && caster != local ? group + TeammateSuffix : group;
         AddGroup(skills, key, skill, null, limits.MaximumSkills, "other-skills");
         var targetKey = AddGroup(targets, targetId, targetName, targetLabel, limits.MaximumEntities, "other-targets");
         if (vital is { } known && targetKey == targetId) Vital(targetKey, known);
