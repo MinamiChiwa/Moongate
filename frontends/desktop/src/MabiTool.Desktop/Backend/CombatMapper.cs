@@ -177,8 +177,8 @@ public static partial class CombatMapper
     /// <summary>
     /// 当前攻击目标的血量：目标、切换与清空都取后端 currentTarget，这里只排版。能力停用时只给停用说明；没有当前目标时为空。
     /// 百分比与槽的比例按 BigInteger 计算（Int64 范围不经 double 除法）：百分比为 当前×1000/最大 四舍五入到千分位，写成一位小数；
-    /// 未读取、最大值未知与血量由首领体现时不给比例，不写 0。
-    /// 目标是首领、最大 HP 已读且给出了本人伤害（<paramref name="damage"/>，当前分段里本人计入该首领的伤害）时附上本人输出贡献。
+    /// 未读取与最大值未知时不给比例，不写 0。锁血的目标照常显示停住的血量，名称后标“锁血”，血条盖上斜纹。
+    /// 目标是首领、最大 HP 已读且给出了本人伤害（<paramref name="damage"/>，当前分段里本人计入该首领的伤害）时附上本人输出贡献；从出现起就锁血的目标伤害不从它的血量里扣，不给贡献。
     /// </summary>
     public static TargetHealthView? Health(CombatCurrentTarget? target, string? unavailable, BigInteger? damage = null)
     {
@@ -190,20 +190,18 @@ public static partial class CombatMapper
         var health = target.Health;
         var dead = target.Dead == true;
         BigInteger? current = health?.Current?.Value, maximum = health?.Maximum is { Value: > 0 } max ? max.Value : null;
-        var contribution = target.IsBoss == true && damage is { } dealt && maximum is { } most && health?.State != "shared"
+        var contribution = target.IsBoss == true && damage is { } dealt && maximum is { } most && health is not { State: "locked", Updated: not true }
             ? Pick("贡献 ", "貢獻 ") + Contribution(dealt, most) : string.Empty;
         TargetHealthView View(string percent, string value, double fill, HealthTone tone, string tip = "") =>
             new(target.EntityId, name.Text, name.Tip, percent, value, fill, tone)
             {
-                Boss = target.IsBoss == true, Redirected = target.RedirectedFrom is not null, Stale = health?.Stale == true, Tip = tip,
+                Boss = target.IsBoss == true, Locked = !dead && health?.State == "locked", Stale = health?.Stale == true, Tip = tip,
                 Contribution = contribution, Break = BreakOf(target)
             };
         var reason = health?.Reason is { Length: > 0 } code ? HealthReason(code) : string.Empty;
         if (dead && maximum is { } top) return View(PercentTenths(0), $"0 / {Number(top)}", 0, HealthTone.Low, reason);
         if (dead) return View(PercentTenths(0), "0", 0, HealthTone.Low, reason);
-        if (health is { State: "shared" })
-            return View(Dash, Pick("血量由首领体现", "血量由首領體現"), 0, HealthTone.Empty, HealthReason("combat.healthShared"));
-        if (health is not { State: "read" } || current is not { } now)
+        if (health is not { State: "read" or "locked" } || current is not { } now)
             return View(Dash, Pick("未读取", "未讀取"), 0, HealthTone.Empty, reason.Length > 0 ? reason : HealthReason("combat.healthUnread"));
         if (maximum is not { } whole)
             return View(Pick("最大值未知", "最大值未知"), Number(now), 0, HealthTone.Empty, HealthReason("combat.healthMaximumUnknown"));
@@ -217,15 +215,13 @@ public static partial class CombatMapper
     /// <summary>
     /// 当前目标的破防条。当前值是小数，向下取整，没有涨满时不写成已满；目标活着、数值没有过期时，有破防起止就给倒计时
     /// （技能造成的破防不要求涨满），只知道涨满时为“破防中”。没有读到时为占位；上限未知时只写当前值，条不给比例。
-    /// 免疫破防（破防值冻结）同样只在目标活着、数值没有过期时标出。血量改指同场首领时破防值仍是正在攻击的那只怪物的，文字后注明它的名称（名称没有读到时不注）。
+    /// 免疫破防（破防值冻结）同样只在目标活着、数值没有过期时标出。
     /// </summary>
     private static TargetBreakView BreakOf(CombatCurrentTarget target)
     {
         var live = target.BreakGauge is { Stale: false } && target.Dead != true;
         return Gauge(target) with
         {
-            EntityId = target.RedirectedFrom ?? target.EntityId,
-            Owner = target.RedirectedFromName is { State: "resolved", Text: { Length: > 0 } owner } ? owner : string.Empty,
             StartedMs = live ? target.BreakGauge!.BreakStartedMs : null, EndsMs = live ? target.BreakGauge!.BreakEndsMs : null,
             Frozen = live && target.BreakGauge!.Immune == true
         };
@@ -252,7 +248,7 @@ public static partial class CombatMapper
         "combat.healthUnread" => Pick("未读取到血量：需要重新进入怪物视野", "未讀取到血量：需要重新進入怪物視野"),
         "combat.healthUndecryptable" => Pick("最近的血量数据无法解开", "最近的血量資料無法解開"),
         "combat.healthMaximumUnknown" => Pick("最大血量未知：怪物出现时没有观测到", "最大血量未知：怪物出現時沒有觀測到"),
-        "combat.healthShared" => Pick("这个目标不单独下发血量，由同场首领体现", "這個目標不單獨下發血量，由同場首領體現"),
+        "combat.healthLocked" => Pick("锁血：命中照常显示伤害，血量不减少", "鎖血：命中照常顯示傷害，血量不減少"),
         var other => Localization.CodeText.Reason(other)
     };
 

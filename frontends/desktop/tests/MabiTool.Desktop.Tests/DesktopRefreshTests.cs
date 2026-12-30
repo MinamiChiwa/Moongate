@@ -65,6 +65,28 @@ public sealed class DesktopRefreshTests
         Assert.Equal(before, changes());
     }
 
+    // 名称由宿主在返回时解析：名称表刚读到时战斗数据与历史的修订都没变，仍要重读历史与效果并通知界面，否则已显示的“未知技能”要等下一场战斗才恢复。
+    [AvaloniaFact]
+    public async Task NamesArrivingLaterRefreshWhatIsAlreadyShownOnce()
+    {
+        const string history = "GET /api/v1/combat/encounters", effects = "GET /api/v1/combat/entities/{id}/effects";
+        var (backend, stub, changes) = await ConnectAsync();
+        await using var _ = backend;
+        backend.SetCombatPageVisible(true);
+        await Task.Delay(400, TestContext.Current.CancellationToken);
+        var before = changes();
+        stub.ResetCounters();
+        stub.NamesRevision = 1;
+        await Until(() => stub.Count(history) == 1 && changes() > before, "名称表读到后重读历史并通知界面");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.True(stub.Count(effects) >= 1, "怪物效果随名称重读");
+
+        stub.ResetCounters();
+        await Task.Delay(2600, TestContext.Current.CancellationToken);
+        Assert.True(stub.Count(Snapshot) >= 1);
+        Assert.Equal((0, 0), (stub.Count(history), stub.Count(effects)));
+    }
+
     // 客户端属性图标：界面没有使用时不读目录、不下载；使用后目录为 loading 时按短间隔重读，变为 ready 后补上图标，
     // 之后不再轮询目录，同一版本只下载一次。
     [AvaloniaFact]

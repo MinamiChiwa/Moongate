@@ -335,7 +335,7 @@ public sealed record TargetDetailView(string Name, string Damage, string Contrib
 /// <summary>血量槽的语气：剩余正常、剩余不超过 30%（警示色）、没有可画的比例（置灰不填充）。</summary>
 public enum HealthTone { Normal, Low, Empty }
 
-/// <summary>一条槽在某一时刻的画面：比例（0–1）、没有可画的比例（只画暗底）、换醒目色、整条盖斜纹（破防值冻结）。</summary>
+/// <summary>一条槽在某一时刻的画面：比例（0–1）、没有可画的比例（只画暗底）、换醒目色、整条盖斜纹（数值停住：锁血、破防值冻结）。</summary>
 public readonly record struct GaugeFrame(double Fill, bool Empty, bool Alert, bool Frozen = false);
 
 /// <summary>当前攻击目标的一条槽（血量或破防值）。<see cref="Counting"/> 为真时比例随时间变化，由控件按节拍重画。</summary>
@@ -365,8 +365,6 @@ public sealed record TargetBreakView(string EntityId, string Value, double Fill,
     public double? StartedMs { get; init; }
     public double? EndsMs { get; init; }
     public string Tip { get; init; } = string.Empty;
-    /// <summary>血量由同场首领体现时，这条破防值所属怪物的名称，注在文字之后（放不下时先截断它）；与血量同属一只怪物时为空。</summary>
-    public string Owner { get; init; } = string.Empty;
 
     /// <summary>距破防结束的毫秒数；不在破防中、已到结束时刻，或时点不在本机时钟上（开始晚于此刻 1 秒以上）时为空。</summary>
     public double? Remaining(double nowMs) =>
@@ -380,14 +378,13 @@ public sealed record TargetBreakView(string EntityId, string Value, double Fill,
     private bool JustEnded(double nowMs) => Full && EndsMs is { } end && nowMs >= end && nowMs < end + 2000;
 
     /// <summary>此刻的文字：破防期间为剩余秒数（一位小数，向上取整，走完之前不写成 0.0，归零的消息到达之前停在 0.0）与“破防中”。</summary>
-    public string TextAt(double nowMs) => (Remaining(nowMs) is { } left
+    public string TextAt(double nowMs) => Remaining(nowMs) is { } left
         ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Math.Ceiling(left / 100) / 10:0.0}s 破防中")
-        : JustEnded(nowMs) ? "0.0s 破防中" : Value + (Full ? " 破防中" : Frozen ? Localization.UiText.Pick(" 破防冻结", " 破防凍結") : " 破防") + Note)
-        + (Owner.Length > 0 ? " " + Owner : string.Empty);
+        : JustEnded(nowMs) ? "0.0s 破防中" : Value + (Full ? " 破防中" : Frozen ? Localization.UiText.Pick(" 破防冻结", " 破防凍結") : " 破防") + Note;
     /// <summary>此刻显示为冻结：不在破防中。</summary>
     public bool FrozenAt(double nowMs) => Frozen && !Broken(nowMs);
 
-    public string? TextTip => Tip.Length > 0 ? Tip : Owner.Length > 0 ? Localization.UiText.Pick($"正在攻击的 {Owner} 的破防值", $"正在攻擊的 {Owner} 的破防值") : null;
+    public string? TextTip => Tip.Length > 0 ? Tip : null;
 
     /// <summary>没有读到破防值，或没有当前目标。</summary>
     public static TargetBreakView None(string entityId = "", string tip = "") => new(entityId, "—", 0, true) { Tip = tip };
@@ -403,8 +400,8 @@ public sealed record TargetHealthView(string EntityId, string Name, string NameT
     /// <summary>同一目标的破防条；没有读到时为占位，区块高度不变。</summary>
     public TargetBreakView Break { get; init; } = TargetBreakView.None();
     public bool Boss { get; init; }
-    /// <summary>后端把锁血实体改指到同场首领。</summary>
-    public bool Redirected { get; init; }
+    /// <summary>锁血：打它不掉血，血量停在原处（首领的锁血阶段，或双首领里的一只）；名称后标出，血条盖上斜纹。</summary>
+    public bool Locked { get; init; }
     public bool Stale { get; init; }
     public string Tip { get; init; } = string.Empty;
     public string Disabled { get; init; } = string.Empty;
@@ -415,13 +412,13 @@ public sealed record TargetHealthView(string EntityId, string Name, string NameT
     public bool HasContribution => Contribution.Length > 0;
     public string? ContributionTip => HasContribution ? CombatMapper.ContributionTip : null;
     public bool IsTarget => !IsDisabled;
-    public GaugeFrame At(double nowMs) => new(Fill, Empty, Low);
+    public GaugeFrame At(double nowMs) => new(Fill, Empty, Low, Locked);
     public bool Low => Tone == HealthTone.Low;
     public bool Empty => Tone == HealthTone.Empty;
     /// <summary>血量一行的悬停提示；没有原因时为空，不显示空提示框。</summary>
     public string? ValueTip => Tip.Length > 0 ? Tip : null;
     public string BossMark => Localization.UiText.Pick("首领", "首領");
-    public string RedirectMark => Localization.UiText.Pick("同场首领", "同場首領");
+    public string LockMark => Localization.UiText.Pick("锁血", "鎖血");
     public string StaleMark => Localization.UiText.Pick("已过期", "已過期");
 
     /// <summary>没有当前目标时的占位：名称写“没有攻击目标”，百分比与数值为“—”，血量槽不填充（DPS 浮窗的血量区块常驻占位）。</summary>

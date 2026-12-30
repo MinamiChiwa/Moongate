@@ -2093,6 +2093,18 @@ public sealed class OverlayTests
             Assert.Equal(("0 / 300 破防冻结", true, true), (text.Text, breaking.IsFrozen, text.Classes.Contains("frozen")));
             Assert.Equal(before, (text.Bounds.X, text.Bounds.Height, breaking.Bounds));
 
+            // 锁血：血条同样盖斜纹、名称后标“锁血”，条的位置与尺寸不变；血量再变化时恢复。
+            var health = backend.SampleCurrentTarget;
+            var place = gauge.Bounds;
+            Assert.False(gauge.IsFrozen);
+            backend.SampleCurrentTarget = health with { Health = health.Health! with { State = "locked", Reason = "combat.healthLocked", Updated = true } };
+            backend.RaiseChanged();
+            LayoutProbe.Settle();
+            Assert.Equal((true, place), (gauge.IsFrozen, gauge.Bounds));
+            backend.SampleCurrentTarget = health;
+            backend.RaiseChanged();
+            Assert.False(gauge.IsFrozen);
+
             // 后端换了目标：名称、数值与血量槽在同一次刷新里一起换，血量槽直接到新目标的比例（动效开启也不从旧比例过渡）。
             backend.SampleCurrentTarget = SampleBackend.SampleTarget("ce-b", 20, 100, "怪物乙");
             backend.RaiseChanged();

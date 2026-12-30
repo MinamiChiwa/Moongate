@@ -471,7 +471,7 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
     /// 只有观测时刻、单调时点或时长推进时签名不变。
     /// </summary>
     internal readonly record struct LiveSignature(string State, string? LocalCombat, string? Encounter, string? Damage, bool Final,
-        string? HealingCast, string? HealingReceived, string? Target, CombatEntityHealth? Health, bool? Dead, string? Redirected, string? Dungeon = null,
+        string? HealingCast, string? HealingReceived, string? Target, CombatEntityHealth? Health, bool? Dead, string? Dungeon = null,
         string? SelfEffects = null, CombatBreakGauge? BreakGauge = null)
     {
         public static LiveSignature Of(CombatWorkspace workspace)
@@ -479,7 +479,7 @@ public sealed partial class CombatOperations(OperationStore operations, CombatHi
             var summary = workspace.Encounter?.Summary; var target = workspace.CurrentTarget;
             return new(workspace.Observation.State, workspace.Observation.LocalCombatState?.RawValue, workspace.Encounter?.Id,
                 summary?.AttributedDamage.ToString(), summary?.Final == true, summary?.Healing?.CastAmount.ToString(), summary?.Healing?.ReceivedAmount.ToString(),
-                target?.EntityId, target?.Health, target?.Dead, target?.RedirectedFrom, DungeonSignature(workspace.Dungeon), EffectsSignature(workspace.SelfEffects),
+                target?.EntityId, target?.Health, target?.Dead, DungeonSignature(workspace.Dungeon), EffectsSignature(workspace.SelfEffects),
                 target?.BreakGauge);
         }
         /// <summary>

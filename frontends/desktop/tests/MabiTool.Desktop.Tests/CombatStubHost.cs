@@ -54,6 +54,9 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
     public int TotalRequests => Requests.Values.Sum();
     public long StubAllocatedBytes => Interlocked.Read(ref stubBytes);
     public ulong WorkspaceRevision { get { lock (gate) return workspaceRevision; } }
+    /// <summary>名称表修订（快照 NamesRevision），0 为从未读到；改动它不推进工作区与历史的修订，也不推送事件。</summary>
+    public ulong NamesRevision { get { lock (gate) return namesRevision; } set { lock (gate) namesRevision = value; } }
+    private ulong namesRevision;
     public string? CurrentTargetId => entities.Count > 1 ? entities[1].Id : null;
 
     public BootstrapResponse Bootstrap => new(1, new string('a', 32), "http://127.0.0.1:18543/",
@@ -287,7 +290,8 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
                     return Json(new GameBindingSnapshot("bound", new(new("game", "TW", 4242, Start, new(1), new(1), null), new(0, 0, 1280, 720), 96, 96, false, true),
                         false, Epoch, new(1)));
                 case ("GET", "/api/v1/combat/snapshot"):
-                    return Json(new CombatSnapshot(Epoch, "cursor", new(workspaceRevision), Workspace(), new(history.Count, new(0), 0, new(0), false, 0, new(0))));
+                    return Json(new CombatSnapshot(Epoch, "cursor", new(workspaceRevision), Workspace(), new(history.Count, new(0), 0, new(0), false, 0, new(0)),
+                        namesRevision == 0 ? null : new UInt64String(namesRevision)));
                 case ("GET", "/api/v1/combat/encounters"): return Json(HistoryPage(0));
                 case ("POST", "/api/v1/combat/encounters/query"):
                     return Json(HistoryPage(int.Parse(JsonSerializer.Deserialize<CombatEncounterQuery>(content!.ReadAsStream(), ContractJson.Options)!.Cursor!)));

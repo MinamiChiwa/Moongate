@@ -80,6 +80,11 @@ public sealed partial class LiveBackend
         lastSurfacesRead, followUpAt;
     private bool urgent = true;
     private CombatEncounterPage? historyPage;
+    /// <summary>
+    /// 最近一次快照的名称表修订（NamesRevision）。名称由宿主在返回时解析，数据没变时各项缓存不会重读：修订变化时一起作废，
+    /// 使名称表刚读到（启动后、换了版本）时已显示的记录、汇总与效果立即换成名称。
+    /// </summary>
+    private string? namesRevision;
     private (string Key, CombatRangeSummary? Range, string? Problem)? rangeRead;
     private (string EncounterId, string Revision, long At, IReadOnlyList<CombatEffectCoverage> Coverage)? coverageRead;
     private (string? Id, CombatEntityEffects? Effects, string? Problem, long At) targetRead;

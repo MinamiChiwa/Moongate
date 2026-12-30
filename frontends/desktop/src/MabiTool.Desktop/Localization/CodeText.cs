@@ -423,7 +423,7 @@ public static class CodeText
         ("combat.healthUnread", "未读取到血量", "未讀取到血量"),
         ("combat.healthUndecryptable", "血量数据无法解开", "血量資料無法解開"),
         ("combat.healthMaximumUnknown", "最大血量未知", "最大血量未知"),
-        ("combat.healthShared", "血量由同场首领体现", "血量由同場首領體現"),
+        ("combat.healthLocked", "锁血", "鎖血"),
         ("diagnostics.captureActive", "调试采集进行中", "調試採集進行中"),
         ("diagnostics.exportTooLarge", "导出内容超过上限", "匯出內容超過上限"),
         ("diagnostics.exportWriteDenied", "无法写入导出文件", "無法寫入匯出檔案"),

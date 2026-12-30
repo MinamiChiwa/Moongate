@@ -210,6 +210,28 @@ public sealed class ClientEquipmentCatalogTests
         Assert.Equal("廣域強化 +197", catalog.RuneOption(ParameterOption));
     }
 
+    // 本机备份：写成 JSON 再读回，名称与词条的结果不变；残缺的内容不采用。
+    [Fact]
+    public void TheCatalogSurvivesTheLocalBackup()
+    {
+        var (meta, text, data, strings) = Fixture();
+        var source = ClientEquipmentCatalog.Decode(meta, text, data, strings, Fields, new Dictionary<string, int> { ["MainHand"] = 1, ["LeftFinger"] = 8 }, "fixture");
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var saved = source.Save(options);
+        var restored = ClientEquipmentCatalog.Restore(saved, options)!;
+
+        Assert.Equal(("fixture", source.Unsupported.Count), (restored.Id, restored.Unsupported.Count));
+        Assert.Equal("暴擊 +22", restored.Effect(BonusEffect, 220000));
+        Assert.Equal("將#強擊技能的冷卻時間減少 0.65%", restored.Effect(JewelEffect, null));
+        Assert.Equal("暴擊機率增加10%。(冷卻時間:3秒)", restored.RuneOption(DescribedOption));
+        Assert.Equal("廣域強化 +209", restored.RuneOption(ParameterOption, 12));
+        Assert.Equal("武器符文：致命", restored.Rune(ItemRune)!.Name);
+        Assert.Equal("妖精之弓", restored.Rune(UniqueRune)!.Name);
+        foreach (var slot in new[] { 1, 8, 99 }) Assert.Equal(source.SlotName(slot), restored.SlotName(slot));
+        Assert.Equal(saved, restored.Save(options));
+        Assert.Null(ClientEquipmentCatalog.Restore("{}"u8.ToArray(), options));
+    }
+
     [Fact]
     public void RunesAreNamedByTheirRuneItemOrOtherwiseByTheirOwnName()
     {

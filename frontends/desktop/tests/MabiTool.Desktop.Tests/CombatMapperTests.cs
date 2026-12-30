@@ -878,10 +878,12 @@ public sealed class CombatMapperTests
         Assert.Equal("贡献 0.0%", Show(Boss("另一只首領", 8_000)).Contribution);
         Assert.Equal("贡献 100.0%", Show(Boss("巨魔首領", 800)).Contribution);
         Assert.Equal("贡献 12.5%", Show(Boss("巨魔首領", 8_000) with { Dead = true }).Contribution);
-        // 不是首领、最大 HP 未读取、血量由首领体现、没有分段：不写贡献。
+        // 不是首领、最大 HP 未读取、从出现起就锁血、没有分段：不写贡献；首领中途的锁血阶段照写。
         Assert.False(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).HasContribution);
         Assert.False(Show(Boss("巨魔首領", null)).HasContribution);
-        Assert.False(Show(Boss("巨魔首領", 8_000, "shared")).HasContribution);
+        var phase = Boss("巨魔首領", 8_000, "locked");
+        Assert.False(Show(phase).HasContribution);
+        Assert.Equal("贡献 12.5%", Show(phase with { Health = phase.Health! with { Updated = true } }).Contribution);
         Assert.False(Show(Boss("巨魔首領", 8_000), Workspace([]) with { Encounter = null }).HasContribution);
         Assert.Null(Show(Boss("巨魔首領", 8_000) with { IsBoss = null }).ContributionTip);
 
@@ -999,36 +1001,32 @@ public sealed class CombatMapperTests
         Assert.Equal(0.5, huge.Fill, 6);
         Assert.Equal("100.0%", Show(Target("read", 9_223_372_036_854_775_807, 9_223_372_036_854_775_807)).Percent);
 
-        // 最大值未知、未读取、血量由首领体现：不给比例、不写 0。
+        // 最大值未知、未读取：不给比例、不写 0。
         var noMaximum = Show(Target("read", 1_234_567, null, "combat.healthMaximumUnknown"));
         Assert.Equal(("最大值未知", "1,234,567", HealthTone.Empty), (noMaximum.Percent, noMaximum.Value, noMaximum.Tone));
         var unread = Show(Target("unread", null, 61_700_000, "combat.healthUnread"));
         Assert.Equal(("—", "未读取", HealthTone.Empty), (unread.Percent, unread.Value, unread.Tone));
         Assert.Contains("重新进入怪物视野", unread.Tip);
         Assert.Equal("未读取", Show(Target(null, null, null)).Value);
-        var shared = Show(Target("shared", 500, 1_000, "combat.healthShared"));
-        Assert.Equal(("—", "血量由首领体现", HealthTone.Empty), (shared.Percent, shared.Value, shared.Tone));
-        foreach (var view in new[] { noMaximum, unread, shared })
+        foreach (var view in new[] { noMaximum, unread })
         {
             Assert.DoesNotContain("0%", view.Percent);
             Assert.NotEqual("0", view.Value);
         }
 
-        // 死亡为 0%；过期照常显示并带标记；改指首领时带首领与同场首领标记。
+        // 锁血的目标显示它自己的血量与破防值，名称后标“锁血”，血条盖斜纹；死亡后不再标。
+        var locked = Show(Target("locked", 1_000, 1_000, "combat.healthLocked") with { BreakGauge = new(62, new(150), Now, ObservationQuality.Confirmed) });
+        Assert.Equal(("100.0%", "1,000 / 1,000", true, "锁血", "62 / 150 破防"),
+            (locked.Percent, locked.Value, locked.Locked, locked.LockMark, locked.Break.TextAt(0)));
+        Assert.Contains("血量不减少", locked.ValueTip);
+        Assert.Equal(new GaugeFrame(1, false, false, true), locked.At(0));
+        Assert.False(Show(Target("locked", 1_000, 1_000, "combat.healthLocked") with { Dead = true }).Locked);
+        Assert.False(Show(Target("read", 1, 2)).Locked);
+
+        // 死亡为 0%；过期照常显示并带标记。
         var dead = Show(Target("read", 12, 1_000) with { Dead = true });
         Assert.Equal(("0.0%", "0 / 1,000", 0d), (dead.Percent, dead.Value, dead.Fill));
         Assert.True(Show(Target("read", 1, 2) with { Health = new(new(1), new(2), Now, "read", Stale: true) }).Stale);
-        var redirected = Show(Target("read", 1, 2) with { IsBoss = true, RedirectedFrom = "ce-black", BreakGauge = null });
-        Assert.True(redirected.Boss && redirected.Redirected);
-        // 改指时破防条属于正在攻击的那只：按它的实体判断换目标，文字后注明名称；名称没有读到时不注。
-        Assert.Equal(("ce-a", "ce-black", "— 破防"), (redirected.EntityId, redirected.Break.EntityId, redirected.Break.TextAt(0)));
-        var black = Show(Target("read", 1, 2) with
-        {
-            IsBoss = true, RedirectedFrom = "ce-black", RedirectedFromName = new("monster", new(1), "黑魅魔", "resolved"),
-            BreakGauge = new(62, new(150), Now, ObservationQuality.Confirmed)
-        }).Break;
-        Assert.Equal(("62 / 150 破防 黑魅魔", "正在攻击的 黑魅魔 的破防值"), (black.TextAt(0), black.TextTip));
-        Assert.Equal("3.0s 破防中 黑魅魔", (black with { StartedMs = 0, EndsMs = 3000 }).TextAt(0));
 
         // 能力停用只给停用原因；没有当前目标时为空，观测中写“当前没有攻击目标”。
         var disabled = Show(Target("read", 1, 2), "暂不可用：客户端版本不支持");
