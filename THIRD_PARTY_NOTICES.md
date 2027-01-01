@@ -69,7 +69,7 @@ Moongate 以 [MIT 许可](LICENSE)发布。本文件列出 Moongate 移植或并
 
 ## 游戏图标
 
-本仓库的 `frontends/desktop/src/MabiTool.Desktop/Assets/GameIcons/` 与每个发行包的桌面前端（程序集内嵌资源）附带 100 个 64×64 图标，用于 DPS检测页与浮窗的属性标签（暴击、强击、连击、追击、无防备、破防、多重打击与八种元素），以及角色页、背包页的卡片。其中 96 个由 `scripts/maintenance/GameIconExtractor` 从台服 Mabinogi Mobile 客户端只读取出，版权归 Nexon / devCAT 所有，不适用 Moongate 的 MIT 许可；Moongate 是非商业的爱好者项目，与 NEXON、devCAT 无关。另 4 个（服务器、日常日历、多云、雾）由 Moongate 按客户端图标风格自绘，随项目以 MIT 许可发布。每个图标的来源资源路径、长度、SHA-256 与版权方（或“自绘”）登记在 `game-icons.lock.json`，发行包把该登记文件放在 `components/core/licenses/`。
+本仓库的 `frontends/desktop/src/MabiTool.Desktop/Assets/GameIcons/` 与每个发行包的桌面前端（程序集内嵌资源）附带 139 个 64×64 图标，用于 DPS检测页与浮窗的属性标签（暴击、强击、连击、追击、无防备、破防、多重打击与八种元素），以及角色页、背包页的卡片与“任务进度”浮窗。其中 133 个由 `scripts/maintenance/GameIconExtractor` 从台服 Mabinogi Mobile 客户端只读取出，版权归 Nexon / devCAT 所有，不适用 Moongate 的 MIT 许可；Moongate 是非商业的爱好者项目，与 NEXON、devCAT 无关。另 6 个（服务器、日常日历、多云、雾、戒指、超越）由 Moongate 按客户端图标风格自绘，随项目以 MIT 许可发布。每个图标的来源资源路径、长度、SHA-256 与版权方（或“自绘”）登记在 `game-icons.lock.json`，发行包把该登记文件放在 `components/core/licenses/`。
 
 ## 不随包发行的外部组件
 

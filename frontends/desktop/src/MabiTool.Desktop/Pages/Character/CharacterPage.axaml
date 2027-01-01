@@ -71,15 +71,6 @@
         </DockPanel>
       </Border>
     </DataTemplate>
-    <DataTemplate x:Key="MissionRow" DataType="character:MissionLine">
-      <StackPanel Margin="0,3" Spacing="1">
-        <controls:PairRow>
-          <TextBlock Classes="body name" FontWeight="Medium" Text="{Binding Title}" />
-          <TextBlock Classes="body" Text="{Binding Progress}" Classes.confirmed="{Binding Ready}" />
-        </controls:PairRow>
-        <TextBlock Classes="note" Text="{Binding Description}" IsVisible="{Binding HasDescription}" />
-      </StackPanel>
-    </DataTemplate>
   </UserControl.Resources>
   <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="8,4,8,14">
@@ -241,68 +232,14 @@
           </StackPanel>
         </controls:Card>
 
-        <!-- 任务：日常与周常两个页签；未完成在前，已完成未领奖单列，已领奖只给个数；旧数据带标注。 -->
-        <controls:Card x:Name="MissionsPanel" CardId="missions" Title="{DynamicResource CH.Missions}" Size="HalfByAuto" AllowedSizes="FullWidth">
+        <!-- 任务进度：同一账户全部角色，与“任务进度”浮窗同一份数据、同一种排法：卡片够宽时横排（一行一个角色），窄时竖排。 -->
+        <controls:Card x:Name="ProgressPanel" CardId="progress" Title="{DynamicResource CH.Progress}" Size="FullWidth" AllowedSizes="HalfByAuto">
           <controls:Card.Icon><controls:GameIcon Icon="mission/missions" Size="18" /></controls:Card.Icon>
-          <controls:Card.Status>
-            <TextBlock Classes="name muted" Text="{Binding SelectedMission.Note.Text}" />
-          </controls:Card.Status>
-          <StackPanel Spacing="8">
-            <controls:SelectionBorder Classes="segmented" HorizontalAlignment="Left">
-              <StackPanel Orientation="Horizontal">
-                <Button x:Name="DailyTab" Classes="segment" Classes.active="{Binding ShowDaily}" Command="{Binding SelectMissionCommand}" CommandParameter="daily">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <controls:GameIcon Icon="mission/daily" Size="16" VerticalAlignment="Center" />
-                    <TextBlock VerticalAlignment="Center" Text="{DynamicResource CH.Daily}" />
-                  </StackPanel>
-                </Button>
-                <Button x:Name="WeeklyTab" Classes="segment" Classes.active="{Binding ShowWeekly}" Command="{Binding SelectMissionCommand}" CommandParameter="weekly">
-                  <StackPanel Orientation="Horizontal" Spacing="6">
-                    <controls:GameIcon Icon="mission/weekly" Size="16" VerticalAlignment="Center" />
-                    <TextBlock VerticalAlignment="Center" Text="{DynamicResource CH.Weekly}" />
-                  </StackPanel>
-                </Button>
-              </StackPanel>
-            </controls:SelectionBorder>
-            <ContentControl Content="{Binding SelectedMission.Note}" ContentTemplate="{StaticResource NoteLines}" />
-            <TextBlock x:Name="MissionSummary" Classes="note" Text="{Binding SelectedMission.Summary}" />
-            <TextBlock Classes="label" Text="{DynamicResource CH.Todo}" IsVisible="{Binding SelectedMission.HasTodo}" />
-            <ItemsControl x:Name="TodoList" controls:StableItems.Source="{Binding SelectedMission.Todo}" ItemTemplate="{StaticResource MissionRow}"
-                          IsVisible="{Binding SelectedMission.HasTodo}" />
-            <DockPanel IsVisible="{Binding SelectedMission.HasReady}">
-              <controls:GameIcon DockPanel.Dock="Left" Icon="mission/ready" Size="18" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{DynamicResource ConfirmedBrush}" />
-              <TextBlock Classes="label" VerticalAlignment="Center" Text="{DynamicResource CH.Ready}" />
-            </DockPanel>
-            <ItemsControl x:Name="ReadyList" controls:StableItems.Source="{Binding SelectedMission.Ready}" ItemTemplate="{StaticResource MissionRow}"
-                          IsVisible="{Binding SelectedMission.HasReady}" />
-            <TextBlock x:Name="ReceivedText" Classes="note" Text="{Binding SelectedMission.ReceivedText}" IsVisible="{Binding SelectedMission.HasReceived}" />
-          </StackPanel>
-        </controls:Card>
-
-        <!-- 成长指南：可选；游戏内的内容指南未解锁时写明原因与解锁条件。 -->
-        <controls:Card x:Name="GrowthPanel" CardId="growth" Title="{DynamicResource CH.Growth}" Size="HalfByAuto" AllowedSizes="FullWidth">
-          <controls:Card.Icon><controls:GameIcon Icon="mission/growth" Size="18" /></controls:Card.Icon>
-          <controls:Card.Status>
-            <TextBlock Classes="name muted" Text="{Binding Data.Growth.Note.Text}" />
-          </controls:Card.Status>
-          <StackPanel Spacing="4">
-            <ContentControl Content="{Binding Data.Growth.Note}" ContentTemplate="{StaticResource NoteLines}" />
-            <TextBlock x:Name="GrowthLocked" Classes="body" Text="{Binding Data.Growth.LockedText}" IsVisible="{Binding Data.Growth.HasLockedText}" />
-            <TextBlock x:Name="GrowthUnread" Classes="body muted" Text="{Binding UnreadText}" IsVisible="{Binding Data.Growth.Unread}" />
-            <ItemsControl x:Name="GrowthList" controls:StableItems.Source="{Binding Data.Growth.Items}" IsVisible="{Binding Data.Growth.HasItems}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate DataType="character:GrowthLine">
-                  <controls:PairRow Margin="0,3">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock Classes="body" Text="{Binding Target}" Classes.muted="{Binding Dim}" />
-                      <TextBlock Classes="note" VerticalAlignment="Center" Text="{Binding Kind}" />
-                    </StackPanel>
-                    <TextBlock Classes="body" Text="{Binding State}" Classes.muted="{Binding Dim}" />
-                  </controls:PairRow>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
+          <LayoutTransformControl LayoutTransform="scale(1.15)">
+            <character:ProgressBoard x:Name="ProgressTable" Data="{Binding Progress}" Daily="{DynamicResource UnknownBrush}" Weekly="{DynamicResource BreakGaugeBrush}"
+                                     Done="{DynamicResource ConfirmedBrush}" Full="{DynamicResource BreakFullBrush}" Text="{DynamicResource InkBrush}"
+                                     Muted="{DynamicResource MutedBrush}" />
+          </LayoutTransformControl>
         </controls:Card>
 
         <!-- 周边：所在区域、频道、天气、游戏内时间、位置与住宅（环境）。附近玩家不在角色页显示（附近主题只供附近演奏字幕）。 -->

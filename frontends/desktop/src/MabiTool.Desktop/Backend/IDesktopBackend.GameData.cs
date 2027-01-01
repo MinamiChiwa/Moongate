@@ -18,6 +18,11 @@ public partial interface IDesktopBackend
     /// </summary>
     EquipmentCardData GetEquipment() => EquipmentCardData.Offline;
 
+    /// <summary>
+    /// 全部角色的任务进度（角色页的任务进度卡与“任务进度”浮窗）：宿主 <c>GET /api/v1/inventory/progress</c> 的抓包读数，不调用 CLI。
+    /// </summary>
+    ProgressBoardData GetProgress() => ProgressBoardData.Offline;
+
     /// <summary>“环境信息”浮窗元件与角色页环境卡的数据；没读到时 <see cref="EnvironmentView.Unread"/> 为真。</summary>
     EnvironmentView GetEnvironment() => EnvironmentView.NotRead;
 

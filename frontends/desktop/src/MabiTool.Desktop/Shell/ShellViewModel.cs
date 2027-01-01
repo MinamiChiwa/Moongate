@@ -63,7 +63,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         });
         // 模块入口按保存的顺序排列（各分组内排序，不跨分组），没有保存过的模块排在末尾、保持注册顺序。
         // 每个分组保留全部入口的顺序；侧栏只列出其中没有被停用的入口，重新启用的模块回到原来的位置。
-        allBuiltIn = Ordered(ItemsFor(ModuleOrigin.BuiltIn, pending: false));
+        allBuiltIn = Ordered(ItemsFor(ModuleOrigin.BuiltIn, pending: false).Where(item => !item.Module.Footer).ToList());
         allExtensions = Ordered(ItemsFor(ModuleOrigin.Extension, pending: false));
         allPending = Ordered(catalog.Modules.Where(m => m.Origin != ModuleOrigin.Shell && m.Pending)
             .Select(m => new NavigationItem(m, SelectCommand)).ToList());
@@ -71,7 +71,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         BuiltIn = new(allBuiltIn.Where(Shown));
         Extensions = new(allExtensions.Where(Shown));
         PendingModules = new(allPending.Where(Shown));
-        ShellEntries = ItemsFor(ModuleOrigin.Shell, pending: false);
+        allShell = catalog.Modules.Where(m => !m.Pending && (m.Footer || m.Origin == ModuleOrigin.Shell)).Select(m => new NavigationItem(m, SelectCommand)).ToList();
+        ShellEntries = new(allShell.Where(Shown));
         // 默认页是排在第一位的已实现内建模块；未实现的模块不作为启动页。
         selected = DefaultEntry();
         Activity = backend.GetActivity();
@@ -132,12 +133,14 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     private readonly List<NavigationItem> allBuiltIn;
     private readonly List<NavigationItem> allExtensions;
     private readonly List<NavigationItem> allPending;
+    private readonly List<NavigationItem> allShell;
     private IReadOnlySet<string> disabledModules;
 
     /// <summary>侧栏列出的内建模块入口：不含后端报告为已停用的模块。</summary>
     public ObservableCollection<NavigationItem> BuiltIn { get; }
     public ObservableCollection<NavigationItem> Extensions { get; }
-    public IReadOnlyList<NavigationItem> ShellEntries { get; }
+    /// <summary>侧栏底部的入口：外壳自带的页面，加上 <see cref="ModuleDescriptor.Footer"/> 的模块（停用后同样不列出）。</summary>
+    public ObservableCollection<NavigationItem> ShellEntries { get; }
     public bool HasExtensions => Extensions.Count > 0;
 
     /// <summary>核心功能尚未实现的模块，折叠在侧栏“未实现模块”分组里；同样不含已停用的模块。</summary>
@@ -165,6 +168,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         Sync(BuiltIn, allBuiltIn);
         Sync(Extensions, allExtensions);
         Sync(PendingModules, allPending);
+        Sync(ShellEntries, allShell);
         Raise(nameof(HasExtensions));
         Raise(nameof(HasPending));
         if (selected.Module.Origin != ModuleOrigin.Shell && !Shown(selected)) Select(DefaultEntry());
@@ -528,7 +532,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     // 界面文字换语言后，由后端状态组成的文字和当前页面都重新取一次。
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
-        foreach (var item in allBuiltIn.Concat(allExtensions).Concat(allPending).Concat(ShellEntries)) item.RefreshText();
+        foreach (var item in allBuiltIn.Concat(allExtensions).Concat(allPending).Concat(allShell)) item.RefreshText();
         Raise(nameof(IsSimplified));
         Raise(nameof(IsTraditional));
         RefreshBackendState();

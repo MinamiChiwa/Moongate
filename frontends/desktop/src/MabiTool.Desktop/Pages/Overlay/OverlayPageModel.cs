@@ -29,6 +29,12 @@ public sealed record LibraryItem(string WidgetId, string Title, string Group, IB
 
 public sealed record SkinOption(string Id, string Label, bool Selected);
 
+/// <summary>任务进度浮窗卡片里的一组可勾选的行。</summary>
+public sealed record ProgressRowGroup(string Title, IReadOnlyList<ProgressRowChoice> Rows);
+
+/// <summary>任务进度浮窗的一行内容与是否显示。</summary>
+public sealed record ProgressRowChoice(string Key, string Name, bool Shown);
+
 /// <summary>收藏浮窗卡片里的一个收藏：名称、极性图标与是否勾选了“自身”“目标”。</summary>
 public sealed record FavoriteChoice(string Id, string Name, Pages.Combat.EffectPolarity Polarity, bool Self, bool Target)
 {
@@ -183,6 +189,16 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
         });
         HealthCommand = new RelayCommand(choice => Edit(placement => placement.HideMonsterHealth = choice is "hide"));
         DpsAwakeningCommand = new RelayCommand(choice => Edit(placement => placement.HideAwakening = choice is "hide"));
+        ProgressRowCommand = new RelayCommand(value =>
+        {
+            if (value is not string key) return;
+            Edit(placement =>
+            {
+                var hidden = placement.HiddenRows?.ToList() ?? [];
+                if (!hidden.Remove(key)) hidden.Add(key);
+                placement.HiddenRows = hidden;
+            });
+        });
         FavoriteItemCommand = new RelayCommand(value =>
         {
             if (Selected is { } placement && value is string key) Store.SetFavoriteItem(placement, key, !FavoriteBoard.Effective(placement).Contains(key));
@@ -448,6 +464,7 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
         set
         {
             if (!Set(ref selected, value)) return;
+            ReadProgress(HasProgressSetting);
             Raise(string.Empty);
         }
     }
@@ -614,6 +631,7 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
     {
         ClosePicker();
         active = false;
+        ReadProgress(false);
         Store.Changed -= OnChanged;
         controller.Changed -= OnChanged;
         controller.Backend.Changed -= OnChanged;
@@ -628,6 +646,30 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
 
     /// <summary>觉醒提示改用本机声音文件（wav 或 mp3）并打开音效。</summary>
     public void SetAlertFile(string path) => EditAlert(alert => { alert.SoundFile = path; alert.Sound = true; });
+
+    // ---- 任务进度浮窗 ----
+
+    /// <summary>所选元件是任务进度浮窗：卡片里逐行勾选要显示的内容。</summary>
+    public bool HasProgressSetting => Selected is { WidgetId: WidgetPlacement.ProgressWidget };
+    public string ProgressRowsLabel => UiText.Pick("显示的内容", "顯示的內容");
+    public string ProgressRowsHint => UiText.Pick("取消勾选的内容从浮窗里去掉，浮窗随之缩小；日常或周常整块都取消时，对应的重置倒计时也不显示",
+        "取消勾選的內容從浮窗裡去掉，浮窗隨之縮小；日常或週常整塊都取消時，對應的重置倒數計時也不顯示");
+
+    /// <summary>可以勾选的行，按资源、日常、周常分组；团本按游戏当前开放的列出。</summary>
+    public IReadOnlyList<ProgressRowGroup> ProgressRows => !HasProgressSetting ? [] : controller.Backend.GetProgress().Choices()
+        .Select(group => new ProgressRowGroup(group.Title, group.Rows.Select(row => new ProgressRowChoice(row.Key, row.Name, Selected!.HiddenRows?.Contains(row.Key) != true)).ToArray())).ToArray();
+
+    // 勾选列表里的团本取自已读到的进度：浮窗没有显示时，由这里向后端报告需要这份数据。
+    private bool readingProgress;
+    private void ReadProgress(bool wanted)
+    {
+        if (wanted == readingProgress) return;
+        readingProgress = wanted;
+        controller.Backend.SetSurfaceVisible("overlay.progress", wanted);
+    }
+
+    /// <summary>参数为行的键：切换这一行显示与否，立即保存。</summary>
+    public ICommand ProgressRowCommand { get; }
 
     // ---- 收藏浮窗 ----
 
@@ -716,6 +758,7 @@ public sealed class OverlayPageModel : ObservableObject, IDisposable, IPageLifec
     {
         // 选中可以是未启用的元件；只在元件库里已没有它（提供它的模块被卸载）时取消选中。
         if (selected is not null && Find(selected) is null) selected = null;
+        ReadProgress(HasProgressSetting);
         Raise(string.Empty);
     }
 }

@@ -128,10 +128,12 @@ public sealed partial class InventoryHistoryStore : IInventoryReadModel
             { [identity.CharacterId] = new(identity, frame.ObservedAt, items.Where(i => i.Container.KnownValue != InventoryContainer.AccountStorage).ToArray(),
                 coverage.Where(c => c.Container.KnownValue != InventoryContainer.AccountStorage).ToArray(), workspace.Gold, frame.Source,
                 account.Characters.GetValueOrDefault(identity.CharacterId)?.Resources,
-                MergeEquipment(account.Characters.GetValueOrDefault(identity.CharacterId)?.Equipment, frame)) };
+                MergeEquipment(account.Characters.GetValueOrDefault(identity.CharacterId)?.Equipment, frame),
+                account.Characters.GetValueOrDefault(identity.CharacterId)?.Progress) };
             accounts[identity.AccountId] = account with { Characters = characters, SharedItems = items.Where(i => i.Container.KnownValue == InventoryContainer.AccountStorage).ToArray(),
                 SharedCoverage = coverage.Where(c => c.Container.KnownValue == InventoryContainer.AccountStorage).ToArray(), SharedObservedAt = frame.ObservedAt, SharedSource=frame.Source };
             ApplyResources(accounts, identity, frame.Resources, frame.ObservedAt, frame.Kind.KnownValue == InventoryFrameKind.Full);
+            ApplyProgress(accounts, identity, frame);
             // 角色在 master- 或游戏账户编号账户里完整同步后，按角色归属的旧账户不再保留：资源已在上一步按较新值并入，道具以本次完整同步为准。
             if (frame.Kind.KnownValue == InventoryFrameKind.Full && !Fallback(identity.AccountId)) accounts.Remove(InventoryResources.CharacterAccountPrefix + identity.CharacterId);
             if (accounts.Count > 128 || accounts.Values.Sum(a => a.Characters.Values.Sum(c => c.Items.Count) + a.SharedItems.Count) > 100000)
@@ -215,7 +217,7 @@ public sealed partial class InventoryHistoryStore : IInventoryReadModel
             r.RefillIntervalSeconds is { } seconds && (!double.IsFinite(seconds) || seconds <= 0 || seconds > 30 * 86400) ||
             r.RefillCap is <= 0 or > 1_000_000)))
             throw Rejected("resourceInvalid", "钱包资源字段无效");
-        ValidateEquipment(frame);
+        ValidateEquipment(frame); ValidateProgress(frame);
         if (frame.Identity is { } identity && (string.IsNullOrWhiteSpace(identity.AccountId) || string.IsNullOrWhiteSpace(identity.CharacterId) || string.IsNullOrWhiteSpace(identity.RawName) || identity.AccountId.Length>256 || identity.CharacterId.Length>256 || identity.RawName.Length>128 || identity.RawName.Any(char.IsControl)))
             throw Rejected("identityFields", "库存身份字段缺失", "inventory.identityUnresolved");
     }
@@ -358,7 +360,8 @@ public sealed partial class InventoryHistoryStore : IInventoryReadModel
         var characters = new Dictionary<string, InventorySavedCharacter>(into.Characters, StringComparer.Ordinal);
         foreach (var (id, character) in from.Characters)
             characters[id] = characters.TryGetValue(id, out var own)
-                ? (character.LastObservedAt > own.LastObservedAt ? character : own) with { Resources = Newer(own.Resources, character.Resources) }
+                ? (character.LastObservedAt > own.LastObservedAt ? character : own) with { Resources = Newer(own.Resources, character.Resources),
+                    Progress = own.Progress is null || character.Progress?.ObservedAt > own.Progress.ObservedAt ? character.Progress : own.Progress }
                 : character;
         var sharedFromOther = from.SharedObservedAt is { } theirs && (into.SharedObservedAt is not { } ours || theirs > ours);
         var associations = new Dictionary<string, InventoryNameAssociation>(into.Associations, StringComparer.Ordinal);

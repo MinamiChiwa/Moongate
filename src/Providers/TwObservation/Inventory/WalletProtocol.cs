@@ -32,20 +32,24 @@ public static class WalletProtocol
         ("mCashFree", "MCashFree", "FreeCrystal"), ("mCashPaid", "MCashPaid", "Crystal"),
         ("cashShopPoint", "CashShopPoint", "Mileage"), ("packagePoint", "PackagePoint", "SpecialCoin"),
     ];
-    /// <summary>AbyssRaidMoneyType（uint8）成员名，按客户端枚举顺序；与同名 MoneyType 对应。</summary>
+    /// <summary>
+    /// AbyssRaidMoneyType（uint8）成员名，按台服 2026-11 客户端的枚举顺序；与同名 MoneyType 对应。新种类会插在中间（2026-12-16 构建在
+    /// <c>FossilofAbyssRunda</c> 之后加了 <c>FossilofAbyssRundaExtend</c>，其后各项顺延），解码按当前客户端的名单
+    /// （<see cref="ClientCaptureLayout.AbyssRaidTypes"/>），这里只在布局没有给出时使用。
+    /// </summary>
     public static IReadOnlyList<string> AbyssRaidTypes { get; } =
     [
         "FossilofAbyss", "FossilofAbyssHard", "FossilofAbyssBari", "FossilofAbyssAncient", "AbyssBariToken", "FossilofAbyssRunda",
         "RaidGlasgavelenToken", "RaidTabhartasToken", "RaidTabhartasKillToken", "RaidGairechToken",
     ];
-    /// <summary>MoneyType（int32）成员名，按客户端枚举值 0–32。</summary>
+    /// <summary>MoneyType（int32）成员名，按客户端枚举值 0–33（新种类加在末尾）。</summary>
     public static IReadOnlyList<string> MoneyTypes { get; } =
     [
         "Invalid", "Crystal", "RedCrystal", "Gold", "RebirthStone", "Mileage", "SpecialCoin", "GuildCoin", "CharacterSlotExpansionTicket",
         "SilverCoin", "Pass_Deep", "FossilofAbyss", "Coin_CatToken", "RenewalTicket", "Coin_MonsterKillToken", "Coin_SouthRegionToken",
         "RaidGlasgavelenToken", "FossilofAbyssHard", "FossilofAbyssBari", "FossilofAbyssAncient", "RaidTabhartasToken", "Weca",
         "AbyssBariToken", "RaidTabhartasKillToken", "InfiniteRebirthStone", "RedSoul", "BlueSoul", "YellowSoul", "FreeCrystal",
-        "FossilofAbyssRunda", "RaidGairechToken", "MemorialSagaCoin", "AFKGauge",
+        "FossilofAbyssRunda", "RaidGairechToken", "MemorialSagaCoin", "AFKGauge", "FossilofAbyssRundaExtend",
     ];
     public const string AbyssPrefix = "abyssRaid:";
     public const string IncreasedName = "CHANNEL_OnMoneyIncreased_NTF", DecreasedName = "CHANNEL_OnMoneyDecreased_NTF",
@@ -58,16 +62,18 @@ public static class WalletProtocol
     public static string? DefaultKey(string moneyType) => moneyType switch
     {
         "Gold" => "goldFree", "Weca" => "wecaFree", "RedCrystal" => "decaFree",
-        _ => AbyssRaidTypes.Contains(moneyType) ? AbyssPrefix + moneyType : Fields.FirstOrDefault(f => f.MoneyType == moneyType).Key,
+        _ => AbyssRaidTypes.Contains(moneyType) || moneyType == "FossilofAbyssRundaExtend" ? AbyssPrefix + moneyType : Fields.FirstOrDefault(f => f.MoneyType == moneyType).Key,
     };
 
     /// <summary>资源键 → MoneyType 名称；未知键为空。</summary>
     public static string? MoneyTypeOf(string key) => key.StartsWith(AbyssPrefix, StringComparison.Ordinal)
-        ? AbyssRaidTypes.Contains(key[AbyssPrefix.Length..]) ? key[AbyssPrefix.Length..] : null
+        ? key.Length > AbyssPrefix.Length ? key[AbyssPrefix.Length..] : null
         : Fields.FirstOrDefault(f => f.Key == key).MoneyType;
 
     /// <summary>按协议号建立解码表；布局里没有的协议名跳过。</summary>
-    public static WalletDecoder CreateDecoder(IReadOnlyDictionary<string, uint> opcodes, ClientResourceCatalog? catalog) => new(opcodes, catalog);
+    /// <param name="abyssTypes">当前客户端的 AbyssRaidMoneyType 名单；为空时用 <see cref="AbyssRaidTypes"/>。</param>
+    public static WalletDecoder CreateDecoder(IReadOnlyDictionary<string, uint> opcodes, ClientResourceCatalog? catalog, IReadOnlyList<string>? abyssTypes = null) =>
+        new(opcodes, catalog, abyssTypes ?? AbyssRaidTypes);
 }
 
 /// <summary>按客户端布局的协议号解码钱包消息；无法识别的 MoneyType、负值或长度不符的负载返回空（跳过，不撤销库存）。</summary>
@@ -78,9 +84,10 @@ public sealed class WalletDecoder
     private readonly ClientResourceCatalog? catalog;
     private readonly Dictionary<string, string> lastKey = new(StringComparer.Ordinal);
 
-    internal WalletDecoder(IReadOnlyDictionary<string, uint> opcodes, ClientResourceCatalog? catalog)
+    private readonly IReadOnlyList<string> abyssTypes;
+    internal WalletDecoder(IReadOnlyDictionary<string, uint> opcodes, ClientResourceCatalog? catalog, IReadOnlyList<string> abyssTypes)
     {
-        this.catalog = catalog;
+        this.catalog = catalog; this.abyssTypes = abyssTypes;
         foreach (var (key, method, moneyType) in WalletProtocol.Fields)
             if (opcodes.TryGetValue("REPLICATION_Wallet_Change" + method + "_REPL", out var code)) changes[code] = (key, moneyType);
         uint? Find(string name) => opcodes.TryGetValue(name, out var code) ? code : null;
@@ -106,10 +113,10 @@ public sealed class WalletDecoder
         }
         if (op == abyss)
         {
-            if (body.Length != 9 || body[0] >= WalletProtocol.AbyssRaidTypes.Count) return null;
+            if (body.Length != 9 || body[0] >= abyssTypes.Count) return null;
             var value = BinaryPrimitives.ReadInt64LittleEndian(body[1..]);
             if (value < 0) return null;
-            var type = WalletProtocol.AbyssRaidTypes[body[0]];
+            var type = abyssTypes[body[0]];
             lastKey[type] = WalletProtocol.AbyssPrefix + type;
             return Describe(new(WalletProtocol.AbyssPrefix + type, type, new((ulong)value)));
         }

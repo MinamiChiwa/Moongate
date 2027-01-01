@@ -11,9 +11,11 @@ namespace MabiTool.Providers.TwObservation.ItemCatalog;
 /// <param name="CurrencyMoneyTypes">CurrencyInfoSheetId → MoneyType 名称（只含货币类行），用于补充通知 20615。</param>
 /// <param name="Descriptions">MoneyType 名称 → 说明原文：取 CurrencyInfo.Description，没有时取 MoneyInfo.FlavorText；两处都为空的不列。</param>
 /// <param name="RefillCaps">补充上限规则；表读不出时为空（上限未知）。</param>
+/// <param name="Progress">角色任务进度用到的次数上限、团本与兼职表。</param>
 public sealed record ClientResourceCatalog(IReadOnlyDictionary<string, string> Names,
     IReadOnlyDictionary<string, TimeSpan> RefillIntervals, IReadOnlyDictionary<uint, string> CurrencyMoneyTypes,
-    IReadOnlyDictionary<string, string>? Descriptions = null, ClientRefillCaps? RefillCaps = null)
+    IReadOnlyDictionary<string, string>? Descriptions = null, ClientRefillCaps? RefillCaps = null,
+    ClientProgressCatalog? Progress = null)
 {
     public const int MaximumDescriptionLength = 256;
     private const string MetaPath = "Sheetdata_Client/client.sheetmeta.bin";
@@ -96,7 +98,8 @@ public sealed record ClientResourceCatalog(IReadOnlyDictionary<string, string> N
             intervals[type] = TimeSpan.FromSeconds(seconds);
             if (maximum is > 0 and <= ClientRefillCaps.MaximumCap) caps[type] = maximum.Value;
         }
-        return new(names, intervals, currencies, descriptions, caps.Count == 0 ? null : Memberships(tables, text, data, caps));
+        return new(names, intervals, currencies, descriptions, caps.Count == 0 ? null : Memberships(tables, text, data, caps),
+            ClientProgressCatalog.Decode(tables, text, data));
     }
 
     /// <summary>会员表与加成作为资料读取；读不出时只保留基础上限，判定不受影响。</summary>

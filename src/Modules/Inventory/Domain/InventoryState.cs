@@ -5,9 +5,13 @@ namespace MabiTool.Modules.Inventory.Domain;
 
 /// <param name="Resources">该角色的角色级钱包资源（归属范围见 <c>InventoryResources.ScopeOf</c>）。</param>
 /// <param name="Equipment">该角色最近一次记下的装备栏。</param>
+/// <param name="Progress">该角色最近一次登录数据里的任务进度。</param>
 internal sealed record InventorySavedCharacter(InventoryIdentity Identity, DateTimeOffset LastObservedAt,
     IReadOnlyList<InventoryItem> Items, IReadOnlyList<InventoryCoverage> Coverage, UInt64String? Gold, ObservationSource? Source = null,
-    IReadOnlyDictionary<string, InventorySavedResource>? Resources = null, InventorySavedEquipment? Equipment = null);
+    IReadOnlyDictionary<string, InventorySavedResource>? Resources = null, InventorySavedEquipment? Equipment = null,
+    InventorySavedProgress? Progress = null);
+/// <summary>任务进度读数与读取时刻；之后经过的重置在读取时推算，不改写这里的内容。</summary>
+internal sealed record InventorySavedProgress(DateTimeOffset ObservedAt, CharacterProgressReading Reading);
 /// <summary>
 /// 角色的装备栏：完整同步给出基线时的游戏会话与同步代次（之后的增量只叠加到同一代次上）、最近观察时刻、装备槽、槽位强化与开启唯一符文词条的装备。
 /// </summary>

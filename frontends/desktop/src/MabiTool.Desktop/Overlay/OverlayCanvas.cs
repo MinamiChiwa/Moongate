@@ -134,6 +134,10 @@ public sealed class OverlayCanvas : Panel
     public OverlayCanvas()
     {
         ClipToBounds = true;
+        // 浮窗是透明窗口，字又小：彩色的次像素平滑会在笔画两侧留下红蓝边，看着像锯齿，全部浮窗改用灰度平滑；
+        // 基线对齐到整像素，元件停在小数位置或缩放之后横画也不发虚。
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Antialias);
+        TextOptions.SetBaselinePixelAlignment(this, BaselinePixelAlignment.Aligned);
         banner = BuildBanner();
     }
 
@@ -891,6 +895,7 @@ public sealed class OverlayCanvas : Panel
                 model.Editing = editing;
                 model.ShowHealth = !slot.Placement.HideMonsterHealth;
                 model.ShowAwakening = !slot.Placement.HideAwakening;
+                model.HiddenRows = slot.Placement.HiddenRows;
                 if (store is not null && (FavoriteBoard.IsBoard(slot.Placement.WidgetId)
                         || slot.Placement.WidgetId is AwakeningBoard.Id or AwakeningBoard.DpsId))
                     model.SetFavoriteSource(slot.Placement, store);

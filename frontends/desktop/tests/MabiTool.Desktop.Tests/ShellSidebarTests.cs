@@ -39,7 +39,9 @@ public sealed class ShellSidebarTests : IDisposable
         var window = LayoutProbe.Open(new SampleBackend(), 1280, 860);
         var group = window.GetVisualDescendants().OfType<Border>().Single(border => border.Name == "ShellGroup");
         var tiles = group.GetVisualDescendants().OfType<MabiTool.Desktop.Controls.IconTile>().ToList();
-        Assert.Equal(4, tiles.Count);
+        // 浮窗版面、模块与扩展、设置、诊断与语言。
+        Assert.Equal(5, tiles.Count);
+        Assert.Equal(["presentation", "shell.modules", "shell.settings", "shell.diagnostics"], Shell(window).ShellEntries.Select(item => item.Module.Id));
         var left = tiles.Select(tile => Math.Round(tile.TranslatePoint(default, group)!.Value.X)).Distinct().ToList();
         Assert.Single(left);
 
@@ -348,7 +350,7 @@ public sealed class ShellSidebarTests : IDisposable
         var window = LayoutProbe.Open(new SampleBackend(), 1280, 860);
         try
         {
-            Assert.Equal(["combat-observation", "rooms", "music-library", "color", "inventory", "character", "market", "life", "presentation"], Order(window));
+            Assert.Equal(["combat-observation", "rooms", "music-library", "color", "inventory", "character", "market", "life"], Order(window));
             Assert.Equal("combat-observation", Shell(window).Selected.Module.Id);
             Assert.Equal("DPS检测", Shell(window).BuiltIn[0].Title);
         }
@@ -391,7 +393,7 @@ public sealed class ShellSidebarTests : IDisposable
             finally { SidebarReorder.DragStateChanged -= watch; }
 
             Assert.Equal([true, false], states);
-            Assert.Equal(["color", "combat-observation", "rooms", "music-library", "inventory", "character", "market", "life", "presentation"], Order(window));
+            Assert.Equal(["color", "combat-observation", "rooms", "music-library", "inventory", "character", "market", "life"], Order(window));
             Assert.StartsWith("color,combat-observation,rooms", string.Join(',', SidebarPreference.ModuleOrder));
             // 拖动不是点击：页面不切换，选中项仍是 DPS检测，选中底色在它的新位置上。
             Assert.Equal("combat-observation", Shell(window).Selected.Module.Id);
@@ -417,7 +419,7 @@ public sealed class ShellSidebarTests : IDisposable
             var start = Center(window, "inventory");
             // 拖到窗口右侧的页面区再松开。
             DragTo(window, start, new Point(start.X + 600, start.Y - 80));
-            Assert.Equal(["combat-observation", "rooms", "music-library", "color", "inventory", "character", "market", "life", "presentation"], Order(window));
+            Assert.Equal(["combat-observation", "rooms", "music-library", "color", "inventory", "character", "market", "life"], Order(window));
             Assert.Empty(SidebarPreference.ModuleOrder);
             foreach (var id in Order(window))
                 Assert.True(Math.Abs(Drawn(window, Container(window, id)).Y - Container(window, id).Bounds.Y) < 0.5);
@@ -439,18 +441,18 @@ public sealed class ShellSidebarTests : IDisposable
             window.MouseUp(new Point(rooms.X + 2, rooms.Y + 3), MouseButton.Left);
             LayoutProbe.Settle();
             Assert.Equal("rooms", Shell(window).Selected.Module.Id);
-            Assert.Equal(["combat-observation", "rooms", "music-library", "color", "inventory", "character", "market", "life", "presentation"], Order(window));
+            Assert.Equal(["combat-observation", "rooms", "music-library", "color", "inventory", "character", "market", "life"], Order(window));
 
             // 拖到列表上方很远处：拽起的入口停在首位，不越出分组；松开后排在首位。
-            var last = Center(window, "presentation");
+            var last = Center(window, "life");
             DragTo(window, last, new Point(last.X, last.Y - 900), release: false);
-            var drawn = Drawn(window, Container(window, "presentation"));
+            var drawn = Drawn(window, Container(window, "life"));
             Assert.True(Math.Abs(drawn.Center.Y - Container(window, "combat-observation").Bounds.Center.Y) < 1,
                 $"拽起的入口 {drawn} 应停在首位 {Container(window, "combat-observation").Bounds}");
             window.MouseUp(new Point(last.X, Container(window, "combat-observation").TranslatePoint(default, window)!.Value.Y + 4),
                 MouseButton.Left);
             LayoutProbe.Render(window);
-            Assert.Equal("presentation", Order(window)[0]);
+            Assert.Equal("life", Order(window)[0]);
         }
         finally { window.Close(); }
     }
@@ -465,14 +467,14 @@ public sealed class ShellSidebarTests : IDisposable
             window.KeyPress(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
             window.KeyRelease(Key.Down, RawInputModifiers.Alt, PhysicalKey.ArrowDown, null);
             LayoutProbe.Render(window);
-            Assert.Equal(["combat-observation", "music-library", "rooms", "color", "inventory", "character", "market", "life", "presentation"], Order(window));
+            Assert.Equal(["combat-observation", "music-library", "rooms", "color", "inventory", "character", "market", "life"], Order(window));
             Assert.Same(Nav(window, "rooms"), window.FocusManager!.GetFocusedElement());
             window.KeyPress(Key.Up, RawInputModifiers.Alt, PhysicalKey.ArrowUp, null);
             window.KeyRelease(Key.Up, RawInputModifiers.Alt, PhysicalKey.ArrowUp, null);
             window.KeyPress(Key.Up, RawInputModifiers.Alt, PhysicalKey.ArrowUp, null);
             window.KeyRelease(Key.Up, RawInputModifiers.Alt, PhysicalKey.ArrowUp, null);
             LayoutProbe.Render(window);
-            Assert.Equal(["rooms", "combat-observation", "music-library", "color", "inventory", "character", "market", "life", "presentation"], Order(window));
+            Assert.Equal(["rooms", "combat-observation", "music-library", "color", "inventory", "character", "market", "life"], Order(window));
             // 首位再往上不动；键盘移动不切换页面。
             window.KeyPress(Key.Up, RawInputModifiers.Alt, PhysicalKey.ArrowUp, null);
             LayoutProbe.Render(window);
@@ -505,7 +507,7 @@ public sealed class ShellSidebarTests : IDisposable
             SidebarPreference.Restore(false, ["inventory", "combat-observation", "ext.first"]);
             var shell = new ShellViewModel(catalog, backend);
             // 保存过的排在前面，其余保持注册顺序排在末尾；扩展分组同样处理。
-            Assert.Equal(["inventory", "combat-observation", "rooms", "music-library", "color", "character", "market", "life", "presentation"], shell.BuiltIn.Select(item => item.Module.Id));
+            Assert.Equal(["inventory", "combat-observation", "rooms", "music-library", "color", "character", "market", "life"], shell.BuiltIn.Select(item => item.Module.Id));
             Assert.Equal(["ext.first", "ext.later"], shell.Extensions.Select(item => item.Module.Id));
             // 启动默认页取排在第一位的已实现内建模块。
             Assert.Equal("inventory", shell.Selected.Module.Id);
@@ -589,7 +591,7 @@ public sealed class ShellSidebarTests : IDisposable
             Assert.Equal(["ext.pending", "ext.pending.two"], shell.PendingModules.Select(item => item.Module.Id));
             Assert.True(shell.MoveModule(shell.PendingModules[1], 0));
             Assert.Equal(["ext.pending.two", "ext.pending"], shell.PendingModules.Select(item => item.Module.Id));
-            Assert.Equal(9, shell.BuiltIn.Count);
+            Assert.Equal(8, shell.BuiltIn.Count);
             Assert.DoesNotContain(shell.BuiltIn, item => item.Module.Pending);
         }
         finally { shell.Dispose(); }

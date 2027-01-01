@@ -45,6 +45,10 @@ public sealed class WidgetPlacement
         return next < minimum - 0.001 ? 1 : next;
     }
 
+    /// <summary>任务进度浮窗的元件 ID。</summary>
+    public const string ProgressWidget = "character.progress";
+    private const int MaximumHiddenRows = 64;
+
     public string WidgetId { get; set; } = string.Empty;
     public double X { get; set; }
     public double Y { get; set; }
@@ -127,6 +131,12 @@ public sealed class WidgetPlacement
     public List<string>? FavoriteItems { get; set; }
 
     /// <summary>
+    /// 任务进度浮窗里取消勾选、不显示的行（键见 <c>ProgressBoardData.Choices</c>）；默认全部显示，新增的任务也默认显示。只在有内容时写出。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? HiddenRows { get; set; }
+
+    /// <summary>
     /// 收藏浮窗与觉醒监控浮窗横排（从左到右、放不下换行）；默认竖排。只在横排时写出。
     /// 早期版本收藏浮窗的 <c>AwakeningMonitor</c> 字段与 <c>awakening:badge</c>、<c>awakening:class</c> 两个键读取时忽略，保存时不再写出；觉醒监控改为独立元件。
     /// </summary>
@@ -147,6 +157,8 @@ public sealed class WidgetPlacement
         Height = Height is { } height && double.IsFinite(height) && height > 0 ? Math.Min(height, MaximumSide) : null;
         if (Skin is not ("glass" or "solid" or "image")) Skin = "glass";
         Colors = OverlayColors.Normalize(Colors, OverlayColors.WidgetKeys);
+        HiddenRows = WidgetId == ProgressWidget ? HiddenRows?.Where(key => key is { Length: > 0 and <= 64 }).Distinct(StringComparer.Ordinal).Take(MaximumHiddenRows).ToList() : null;
+        if (HiddenRows is { Count: 0 }) HiddenRows = null;
         if (!FavoriteBoard.IsBoard(WidgetId)) { FavoriteItems = null; Horizontal &= WidgetId == AwakeningBoard.Id; }
         else if (FavoriteItems is { } items)
         {
@@ -375,10 +387,14 @@ public sealed class OverlayLayoutStore
         Commit();
     }
 
-    /// <summary>重新显示在浮窗上关闭过的元件。</summary>
+    /// <summary>
+    /// 重新显示关闭过的元件，并解锁：手动打开后可以直接拖动、调整。工具启动时按版面文件恢复的元件不经过这里，保留原来的锁定状态；
+    /// 在屏幕上编辑时本来就能拖动，也保留，完成编辑后不会多出一个挡住鼠标的元件。
+    /// </summary>
     public void Reopen(WidgetPlacement placement)
     {
         placement.Closed = false;
+        if (!IsEditing) placement.Locked = false;
         Commit();
     }
 

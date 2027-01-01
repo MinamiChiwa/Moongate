@@ -29,37 +29,6 @@ public sealed record SkillLine(string Name, string Level, string Exp, double? Fr
 public sealed record CharacterOverview(string Nickname, string Server, string Title, string Level, string Job, bool NicknameUnread,
     bool ServerUnread, bool TitleUnread, bool LevelUnread, bool JobUnread);
 
-/// <summary>一条任务；<see cref="Ready"/> 为真表示已完成未领奖。</summary>
-public sealed record MissionLine(string Title, string Description, string Progress, bool Ready)
-{
-    public bool HasDescription => Description.Length > 0;
-}
-
-/// <summary>
-/// 日常或周常的任务页签：未完成在前（<see cref="Todo"/>），已完成未领奖单列（<see cref="Ready"/>），已领奖不占待办位置、只给个数。
-/// <see cref="Unread"/> 为真表示没读到（显示未读取，不显示“没有任务”）。
-/// </summary>
-public sealed record MissionTabView(BlockNote Note, bool Unread, IReadOnlyList<MissionLine> Todo, IReadOnlyList<MissionLine> Ready,
-    int ReceivedCount, string Summary)
-{
-    public bool HasTodo => Todo.Count > 0;
-    public bool HasReady => Ready.Count > 0;
-    public bool HasReceived => ReceivedCount > 0;
-    public string ReceivedText => Pick($"已领奖 {ReceivedCount} 项", $"已領獎 {ReceivedCount} 項");
-    public static MissionTabView NotRead => new(BlockNote.Unread(), true, [], [], 0, Pick("未读取", "未讀取"));
-}
-
-/// <summary>成长指南的一项；未解锁的内容带解锁条件。</summary>
-public sealed record GrowthLine(string Target, string Kind, string State, bool Dim);
-
-/// <summary>成长指南卡：游戏内的内容指南未解锁时写明原因与游戏给出的解锁条件。</summary>
-public sealed record GrowthView(BlockNote Note, bool Unread, bool Locked, string LockedText, IReadOnlyList<GrowthLine> Items)
-{
-    public bool HasItems => Items.Count > 0;
-    public bool HasLockedText => LockedText.Length > 0;
-    public static GrowthView NotRead => new(BlockNote.Unread(), true, false, string.Empty, []);
-}
-
 /// <summary>
 /// 环境（频道、区域、天气、游戏内时间原文）：角色页周边卡与“环境信息”浮窗元件共用；未读到的项显示“未读取”。
 /// <see cref="WeatherIcon"/> 是天气对应的随包图标（未收录的天气为空）。
@@ -103,13 +72,13 @@ public sealed record NearbyView(BlockNote Note, bool Unread, IReadOnlyList<Nearb
 }
 
 /// <summary>
-/// 角色信息页的全部数据（人物与成长；货币归背包页的资源卡）。命令行独有的块（属性、评分、状态、生活技能、任务、成长指南）没读到时为未读取；
+/// 角色信息页的全部数据（人物与成长；货币归背包页的资源卡）。命令行独有的块（属性、评分、状态、生活技能）没读到时为未读取；任务进度另见 <see cref="ProgressBoardData"/>；
 /// 昵称来自抓包，来源写在各块的 <see cref="BlockNote"/> 里。<see cref="Scores"/> 是概况里的四项评分（战斗力、生活力、魅力、装饰分数，
 /// 始终四项，没读到的为未读取），<see cref="Stats"/> 是其余属性。
 /// </summary>
 public sealed record CharacterPageData(CharacterRead Read, string Status, bool Sample, BlockNote ProfileNote, CharacterOverview Overview,
     IReadOnlyList<StatLine> Scores, IReadOnlyList<StatLine> Stats, IReadOnlyList<StatLine> PaladinStats, IReadOnlyList<StatLine> Vitals,
-    IReadOnlyList<SkillLine> Skills, MissionTabView Daily, MissionTabView Weekly, GrowthView Growth, EnvironmentView Environment, NearbyView Nearby)
+    IReadOnlyList<SkillLine> Skills, EnvironmentView Environment, NearbyView Nearby)
 {
     public bool Loaded => Read == CharacterRead.Loaded;
 
@@ -152,8 +121,7 @@ public static class CharacterMapper
         return new(read, StatusLine(read), sample, profileNote, overview, Scores(profile?.Stats),
             Stats(profile?.Stats?.Where(stat => !IsScore(stat.Key)).ToList()), Stats(profile?.PaladinStats), Vitals(profile?.Vitals),
             Skills(profile?.LivingSkills),
-            MissionTab(data?.Missions?.Daily, sample), MissionTab(data?.Missions?.Weekly, sample),
-            Growth(data?.GrowthGuide, sample), Environment(data?.Environment, sample), Nearby(data?.Nearby, sample));
+            Environment(data?.Environment, sample), Nearby(data?.Nearby, sample));
     }
 
     private static bool Text(string? value, out string text)
@@ -214,46 +182,6 @@ public static class CharacterMapper
             double? fraction = skill.Exp is { } done && skill.MaxExp is { } max and > 0 ? Math.Clamp((double)done / max, 0, 1) : null;
             return new SkillLine(skill.DisplayName, $"Lv.{level}", exp, fraction, false, icon);
         }).ToList() ?? [];
-
-    /// <summary>
-    /// 一个任务页签：未完成在前（保持游戏返回的顺序），已完成未领奖单列，已领奖只计个数。没读到（<c>Items</c> 为空）时为未读取。
-    /// </summary>
-    public static MissionTabView MissionTab(GameMissionList? list, bool sample = false)
-    {
-        var note = CharacterText.Note(list?.Status, sample);
-        if (list?.Items is not { } items) return new(note, true, [], [], 0, Unread);
-        MissionLine Line(GameMission mission, bool ready) => new(mission.Title, mission.Description ?? string.Empty, Progress(mission), ready);
-        var todo = items.Where(item => !item.IsCompleted).Select(item => Line(item, false)).ToList();
-        var ready = items.Where(item => item.IsCompleted && !item.IsRewardReceived).Select(item => Line(item, true)).ToList();
-        var received = items.Count(item => item.IsCompleted && item.IsRewardReceived);
-        var summary = items.Count == 0 ? Pick("当前没有任务", "目前沒有任務")
-            : Pick($"待办 {todo.Count} · 可领奖 {ready.Count} · 已领奖 {received}", $"待辦 {todo.Count} · 可領獎 {ready.Count} · 已領獎 {received}");
-        return new(note, false, todo, ready, received, summary);
-    }
-
-    private static string Progress(GameMission mission) => mission.CurrentCount is { } current && mission.GoalCount is { } goal
-        ? $"{current.ToString("N0", CultureInfo.InvariantCulture)} / {goal.ToString("N0", CultureInfo.InvariantCulture)}"
-        : mission.GoalCount is { } only ? Pick($"目标 {only}", $"目標 {only}") : Unread;
-
-    private static GrowthView Growth(GameGrowthGuideData? data, bool sample)
-    {
-        if (data is null) return GrowthView.NotRead;
-        var note = CharacterText.Note(data.Status, sample);
-        if (data.Locked)
-            return new(note with { Dim = true }, false, true,
-                Pick("内容指南尚未解锁", "內容指南尚未解鎖") + (string.IsNullOrWhiteSpace(data.UnlockHint) ? string.Empty : "：" + data.UnlockHint), []);
-        if (data.Items is not { } items) return new(note, true, false, string.Empty, []);
-        return new(note, false, false, string.Empty, items.Select(item => new GrowthLine(item.Target,
-            string.Equals(item.DayType, "Weekly", StringComparison.OrdinalIgnoreCase) ? Pick("周常", "週常")
-                : string.Equals(item.DayType, "Daily", StringComparison.OrdinalIgnoreCase) ? Pick("日常", "日常") : item.DayType,
-            GrowthState(item), !item.IsUnlocked)).ToList());
-    }
-
-    private static string GrowthState(GameGrowthContent item) =>
-        !item.IsUnlocked ? Pick("未解锁", "未解鎖") + (string.IsNullOrWhiteSpace(item.UnlockHint) ? string.Empty : "：" + item.UnlockHint)
-        : item.IsCompleted == true ? Pick("已完成", "已完成")
-        : item.RemainingCount is { } remaining ? Pick($"剩余 {remaining} 次", $"剩餘 {remaining} 次")
-        : item.IsCompleted == false ? Pick("未完成", "未完成") : Unread;
 
     public static EnvironmentView Environment(GameEnvironmentData? data, bool sample = false)
     {

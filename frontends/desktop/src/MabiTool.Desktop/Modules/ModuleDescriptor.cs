@@ -69,6 +69,8 @@ public sealed class ModuleDescriptor
     public IBrush HaloFor(bool dark) => dark ? UiTheme.DarkMainHalo : lightHalo;
     public IBrush TextFor(bool dark) => dark ? darkText : lightText;
     public ModuleOrigin Origin { get; }
+    /// <summary>入口放在侧栏底部，与设置、诊断同一组，不参与模块入口的排序；其余（能否停用、在模块页里的归类）仍按 <see cref="Origin"/>。</summary>
+    public bool Footer { get; init; }
     public Func<object> CreatePage { get; }
     /// <summary>
     /// 用已有的页面模型建立界面（参数为 <see cref="CreatePage"/> 建立的页面的数据上下文）。给出时，可保留的页面切走后只保留模型、

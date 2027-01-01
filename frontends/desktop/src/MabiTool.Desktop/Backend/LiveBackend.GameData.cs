@@ -13,7 +13,7 @@ namespace MabiTool.Desktop.Backend;
 // 附近演奏元件（overlay.nearby）只读附近；背包估价（inventory.valuation，背包页可见且估价开关打开）按名称向交易所取价。
 // 每个主题按自己的间隔读取（环境与附近 5 秒，属性、货币、任务 30 秒，成长指南 60 秒，估价 60 秒），没有可见使用者时一概不读；
 // 读取在后台任务里进行，不占住主循环；后端没有这些接口（旧宿主，404）时本次连接不再探测，读取失败按未读取。
-// 角色页的装备卡另读宿主装备栏，调度挂在这里（见 LiveBackend.Equipment.cs）。
+// 角色页的装备卡与任务进度另读宿主接口，调度挂在这里（见 LiveBackend.Equipment.cs、LiveBackend.Progress.cs）。
 public sealed partial class LiveBackend
 {
     /// <summary>一次数据查询之后，同一主题再读的最小间隔（界面请求刷新时也不早于这个间隔的一部分，见 <see cref="ForcedSpacing"/>）。</summary>
@@ -62,14 +62,14 @@ public sealed partial class LiveBackend
             valuationUnsupported = false; valuationShown = false; valuationRows = new(StringComparer.Ordinal);
             valuationPricedAt = null; valuationFailure = null; valuationSignature = string.Empty; valuationReadAt = 0;
             valuationView = InventoryValuationView.Off;
-            ResetEquipment();
+            ResetEquipment(); ResetProgress();
         }
     }
 
     // ---- 角色页、环境、附近 ----
 
-    /// <summary>角色页读取的主题：货币（归背包页的资源卡）与附近玩家（只供附近演奏字幕）以外的全部。</summary>
-    internal static readonly string[] CharacterTopics = [.. GameDataTopics.All.Where(topic => topic is not GameDataTopics.Currencies and not GameDataTopics.Nearby)];
+    /// <summary>角色页读取的主题：属性与环境。货币归背包页的资源卡，附近玩家只供附近演奏字幕；任务与成长指南由抓包的任务进度代替，不再查询。</summary>
+    internal static readonly string[] CharacterTopics = [GameDataTopics.Profile, GameDataTopics.Environment];
 
     // 调用方持有 gate。可见处刚出现的主题标记为需要立即（带 Refresh）读取。
     private void SyncGameDataSurfaces()
@@ -124,6 +124,7 @@ public sealed partial class LiveBackend
             }
         if (ValuationDueAt(now) is { } valuation) next = next is null ? valuation : Math.Min(next.Value, valuation);
         if (EquipmentDueAt(now) is { } equipment) next = next is null ? equipment : Math.Min(next.Value, equipment);
+        if (ProgressDueAt(now) is { } progress) next = next is null ? progress : Math.Min(next.Value, progress);
         return next;
     }
 
@@ -132,7 +133,7 @@ public sealed partial class LiveBackend
         List<string> topics;
         bool refresh;
         int generation;
-        lock (gate) StartEquipmentIfDue(api, token);
+        lock (gate) { StartEquipmentIfDue(api, token); StartProgressIfDue(api, token); }
         lock (gate)
         {
             if (gameDataUnsupported || gameDataTask is { IsCompleted: false }) { StartValuationIfDue(api, token); return; }
@@ -253,7 +254,7 @@ public sealed partial class LiveBackend
         lock (gate)
         {
             foreach (var topic in CharacterTopics) topicForced.Add(topic);
-            equipmentForced = true;
+            equipmentForced = progressForced = true;
         }
         MarkDue(Due.Status, immediate: true);
     }

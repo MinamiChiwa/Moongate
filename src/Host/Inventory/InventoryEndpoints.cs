@@ -55,6 +55,8 @@ public static class InventoryEndpoints
         }).WithMetadata(InventoryApi.Snapshot);
         app.MapGet(InventoryApi.Resources.Path, (HttpContext context) => Results.Ok(Required<InventoryHistoryStore>(context).Resources()))
             .WithMetadata(InventoryApi.Resources);
+        app.MapGet(InventoryApi.Progress.Path, (HttpContext context) => Results.Ok(Required<InventoryHistoryStore>(context).Progress()))
+            .WithMetadata(InventoryApi.Progress);
         app.MapGet(InventoryApi.Equipment.Path, (HttpContext context) =>
         {
             // 装备栏只读宿主内存：库存记下的装备槽加客户端文字表；文字表没读到时照常返回编号并写明原因。

@@ -546,7 +546,7 @@ public sealed partial class LiveBackend : IDesktopBackend, IAsyncDisposable
                 else if (message.Event.StartsWith("inventory.", StringComparison.Ordinal))
                 {
                     // 库存变化（含登录同步与装备槽增量）也让角色页装备卡在 3 秒间隔内重读，不等 30 秒的例行读取。
-                    lock (gate) { inventoryDue = true; equipmentForced = true; }
+                    lock (gate) { inventoryDue = true; equipmentForced = progressForced = true; }
                     Signal();
                 }
                 else if (message.Event == "game.observation.changed") MarkDue(Due.Capture, immediate: false);

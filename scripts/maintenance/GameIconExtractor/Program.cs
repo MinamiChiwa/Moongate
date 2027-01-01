@@ -54,7 +54,7 @@ static int Extract(string root, string output, string? sheetPath)
         entries.Add(entry);
     }
 
-    var sprites = IconManifest.Sprites.Where(spec => spec.Origin is not null).ToList();
+    var sprites = IconManifest.Sprites.Where(spec => spec.Origin is not null && !Exported(spec)).ToList();
     var decoded = ClientSpriteResources.Extract(root, sprites.Select(spec => spec.Origin!).Distinct(StringComparer.Ordinal).ToList())
         .ToDictionary(item => item.Path, StringComparer.Ordinal);
     foreach (var spec in IconManifest.Sprites)
@@ -62,6 +62,12 @@ static int Extract(string root, string output, string? sheetPath)
         if (spec.Origin is null)
         {
             entries.Add(Write(output, spec, DrawnIcons.Draw(spec.Group + "/" + spec.Key), null, images));
+            continue;
+        }
+        if (Exported(spec))
+        {
+            if (Register(output, spec, vendor) is { } registered) entries.Add(registered);
+            else failures.Add($"{spec.File}: 输出目录里没有预先导出的 64×64 PNG");
             continue;
         }
         var result = decoded[spec.Origin];
@@ -100,6 +106,19 @@ static int Extract(string root, string output, string? sheetPath)
     return 0;
 }
 
+static bool Exported(IconSpec spec) => spec.Origin?.StartsWith(IconManifest.PlayerAssets, StringComparison.Ordinal) == true;
+
+// 预先导出的图片：内容不动，只登记；不是 64×64 的 PNG 时为空。
+static JsonObject? Register(string output, IconSpec spec, string vendor)
+{
+    var path = Path.Combine(output, spec.File.Replace('/', Path.DirectorySeparatorChar));
+    if (!File.Exists(path)) return null;
+    var png = File.ReadAllBytes(path);
+    if (png.Length < 24 || !png.AsSpan(0, 8).SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }) ||
+        System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16)) != 64 || System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20)) != 64) return null;
+    return Entry(spec, 64, 64, png, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(png)), vendor);
+}
+
 static JsonObject Write(string output, IconSpec spec, ClientIconBitmap bitmap, string? vendor, List<ClientIconBitmap?> images)
 {
     var (png, sha256) = ClientSpriteResources.Encode(bitmap);
@@ -107,6 +126,11 @@ static JsonObject Write(string output, IconSpec spec, ClientIconBitmap bitmap, s
     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
     File.WriteAllBytes(path, png);
     images.Add(bitmap);
+    return Entry(spec, bitmap.Width, bitmap.Height, png, sha256, vendor);
+}
+
+static JsonObject Entry(IconSpec spec, int width, int height, byte[] png, string sha256, string? vendor)
+{
     var entry = new JsonObject
     {
         ["path"] = spec.File,
@@ -114,8 +138,8 @@ static JsonObject Write(string output, IconSpec spec, ClientIconBitmap bitmap, s
         ["group"] = spec.Group,
         ["role"] = spec.Role,
         ["style"] = spec.Glyph ? "glyph" : "color",
-        ["width"] = bitmap.Width,
-        ["height"] = bitmap.Height,
+        ["width"] = width,
+        ["height"] = height,
         ["length"] = png.Length,
         ["sha256"] = sha256,
         ["origin"] = spec.Origin,
@@ -126,10 +150,16 @@ static JsonObject Write(string output, IconSpec spec, ClientIconBitmap bitmap, s
     return entry;
 }
 
-// 边长大于 side 且为其整数倍的图标按面积平均缩小（预乘透明度），其余原样返回。
+// 边长大于 side 且为其整数倍的图标按面积平均缩小（预乘透明度），小于 side 的居中补透明边，界面按同一尺寸绘制时大小一致。
 static ClientIconBitmap Fit(ClientIconBitmap bitmap, int side)
 {
-    if (bitmap.Width <= side && bitmap.Height <= side) return bitmap;
+    if (bitmap.Width == side && bitmap.Height == side) return bitmap;
+    if (bitmap.Width <= side && bitmap.Height <= side)
+    {
+        var padded = new byte[side * side * 4]; int left = (side - bitmap.Width) / 2, top = (side - bitmap.Height) / 2;
+        for (var y = 0; y < bitmap.Height; y++) bitmap.Rgba.AsSpan(y * bitmap.Width * 4, bitmap.Width * 4).CopyTo(padded.AsSpan(((y + top) * side + left) * 4));
+        return new(side, side, padded);
+    }
     if (bitmap.Width != bitmap.Height || bitmap.Width % side != 0) throw new InvalidDataException($"图标尺寸 {bitmap.Width}×{bitmap.Height} 不能整倍缩到 {side}");
     var factor = bitmap.Width / side;
     var rgba = new byte[side * side * 4];

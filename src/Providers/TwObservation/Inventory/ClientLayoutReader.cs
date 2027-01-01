@@ -12,7 +12,9 @@ public sealed record CaptureProtocol(uint Login, uint Profile, uint Inventory)
 }
 public sealed record ClientCaptureLayout(string AssemblyHash, string MetadataHash, CaptureProtocol Protocol, JsonElement Schema)
 {
-    public ClientInventoryDecoder CreateDecoder() => new(Schema);
+    public ClientInventoryDecoder CreateDecoder() => new(Schema, AbyssRaidTypes);
+    /// <summary>AbyssRaidMoneyType 成员名，按当前客户端的枚举顺序；读不出时为登记的名单。</summary>
+    public IReadOnlyList<string> AbyssRaidTypes { get; init; } = WalletProtocol.AbyssRaidTypes;
     public IReadOnlyDictionary<string, uint> Opcodes { get; init; } = new Dictionary<string, uint>();
     public IReadOnlyDictionary<uint, InventoryProtocolMethod> Methods { get; init; } = new Dictionary<uint, InventoryProtocolMethod>();
     /// <summary>钱包货币的客户端表数据（名称、说明、补充间隔）；读不到时为空，资源照常按变化消息更新，只是没有名称与倒计时。</summary>
@@ -46,8 +48,8 @@ public sealed class ClientLayoutReader
     private readonly ulong typeTable, typeCount;
     private readonly CancellationToken cancellation;
     /// <summary>布局读取规则版本；读取规则或缓存格式变化后旧的布局缓存失效。</summary>
-    /// 2：登记装备槽、槽位强化与唯一符文词条的增量方法（装备栏）。
-    public const int LayoutRulesVersion = 2;
+    /// 2：登记装备槽、槽位强化与唯一符文词条的增量方法（装备栏）；3：带深渊副本货币的枚举名单与任务进度的变化方法。
+    public const int LayoutRulesVersion = 3;
     private (int Offset, int Size) Pair(int at, int stride = 1)
     {
         var offset = metadata.I32(at); var size = metadata.I32(at + 4);
@@ -282,6 +284,25 @@ public sealed class ClientLayoutReader
         }
         return result;
     }
+    /// <summary>
+    /// 从 0 起连续的 uint8 枚举的成员名，按声明顺序，不含末尾的 <c>Count</c>；类型不存在或内容不符时为空。
+    /// 单字节常量在元数据里按原值存放，<see cref="FieldDefault"/> 按变长有符号数解出，这里换回原值核对顺序。
+    /// </summary>
+    private IReadOnlyList<string>? ByteEnumNames(string typeName)
+    {
+        if (!indices.TryGetValue(typeName, out var index) || index < 0) return null;
+        var range = FieldRange(index); var result = new List<string>();
+        for (var i = 0; i < range.Count; i++)
+        {
+            var name = Text(metadata.I32(fields + (range.Start + i) * 12));
+            if (name == "value__") continue;
+            if (FieldDefault(range.Start + i) is not { } value || (value >= 0 ? 2 * value : -2 * value - 1) != result.Count ||
+                name.Length is 0 or > 64 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) return null;
+            result.Add(name);
+        }
+        if (result.Count > 0 && result[^1] == "Count") result.RemoveAt(result.Count - 1);
+        return result.Count is > 0 and <= 64 ? result : null;
+    }
     /// <summary>接口方法的名称与参数类型（按声明顺序）；接口不存在时为空。</summary>
     private IReadOnlyList<InventoryProtocolMethod> InterfaceMethods(string interfaceName)
     {
@@ -315,7 +336,8 @@ public sealed class ClientLayoutReader
                 name.StartsWith("REPLICATION_EquipmentSlotEnhance_", StringComparison.Ordinal) ||
                 name.StartsWith("REPLICATION_UniqueRuneOptionEnabledEquipment_", StringComparison.Ordinal) ||
                 name.Contains("EquippedCostumes", StringComparison.Ordinal) || name == "CHANNEL_MyCharacterPersonalData_NTF" ||
-                name == "REPLICATION_GuildMembers_UpdateGuildMemberInfo_REPL" || WalletProtocol.ExtraProtocolNames.Contains(name)) result.Add(name, Opcode(name));
+                name == "REPLICATION_GuildMembers_UpdateGuildMemberInfo_REPL" || WalletProtocol.ExtraProtocolNames.Contains(name) ||
+                CharacterProgressTracker.ProtocolNames.Contains(name)) result.Add(name, Opcode(name));
         }
         if (result.Values.Distinct().Count() != result.Count) throw new InvalidDataException("库存协议号冲突");
         return result;
@@ -328,7 +350,8 @@ public sealed class ClientLayoutReader
         var result = new Dictionary<uint, InventoryProtocolMethod>();
         foreach (var pair in indices.Where(p => p.Value >= 0 && p.Key.Contains(".IReplicatedGroups.I", StringComparison.Ordinal) &&
             (p.Key.EndsWith("InventoryReplicated", StringComparison.Ordinal) || p.Key.EndsWith("IGuildMembersReplicated", StringComparison.Ordinal) ||
-             EquipmentGroups.Contains(p.Key.Split('.').Last(), StringComparer.Ordinal))))
+             EquipmentGroups.Contains(p.Key.Split('.').Last(), StringComparer.Ordinal) ||
+             CharacterProgressTracker.Methods.Any(value => p.Key.EndsWith(".I" + value.Group + "Replicated", StringComparison.Ordinal)))))
         {
             cancellation.ThrowIfCancellationRequested();
             var simple = pair.Key.Split('.').Last(); var group = simple[1..^"Replicated".Length];
@@ -365,7 +388,8 @@ public sealed class ClientLayoutReader
         var protocol = new CaptureProtocol(reader.Opcode("CHANNEL_MyCharacterPersonalData_NTF"), reader.Opcode("REPLICATION_GuildMembers_UpdateGuildMemberInfo_REPL"), reader.Opcode("REPLICATION_ConsumableInventory_UpdateConsumableStack_REPL"));
         if (new[] { protocol.Login, protocol.Profile, protocol.Inventory }.Distinct().Count() != 3) throw new InvalidDataException("客户端协议号冲突");
         var opcodes = reader.InventoryOpcodes(); var methods = reader.InventoryMethods(opcodes);
-        var layout = new ClientCaptureLayout(files.AssemblyHash, files.MetadataHash, protocol, reader.Schema(methods.Values.SelectMany(m => m.Parameters))) { Opcodes = opcodes, Methods = methods };
+        var layout = new ClientCaptureLayout(files.AssemblyHash, files.MetadataHash, protocol, reader.Schema(methods.Values.SelectMany(m => m.Parameters)))
+        { Opcodes = opcodes, Methods = methods, AbyssRaidTypes = reader.ByteEnumNames("Shared.GameLogic.Wallet.AbyssRaidMoneyType") ?? WalletProtocol.AbyssRaidTypes };
         files.RequireUnchanged();
         if (cacheDirectory is not null) ClientLayoutCache.Write(cacheDirectory, layout);
         return layout;
@@ -495,7 +519,7 @@ public static class ClientLayoutCache
     private const long MaximumBytes = 8 * 1024 * 1024;
     private const int MaximumFiles = 4;
     private sealed record Entry(int RulesVersion, string AssemblyHash, string MetadataHash, CaptureProtocol Protocol, JsonElement Schema,
-        Dictionary<string, uint> Opcodes, Dictionary<string, InventoryProtocolMethod> Methods);
+        Dictionary<string, uint> Opcodes, Dictionary<string, InventoryProtocolMethod> Methods, string[] AbyssRaidTypes);
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     private static string FilePath(string directory, string assembly, string metadata) =>
         Path.Combine(directory, "layout-" + assembly[..16] + "-" + metadata[..16] + ".json");
@@ -509,7 +533,7 @@ public static class ClientLayoutCache
             var entry = JsonSerializer.Deserialize<Entry>(File.ReadAllBytes(path), Options);
             if (entry is null || entry.RulesVersion != ClientLayoutReader.LayoutRulesVersion || entry.AssemblyHash != assemblyHash ||
                 entry.MetadataHash != metadataHash || entry.Protocol is null || entry.Opcodes is null || entry.Methods is null ||
-                entry.Schema.ValueKind != JsonValueKind.Object ||
+                entry.Schema.ValueKind != JsonValueKind.Object || entry.AbyssRaidTypes is not { Length: > 0 and <= 64 } || entry.AbyssRaidTypes.Any(string.IsNullOrEmpty) ||
                 entry.Methods.Values.Any(value => value?.Name is null || value.Category is null || value.Parameters is null || value.Parameters.Any(parameter => parameter is null)))
                 return null;
             var methods = new Dictionary<uint, InventoryProtocolMethod>();
@@ -517,7 +541,7 @@ public static class ClientLayoutCache
                 if (!uint.TryParse(key, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var opcode) || !methods.TryAdd(opcode, value))
                     return null;
             return new(assemblyHash, metadataHash, entry.Protocol, entry.Schema)
-            { Opcodes = new Dictionary<string, uint>(entry.Opcodes, StringComparer.Ordinal), Methods = methods };
+            { Opcodes = new Dictionary<string, uint>(entry.Opcodes, StringComparer.Ordinal), Methods = methods, AbyssRaidTypes = entry.AbyssRaidTypes };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException) { return null; }
     }
@@ -528,7 +552,7 @@ public static class ClientLayoutCache
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(new Entry(ClientLayoutReader.LayoutRulesVersion, layout.AssemblyHash, layout.MetadataHash, layout.Protocol,
                 layout.Schema, new(layout.Opcodes, StringComparer.Ordinal),
-                layout.Methods.ToDictionary(value => value.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), value => value.Value)), Options);
+                layout.Methods.ToDictionary(value => value.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), value => value.Value), [.. layout.AbyssRaidTypes]), Options);
             if (bytes.Length > MaximumBytes) return;
             Directory.CreateDirectory(directory);
             var path = FilePath(directory, layout.AssemblyHash, layout.MetadataHash); var temporary = path + ".tmp";

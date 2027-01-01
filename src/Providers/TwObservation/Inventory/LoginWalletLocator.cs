@@ -16,7 +16,8 @@ public sealed record LoginWallet(IReadOnlyDictionary<string, ulong>? Values, Dat
 public sealed record LoginMembership(uint SheetId, DateTimeOffset? ExpiresAt);
 
 /// <summary>定位结果：钱包与补充时间，以及钱包段之前紧邻的 <c>JamItemInventory</c>（读不到时为空并给出原因）。</summary>
-internal sealed record LocatedLogin(LoginWallet Wallet, InventoryWireValue? JamItems, string? JamReason);
+/// <param name="Anchors">钱包与补充时间都定位到时的位置，供 <see cref="LoginProgressLocator"/> 定位任务进度。</param>
+internal sealed record LocatedLogin(LoginWallet Wallet, InventoryWireValue? JamItems, string? JamReason, LoginAnchors? Anchors = null);
 
 /// <summary>
 /// 在登录个人数据（20590）里定位钱包（第 83 个根字段 <c>Wallet</c>）、银币与魔族貢品的补充时间（第 145、146 个根字段）和 <c>JamItemInventory</c>（第 68 个根字段）。
@@ -27,7 +28,7 @@ internal sealed record LocatedLogin(LoginWallet Wallet, InventoryWireValue? JamI
 /// <c>AccountProfile</c> 之后，约 60 KiB、60 多个根字段）各自能按元数据完整读通，因此按“候选位置 + 整段类型化读取”定位：
 /// </para>
 /// <list type="bullet">
-/// <item>钱包：22 个 int64 都在 [0, 10^12]、深渊副本货币字典项数 ≤ 10 且键不重复，并且从该处起 <c>Wallet</c> 到 <c>FollowCameraForceAngle</c>
+/// <item>钱包：22 个 int64 都在 [0, 10^12]、深渊副本货币字典项数 ≤ 32 且键不重复，并且从该处起 <c>Wallet</c> 到 <c>FollowCameraForceAngle</c>
 /// 全部读通。只有一个位置读通时直接采用；多个位置读通时取技能栏 <c>SkillSlot</c> 至少一项的那一个；都没有技能（新角色）时，
 /// 取其前面恰好接着读通 <c>JamItemInventory</c> 到 <c>SkillReserve</c>、止于该位置的那一个（全零的钱包容易在错位处也读通）。</item>
 /// <item>补充时间：两个 RealTime（Unix 毫秒）为 0 或在 2020–2040 年之间且不同时为 0，并且从该处起 <c>SilverCoin</c> 读到 <c>AccountProfile</c> 的下一个根字段全部读通。</item>
@@ -50,7 +51,8 @@ internal static class LoginWalletLocator
     /// <summary>JamItem 段的搜索窗口：实采中 <c>JamItemInventory</c> 到钱包之间 846–912 字节。</summary>
     private const int JamWindow = 8 * 1024;
 
-    public static LocatedLogin Locate(byte[] body, InventoryWireSchema schema, string rootType, int from, CancellationToken cancellation)
+    /// <param name="abyssTypes">AbyssRaidMoneyType 成员名，按枚举顺序（取自客户端元数据，见 <see cref="ClientCaptureLayout.AbyssRaidTypes"/>）。</param>
+    public static LocatedLogin Locate(byte[] body, InventoryWireSchema schema, string rootType, int from, IReadOnlyList<string> abyssTypes, CancellationToken cancellation)
     {
         var root = schema.Type(rootType).Fields;
         int Index(string name) => Array.FindIndex(root, field => field.Name == name);
@@ -59,12 +61,12 @@ internal static class LoginWalletLocator
         var membership = Index("Membership"); IReadOnlyList<LoginMembership>? memberships = null; ulong? masterCharacter = null;
         IReadOnlyDictionary<string, ulong>? values = null; string? walletReason = "inventory.walletLayoutUnsupported";
         DateTimeOffset? silverAt = null, passAt = null; string? refillReason = "inventory.walletLayoutUnsupported";
-        var walletAt = -1;
+        int walletAt = -1, walletEnd = -1, refillAt = -1, daily = Index("DailyMission"); InventoryWireValue? dailyMission = null;
         if (wallet >= 0 && followCamera > wallet && skillSlot > wallet && skillSlot < followCamera &&
             root[wallet].Type is { } walletType && schema.Type(walletType).Fields.Length == 23)
         {
             // 读通的位置先全部记下；技能栏非空只用来在多个位置之间取舍（新角色的技能栏可能为空）。
-            var found = new List<(int Offset, InventoryWireValue Value, bool Skills)>(); var tested = 0;
+            var found = new List<(int Offset, InventoryWireValue Value, bool Skills, int End)>(); var tested = 0;
             for (var at = from; at <= body.Length - 180 && found.Count(item => item.Skills) < 2 && found.Count < WalletCandidateLimit; at++)
             {
                 if ((at & 0xfff) == 0) cancellation.ThrowIfCancellationRequested();
@@ -81,7 +83,7 @@ internal static class LoginWalletLocator
                         if (i == wallet) captured = value;
                         if (i == skillSlot) skills = value.Field("SkillSlots")?.Pairs is { Count: > 0 };
                     }
-                    found.Add((at, captured!, skills));
+                    found.Add((at, captured!, skills, reader.Offset));
                 }
                 catch (InvalidDataException) { }
             }
@@ -89,13 +91,14 @@ internal static class LoginWalletLocator
             // 多个位置读通且都没有技能（新角色）：取前面恰好接着读通 JamItemInventory 到 SkillReserve、止于该位置的那一个。
             if (chosen.Count == 0 && found.Count > 1 && jam >= 0 && jam < wallet)
                 chosen = found.Where(item => JamCandidates(body, schema, root, jam, wallet, from, item.Offset, cancellation).Count > 0).ToList();
-            if (chosen.Count == 1) { walletAt = chosen[0].Offset; values = Values(chosen[0].Value); walletReason = values is null ? "inventory.walletInvalid" : null; }
+            if (chosen.Count == 1) { (walletAt, walletEnd) = (chosen[0].Offset, chosen[0].End); values = Values(chosen[0].Value, abyssTypes); walletReason = values is null ? "inventory.walletInvalid" : null; }
             else if (walletReason != "inventory.walletCandidateBudget") walletReason = found.Count == 0 ? "inventory.walletNotFound" : "inventory.walletAmbiguous";
         }
         if (silver >= 0 && passDeep == silver + 1 && profile > passDeep && profile + 1 < root.Length)
         {
-            var found = new List<(int Offset, InventoryWireValue? Membership, InventoryWireValue? Profile)>(); var tested = 0;
-            for (var at = Math.Max(from, walletAt); at <= body.Length - 16 && found.Count < 2; at++)
+            var found = new List<(int Offset, InventoryWireValue? Membership, InventoryWireValue? Profile, InventoryWireValue? Daily)>(); var tested = 0;
+            // 从钱包段之后找起：深渊副本货币的单字节键与小数值错位拼起来可能落在时间范围内。
+            for (var at = Math.Max(from, walletEnd); at <= body.Length - 16 && found.Count < 2; at++)
             {
                 if ((at & 0xfff) == 0) cancellation.ThrowIfCancellationRequested();
                 long first = BinaryPrimitives.ReadInt64LittleEndian(body.AsSpan(at)), second = BinaryPrimitives.ReadInt64LittleEndian(body.AsSpan(at + 8));
@@ -105,14 +108,15 @@ internal static class LoginWalletLocator
                 reader.Seek(at);
                 try
                 {
-                    InventoryWireValue? captured = null, account = null;
+                    InventoryWireValue? captured = null, account = null, missions = null;
                     for (var i = silver; i <= profile + 1; i++)
                     {
-                        var value = reader.Value(root[i].Type, 1, i == membership || i == profile);
+                        var value = reader.Value(root[i].Type, 1, i == membership || i == profile || i == daily);
                         if (i == membership) captured = value;
                         if (i == profile) account = value;
+                        if (i == daily) missions = value;
                     }
-                    found.Add((at, captured, account));
+                    found.Add((at, captured, account, missions));
                 }
                 catch (InvalidDataException) { }
             }
@@ -121,7 +125,7 @@ internal static class LoginWalletLocator
                 long first = BinaryPrimitives.ReadInt64LittleEndian(body.AsSpan(found[0].Offset)), second = BinaryPrimitives.ReadInt64LittleEndian(body.AsSpan(found[0].Offset + 8));
                 silverAt = first == 0 ? null : DateTimeOffset.FromUnixTimeMilliseconds(first);
                 passAt = second == 0 ? null : DateTimeOffset.FromUnixTimeMilliseconds(second);
-                refillReason = null;
+                refillReason = null; refillAt = found[0].Offset; dailyMission = found[0].Daily;
                 memberships = Memberships(body, found[0].Membership);
                 masterCharacter = found[0].Profile?.Field("MasterCharacterId")?.Unsigned() is { } master and > 0 and <= long.MaxValue ? master : null;
             }
@@ -135,7 +139,8 @@ internal static class LoginWalletLocator
             if (found.Count is > 0 and < 16 && found.Skip(1).All(value => value.Start > found[0].Start && value.Start < found[0].End)) { jamItems = found[0]; jamReason = null; }
             else jamReason = found.Count == 0 ? "inventory.jamItemNotFound" : "inventory.jamItemAmbiguous";
         }
-        return new(new(values, silverAt, passAt, walletReason, refillReason, memberships, masterCharacter), jamItems, jamReason);
+        return new(new(values, silverAt, passAt, walletReason, refillReason, memberships, masterCharacter), jamItems, jamReason,
+            walletAt >= 0 && refillAt > walletAt ? new(walletAt, walletEnd, refillAt, dailyMission) : null);
     }
 
     /// <summary>钱包起点之前 <see cref="JamWindow"/> 内，从该处起 <c>JamItemInventory</c> 到钱包前一个根字段全部读通、且恰好止于钱包起点的位置（至多 16 个）。</summary>
@@ -192,7 +197,7 @@ internal static class LoginWalletLocator
 
     private static bool Time(long value) => value == 0 || value is >= TimeFloor and <= TimeCeiling;
 
-    /// <summary>22 个 int64 都在范围内，其后的深渊副本货币字典项数 0–10。</summary>
+    /// <summary>22 个 int64 都在范围内，其后的深渊副本货币字典项数 0–32（种类随版本增加：2026-12-16 构建为 11 种）。</summary>
     private static bool WalletShape(byte[] body, int at)
     {
         for (var k = 0; k < 22; k++)
@@ -201,10 +206,10 @@ internal static class LoginWalletLocator
             if (value < 0 || (ulong)value > ValueLimit) return false;
         }
         var count = BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(at + 176));
-        return count is >= 0 and <= 10;
+        return count is >= 0 and <= 32;
     }
 
-    private static IReadOnlyDictionary<string, ulong>? Values(InventoryWireValue wallet)
+    private static IReadOnlyDictionary<string, ulong>? Values(InventoryWireValue wallet, IReadOnlyList<string> abyssTypes)
     {
         var result = new Dictionary<string, ulong>(StringComparer.Ordinal);
         foreach (var (key, _, _) in WalletProtocol.Fields)
@@ -215,8 +220,9 @@ internal static class LoginWalletLocator
         if (wallet.Field("AbyssRaidMoneySet")?.Pairs is { } pairs)
             foreach (var (key, value, _) in pairs)
             {
-                if (key.Unsigned() is not { } type || type >= (ulong)WalletProtocol.AbyssRaidTypes.Count || value.Unsigned() is not { } amount || amount > ValueLimit) return null;
-                result[WalletProtocol.AbyssPrefix + WalletProtocol.AbyssRaidTypes[(int)type]] = amount;
+                if (key.Unsigned() is not { } type || value.Unsigned() is not { } amount || amount > ValueLimit) return null;
+                // 名单之外的新种类只跳过，不影响其余钱包数值。
+                if (type < (ulong)abyssTypes.Count) result[WalletProtocol.AbyssPrefix + abyssTypes[(int)type]] = amount;
             }
         return result;
     }

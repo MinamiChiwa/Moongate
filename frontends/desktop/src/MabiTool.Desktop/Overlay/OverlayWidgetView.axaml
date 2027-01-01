@@ -6,6 +6,7 @@
              xmlns:infra="using:MabiTool.Desktop.Infrastructure"
              xmlns:controls="using:MabiTool.Desktop.Controls"
              xmlns:life="using:MabiTool.Desktop.Pages.Life"
+             xmlns:character="using:MabiTool.Desktop.Pages.Character"
              x:Class="MabiTool.Desktop.Overlay.OverlayWidgetView"
              x:DataType="overlay:OverlayWidgetModel"
              Foreground="{DynamicResource OverlayTextBrush}" FontSize="13" ClipToBounds="False">
@@ -142,6 +143,13 @@
                  IsVisible="{Binding HasNearbyCaption}" />
       <TextBlock x:Name="NearbyIdleText" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding NearbyIdle}" IsVisible="{Binding NoNearbyCaption}" />
     </Panel>
+
+    <!-- 任务进度：全部角色的银币、贡品、日常与周常。外框内边距比其他元件小，第一行右侧给右上角的按钮留位
+         （关闭、锁与悬停时出现的四个）。平时外框随内容变化；玩家改了大小后整张表等比缩放，不用滚动。 -->
+    <character:ProgressBoard x:Name="ProgressWidget" Margin="-1,-8,-13,-1" IsVisible="{Binding IsProgress}" Data="{Binding Progress}" HeaderReserve="134"
+                             Daily="{DynamicResource OverlayAccentBrush}" Weekly="{DynamicResource OverlayBreakBarBrush}"
+                             Done="{DynamicResource OverlayReadyBrush}" Full="{DynamicResource OverlayBarFillBrush}"
+                             Text="{DynamicResource OverlayTextBrush}" Muted="{DynamicResource OverlayMutedBrush}" />
 
     <!-- 环境信息：区域、频道与天气、游戏内时间（原文）；读不到的项显示“未读取”，来源与读取时刻在悬停提示里。 -->
     <StackPanel Spacing="2" VerticalAlignment="Center" IsVisible="{Binding IsEnvironment}" ToolTip.Tip="{Binding EnvironmentTip}">
