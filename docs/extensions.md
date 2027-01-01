@@ -20,8 +20,8 @@
 ### 2.1 三步做出一个带程序的扩展
 
 1. 打开[扩展模板](https://github.com/MinamiChiwa/moongate-extension-template)，按“Use this template”复制出自己的仓库。模板已经能运行：显示这场战斗的用时和 DPS，有一个页面和一个浮窗元件。
-2. 把 `extension.json` 里的 `id` 改成 `你的名字.扩展名`，改好名称与说明，在 `Program.cs` 里写自己的内容。
-3. 推送到 `main`。仓库自带的流程会编译、打包并发布。以后每次发新版，提高 `version` 再推送即可。
+2. 把 `extension.json` 里的 `id` 改成 `你的名字.扩展名`，改好名称与说明，在 `Program.cs` 里写自己的内容。先后顺序随意，可以分多次提交：`version` 为 `0.0.0` 时不会发布。
+3. 写好后把 `version` 改成 `1.0.0` 并推送，仓库自带的流程会检查清单、编译、打包并发布。以后每次发新版，提高 `version` 再推送即可。没有发布出来时，仓库的 Actions 页写明原因。
 
 用户把你的仓库地址粘贴到 Moongate 的“模块与扩展”页就能安装，有新版时卡片上会出现“升级到”按钮。第 12 节写明工具怎样从仓库里找到扩展。
 
@@ -60,7 +60,7 @@ my-extension/
 
 | 字段 | 必填 | 规则 |
 |---|---|---|
-| `schemaVersion` | 否 | 固定为 `1`，可以不写 |
+| `schemaVersion` | 否 | 固定为 `1`，可以不写；要兼容 0.2.9 及更早版本的 Moongate 时，它与 `hostApi`、`runtime.protocol` 都要写 |
 | `id` | 是 | `<发布者>.<名称>`，两段都以小写字母开头，各最多 32 个小写字母、数字或连字符，例如 `example.kill-timer` |
 | `version` | 是 | 三段数字，如 `1.2.0`；升级时必须提高 |
 | `hostApi` | 否 | 兼容的宿主 API 范围，两段数字；不写时为 `{ "minimum": "1.0", "maximumExclusive": "2.0" }`。必须包含当前宿主 API 1.0，否则 `extension.hostApiIncompatible` |
@@ -567,6 +567,7 @@ while True:
 | `extension.previewExpired` | 安装预览超过 15 分钟，需要重新检查 |
 | `extension.addressInvalid` | 填的不是 GitHub 仓库地址 |
 | `extension.sourceNotFound` | 仓库不存在或未公开，或者里面没有扩展 |
+| `extension.sourceUnpublished` | 仓库里只有源码，还没有可安装的发布版 |
 | `extension.sourceAmbiguous` | 发布版里有多个 ZIP，分不清哪个是扩展 |
 | `extension.sourceUnreachable` | GitHub 与全部镜像都连不上 |
 | `extension.sourceMismatch` | 下载到的内容与 GitHub 上的不一致 |
@@ -587,7 +588,7 @@ while True:
 
 **连不上 GitHub 时**工具自动换用镜像。能直接从 GitHub 取得校验值时，镜像给出的内容必须与之一致，否则丢弃并换下一个镜像；取不到校验值时照常给出预览，并提醒用户内容没有核对过。
 
-**检查升级**：用户打开“模块与扩展”页时检查，同一扩展每 6 小时最多一次。发布版以标签结尾的三段版本号为准，标签请写成 `v<版本>`，与清单的 `version` 一致；直接安装仓库文件的以清单的 `version` 为准。
+**检查升级**：用户打开“模块与扩展”页时检查，同一扩展每 10 分钟最多一次。发布版以标签结尾的三段版本号为准，标签请写成 `v<版本>`，与清单的 `version` 一致；直接安装仓库文件的以清单的 `version` 为准。
 
 ### 12.4 安装与升级
 

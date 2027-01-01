@@ -154,6 +154,9 @@ public sealed class ExtensionRepositorySourceTests : IDisposable
         using var source = Source();
         foreach (var address in new[] { "carol/website", "carol/app", "nobody/nothing" })
             Assert.Equal("extension.sourceNotFound", (await Assert.ThrowsAsync<OperationException>(() => source.FetchAsync(address, CancellationToken.None))).Code);
+        // 带程序的扩展仓库里只有源码：作者还没发布，或发布还在进行。
+        github.Repository("dave/draft", ("extension.json", """{ "id": "dave.draft", "version": "0.0.0", "displayNames": "草稿", "runtime": { "kind": "dotnet", "entry": "Extension.dll" } }"""), ("Program.cs", "//"));
+        Assert.Equal("extension.sourceUnpublished", (await Assert.ThrowsAsync<OperationException>(() => source.FetchAsync("dave/draft", CancellationToken.None))).Code);
         github.BlockEverythingDirect();
         foreach (var mirror in ExtensionRepositorySource.BuiltInMirrors) github.Blocked.Add(mirror);
         using var offline = Source();
@@ -196,7 +199,7 @@ public sealed class ExtensionRepositorySourceTests : IDisposable
         var before = github.Requests.Count;
         await checker.CheckAsync(CancellationToken.None);
         Assert.Equal(before, github.Requests.Count);
-        clock.Now += TimeSpan.FromHours(7);
+        clock.Now += TimeSpan.FromMinutes(11);
         await checker.CheckAsync(CancellationToken.None);
         Assert.Equal(["1.2.0", "1.0.1"], installer.Catalog(false).Installed.Select(x => x.AvailableVersion));
     }

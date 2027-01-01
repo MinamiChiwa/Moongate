@@ -280,7 +280,11 @@ public sealed class ExtensionRepositorySource : IDisposable
         if (files.Any(x => x.Path == manifestName)) return archive;
         var folders = files.Select(x => x.Path.Split('/')[0]).Distinct(StringComparer.Ordinal).ToArray();
         if (folders is not [var folder] || files.FirstOrDefault(x => x.Path == folder + "/" + manifestName).Content is not { } manifest) throw NotFound();
-        var data = source && !DeclaresRuntime(manifest);
+        var (program, library) = Runtime(manifest);
+        var data = source && !program;
+        // 带程序的扩展要编译后才有入口文件：仓库里只有源码，说明作者还没发布，或者发布还在进行。
+        if (source && library is not null && !files.Any(x => x.Path == folder + "/" + library))
+            throw new OperationException("extension.sourceUnpublished", "作者还没有发布这个扩展，请等发布后再装");
         using var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
             foreach (var (path, content) in files)
@@ -293,14 +297,16 @@ public sealed class ExtensionRepositorySource : IDisposable
         return output.ToArray();
     }
 
-    private static bool DeclaresRuntime(byte[] manifest)
+    /// <summary>清单是否声明了运行入口，以及入口文件；清单读不懂时按带程序处理，由安装检查给出具体原因。</summary>
+    private static (bool Declared, string? Entry) Runtime(byte[] manifest)
     {
         try
         {
             using var document = JsonDocument.Parse(manifest);
-            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("runtime", out _);
+            if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("runtime", out var runtime)) return (false, null);
+            return (true, runtime.ValueKind == JsonValueKind.Object && runtime.TryGetProperty("entry", out var entry) && entry.ValueKind == JsonValueKind.String ? entry.GetString() : null);
         }
-        catch (JsonException) { return true; }
+        catch (JsonException) { return (true, null); }
     }
 
     private static async Task<IReadOnlyList<(string Path, byte[] Content)>> ReadAsync(byte[] archive, CancellationToken ct)
@@ -460,12 +466,12 @@ public sealed class ExtensionRepositorySource : IDisposable
 }
 
 /// <summary>
-/// 检查从 GitHub 安装的扩展有没有更高版本。页面打开时触发，同一扩展六小时内只查一次（没查成的十分钟后可再查）；
+/// 检查从 GitHub 安装的扩展有没有更高版本。页面打开时触发，同一扩展十分钟内只查一次：作者刚发布时可能读到旧结果，隔得太久会迟迟不提示；
 /// 结果只在内存里，由 <see cref="ExtensionInstaller.AvailableVersion"/> 带进扩展列表，升级仍由用户确认。
 /// </summary>
 public sealed class ExtensionUpdateChecker(ExtensionInstaller installer, ExtensionRepositorySource source, TimeProvider time)
 {
-    private static readonly TimeSpan Interval = TimeSpan.FromHours(6), RetryAfter = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
     private readonly ConcurrentDictionary<string, (string Address, DateTimeOffset Due, Version? Version)> results = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim gate = new(1, 1);
 
@@ -482,7 +488,7 @@ public sealed class ExtensionUpdateChecker(ExtensionInstaller installer, Extensi
                 var now = time.GetUtcNow();
                 if (results.TryGetValue(item.Id, out var last) && last.Address == origin.Address && now < last.Due) continue;
                 try { results[item.Id] = (origin.Address, now + Interval, await source.LatestVersionAsync(origin, ct)); }
-                catch (OperationException) { results[item.Id] = (origin.Address, now + RetryAfter, last.Address == origin.Address ? last.Version : null); }
+                catch (OperationException) { results[item.Id] = (origin.Address, now + Interval, last.Address == origin.Address ? last.Version : null); }
             }
         }
         finally { gate.Release(); }

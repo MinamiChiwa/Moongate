@@ -109,8 +109,10 @@ my-pack/
 
 ```json
 {
+  "schemaVersion": 1,
   "id": "example.fishing-skin",
   "version": "1.0.0",
+  "hostApi": { "minimum": "1.0", "maximumExclusive": "2.0" },
   "displayNames": { "zh-Hans": "钓鱼主题", "zh-Hant": "釣魚主題" },
   "descriptions": { "zh-Hans": "钓鱼主题的图标与背景", "zh-Hant": "釣魚主題的圖示與背景" },
   "assetPack": "assets/pack.json"
