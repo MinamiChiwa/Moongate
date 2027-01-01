@@ -253,6 +253,14 @@ public static class BackendApplication
             builder.Services.AddSingleton(sp => new ExtensionInstaller(sp.GetRequiredService<PathService>().Resolve("extensions"),
                 Version.Parse(ApiContract.Version), sp.GetRequiredService<TimeProvider>()));
             AddBackground<ExtensionStartup>();
+            builder.Services.AddSingleton(_ => new ExtensionRepositorySource(updateHttpHandler?.Invoke(), portableUpdate?.Mirror?.BaseUri, clock));
+            builder.Services.AddSingleton(sp =>
+            {
+                var installer = sp.GetRequiredService<ExtensionInstaller>();
+                var checker = new ExtensionUpdateChecker(installer, sp.GetRequiredService<ExtensionRepositorySource>(), sp.GetRequiredService<TimeProvider>());
+                installer.AvailableVersion = checker.Available;
+                return checker;
+            });
             builder.Services.AddSingleton<ExtensionUiRegistry>();
             builder.Services.AddSingleton(sp => new ExtensionFileRequests(sp.GetRequiredService<TimeProvider>()));
             builder.Services.AddSingleton(sp => new ExtensionCapabilities(sp, sp.GetRequiredService<ExtensionInstaller>(), sp.GetRequiredService<TimeProvider>()));

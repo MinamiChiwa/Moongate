@@ -43,11 +43,20 @@ public sealed record ExtensionRuntimeState(string State, string? ReasonCode, str
 /// 一个已安装扩展。<see cref="State"/> 为 <c>ready</c> 或 <c>damaged</c>；损坏时 <see cref="Package"/> 可能为空，
 /// <see cref="ProblemCode"/> 与 <see cref="Problem"/> 写明原因。<see cref="Directory"/> 与 <see cref="AssetPackDirectory"/>
 /// 只返回给原生桌面客户端，且只在扩展启用并完好时提供。带代码的扩展另有 <see cref="Permissions"/> 与 <see cref="Runtime"/>；
-/// <see cref="Development"/> 为真表示以开发模式从用户指定的目录加载。
+/// <see cref="Development"/> 为真表示以开发模式从用户指定的目录加载。从 GitHub 安装的另有 <see cref="Origin"/>，
+/// 来源仓库有更高版本时 <see cref="AvailableVersion"/> 为该版本。
 /// </summary>
 public sealed record InstalledExtension(string Id, string? Version, bool Enabled, string State, ExtensionPackageSummary? Package,
     string? ProblemCode, string? Problem, DateTimeOffset? InstalledAt, string? Directory, string? AssetPackDirectory,
-    IReadOnlyList<ExtensionPermissionState>? Permissions = null, ExtensionRuntimeState? Runtime = null, bool Development = false);
+    IReadOnlyList<ExtensionPermissionState>? Permissions = null, ExtensionRuntimeState? Runtime = null, bool Development = false,
+    ExtensionOrigin? Origin = null, string? AvailableVersion = null);
+
+/// <summary>
+/// 从 GitHub 安装的扩展包的来历。<see cref="Repository"/> 为 <c>所有者/仓库</c>，<see cref="Address"/> 是升级时再次使用的地址；
+/// <see cref="Kind"/> 为 <c>release</c>（发行附件）或 <c>source</c>（仓库文件），<see cref="Reference"/> 相应为发行标签或提交编号。
+/// <see cref="Mirror"/> 是实际下载所用的镜像主机，直接从 GitHub 下载时为空；<see cref="Verified"/> 为假表示经镜像下载且没能与 GitHub 核对内容。
+/// </summary>
+public sealed record ExtensionOrigin(string Repository, string Address, string Kind, string Reference, string? Mirror = null, bool Verified = true);
 
 /// <summary>投放位置里等待用户检查并确认安装的扩展包。</summary>
 public sealed record PendingExtensionPackage(string Name, UInt64String SizeBytes, DateTimeOffset ModifiedAt);
@@ -56,16 +65,16 @@ public sealed record PendingExtensionPackage(string Name, UInt64String SizeBytes
 public sealed record ExtensionCatalog(IReadOnlyList<InstalledExtension> Installed, IReadOnlyList<PendingExtensionPackage> Pending,
     string? Directory, string? InboxDirectory, bool DevelopmentMode = false);
 
-/// <summary>安装预览的来源：已完成的上传，或投放位置里的文件名，二选一。</summary>
+/// <summary>安装预览的来源：已完成的上传、投放位置里的文件名，或 GitHub 地址（由宿主下载），三选一。</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ExtensionPreviewRequest(string? UploadId = null, string? InboxName = null);
+public sealed record ExtensionPreviewRequest(string? UploadId = null, string? InboxName = null, string? Address = null);
 
 /// <summary>
 /// 安装预览，到期前可确认安装。<see cref="Action"/> 为 <c>install</c>、<c>upgrade</c> 或 <c>reinstall</c>；
-/// <see cref="InstalledVersion"/> 是当前已安装的版本。确认安装即同意清单里的普通权限；高风险权限仍默认关闭。
+/// <see cref="InstalledVersion"/> 是当前已安装的版本。确认安装即同意清单里的普通权限并启用扩展；高风险权限仍默认关闭。
 /// </summary>
 public sealed record ExtensionInstallPreview(string Id, string Source, string? InboxName, ExtensionPackageSummary Package,
-    string Action, string? InstalledVersion, DateTimeOffset ExpiresAt);
+    string Action, string? InstalledVersion, DateTimeOffset ExpiresAt, ExtensionOrigin? Origin = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ExtensionEnableRequest(bool Enabled);

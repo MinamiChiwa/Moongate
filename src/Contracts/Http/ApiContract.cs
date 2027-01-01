@@ -332,6 +332,8 @@ public static class ApiContract
     public static EndpointDefinition Extensions { get; } = new("/api/v1/extensions", "getExtensions", typeof(ExtensionCatalog));
     public static EndpointDefinition PreviewExtensionInstall { get; } = new("/api/v1/extensions/previews", "previewExtensionInstall", typeof(ExtensionInstallPreview),
         Method: "POST", RequestType: typeof(ExtensionPreviewRequest), Permission: ApiPermissions.ModulesConfigure, SuccessStatus: 201);
+    public static EndpointDefinition CheckExtensionUpdates { get; } = new("/api/v1/extensions/updates", "checkExtensionUpdates", typeof(ExtensionCatalog),
+        Method: "POST", Permission: ApiPermissions.ModulesConfigure);
     public static EndpointDefinition InstallExtension { get; } = new("/api/v1/extensions/previews/{id}/install", "installExtension", typeof(InstalledExtension),
         Method: "POST", Permission: ApiPermissions.ModulesConfigure);
     public static EndpointDefinition SetExtensionEnabled { get; } = new("/api/v1/extensions/{id}/enabled", "setExtensionEnabled", typeof(InstalledExtension),
@@ -369,7 +371,7 @@ public static class ApiContract
         QueryDiagnosticRecords, StartDiagnosticCapture, CurrentDiagnosticCapture, StopDiagnosticCapture,
         Presentation, QueryPresentation, DesktopBridge, DesktopSurface, ChangeDesktopSurface,
         AuthSession, AuthClients, PairingChallenges, Pairings, RevokeClient,
-        ModuleConfiguration, ConfigureModule, Extensions, PreviewExtensionInstall, InstallExtension, SetExtensionEnabled, UninstallExtension,
+        ModuleConfiguration, ConfigureModule, Extensions, PreviewExtensionInstall, CheckExtensionUpdates, InstallExtension, SetExtensionEnabled, UninstallExtension,
         SetExtensionPermissions, RestartExtension, ExtensionLogs, SetExtensionDevelopmentMode, LoadDevelopmentExtension, ExtensionSurfaces, SendExtensionUiEvent, SaveExtensionSettings, AnswerExtensionFileRequest, Operation, CancelOperation, EventSnapshot, Events, ReplayCatalog, MusicInstruments, QueryOwnedMusicInstruments, QueryOwnedMusicScores, StartReplay,
         CombatCapabilities, StartCombatObservation, CombatObservation, StopCombatObservation, CombatSnapshot, CombatEncounters, QueryCombatEncounters, CombatEncounter,
         StartCombatEncounter, CloseCombatEncounter, SplitCombatEncounter, ResetCombatEncounter, FavoriteCombatEncounter, CombatEntityEffects, CombatClientBuffs, CombatTimeline, QueryCombatTimeline, CleanupCombatHistory,

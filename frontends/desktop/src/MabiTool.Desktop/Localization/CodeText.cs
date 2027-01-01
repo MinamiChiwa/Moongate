@@ -751,6 +751,12 @@ public static class CodeText
         ("extension.notRunning", "扩展未在运行", "擴充未在執行"),
         ("extension.developmentModeOff", "未开启开发者模式", "未開啟開發者模式"),
         ("extension.settingInvalid", "扩展设置无效", "擴充設定無效"),
+        ("extension.addressInvalid", "地址不对，请粘贴 GitHub 仓库的网址", "網址不對，請貼上 GitHub 儲存庫的網址"),
+        ("extension.sourceNotFound", "没有找到扩展：仓库不存在、未公开，或者里面没有 Moongate 扩展", "沒有找到擴充：儲存庫不存在、未公開，或者裡面沒有 Moongate 擴充"),
+        ("extension.sourceAmbiguous", "这个发布版有多个 ZIP，分不清哪个是扩展。请在发布页复制扩展 ZIP 的下载地址再粘贴", "這個發布版有多個 ZIP，分不清哪個是擴充。請在發布頁複製擴充 ZIP 的下載網址再貼上"),
+        ("extension.sourceUnpublished", "作者还没有发布这个扩展，请等发布后再装", "作者還沒有發布這個擴充，請等發布後再裝"),
+        ("extension.sourceUnreachable", "连不上 GitHub，镜像也没有回应，请稍后再试", "連不上 GitHub，鏡像也沒有回應，請稍後再試"),
+        ("extension.sourceMismatch", "下载到的内容和 GitHub 上的不一致，没有安装，请稍后再试", "下載到的內容和 GitHub 上的不一致，沒有安裝，請稍後再試"),
         // 存储
         ("storage.unavailable", "存储不可用", "儲存不可用"),
         ("storage.quotaExceeded", "存储空间已达上限", "儲存空間已達上限"),

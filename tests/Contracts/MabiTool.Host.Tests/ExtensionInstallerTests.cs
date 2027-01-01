@@ -24,7 +24,7 @@ public sealed class ExtensionInstallerTests : IDisposable
         """;
 
     [Fact]
-    public async Task InstallsDataOnlyPackageDisabledAndKeepsEnabledStateAcrossRestart()
+    public async Task InstallsDataOnlyPackageEnabledAndKeepsTheStateAcrossRestart()
     {
         using var installer = Started();
         var preview = await Preview(installer, Package(("extension.json", Manifest()), ("assets/pack.json", "{}"), ("assets/icon.png", "png")));
@@ -33,16 +33,18 @@ public sealed class ExtensionInstallerTests : IDisposable
             (preview.Package.Id, preview.Package.Version, preview.Package.Publisher, preview.Package.FileCount, preview.Package.Signature));
 
         var installed = await installer.InstallAsync(preview.Id, includePaths: true, CancellationToken.None);
-        Assert.Equal(("ready", false, (string?)null), (installed.State, installed.Enabled, installed.AssetPackDirectory));
+        Assert.Equal(("ready", true, Path.Combine(root, "example.pack", "1.0.0", "assets")), (installed.State, installed.Enabled, installed.AssetPackDirectory));
         Assert.True(File.Exists(Path.Combine(root, "example.pack", "1.0.0", "assets", "icon.png")));
         Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(root, ExtensionInstaller.StagingName)));
 
-        await installer.SetEnabledAsync("example.pack", true, includePaths: true, CancellationToken.None);
         using var restarted = Started();
         var listed = Assert.Single(restarted.Catalog(includePaths: true).Installed);
         Assert.True(listed.Enabled);
         Assert.Equal(Path.Combine(root, "example.pack", "1.0.0", "assets"), listed.AssetPackDirectory);
         Assert.Null(Assert.Single(restarted.Catalog(includePaths: false).Installed).AssetPackDirectory);
+        await restarted.SetEnabledAsync("example.pack", false, includePaths: true, CancellationToken.None);
+        using var again = Started();
+        Assert.False(Assert.Single(again.Catalog(includePaths: true).Installed).Enabled);
     }
 
     [Theory]

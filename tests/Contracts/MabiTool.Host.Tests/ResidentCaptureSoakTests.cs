@@ -17,6 +17,8 @@ namespace MabiTool.Host.Tests;
 /// 未移除的效果累积、两段各 1 小时无战斗。Worker 侧解析器与宿主侧 CombatSession、战斗历史库在同一进程运行，
 /// 每模拟 30 分钟记录托管堆、各集合与数据库大小，断言均停在上限内且后半程不再增长。
 /// </summary>
+// 堆内存按整个测试进程计量，与其他测试同时运行会把它们的占用算进来而误报：放进不并行的集合。
+[Collection("Persistent backend")]
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class ResidentCaptureSoakTests(ITestOutputHelper output)
 {

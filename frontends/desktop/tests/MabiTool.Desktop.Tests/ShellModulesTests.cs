@@ -38,6 +38,7 @@ public sealed class ShellModulesTests
     public void ModulesPageMergesCatalogWithBackendStateAndTogglesModules()
     {
         var backend = new SampleBackend();
+        CardStateStore.ResetCards("modules", ["built-in"]);
         var window = LayoutProbe.Open(backend, 1280, 860, "shell.modules");
         var page = window.GetVisualDescendants().OfType<ModulesPage>().Single();
         var model = (ModulesPageModel)page.DataContext!;
@@ -51,13 +52,22 @@ public sealed class ShellModulesTests
         // 环境信息已由 CLI 工具提供（宿主登记为已实现），样本后端报告为可用。
         Assert.StartsWith("可用", environment.State);
         Assert.DoesNotContain("未实", environment.State);
-        Assert.Contains(VisibleTexts(page), text => text == "提供游戏内时间、天气、频道与区域等环境信息");
+        // 内建模块收在一张卡片里，默认收起，标题旁写明数量；展开后逐个显示名称与启停，功能说明在悬停提示里。
+        Assert.Equal("11 个，全部启用", model.CardsSummary);
+        Assert.Contains(VisibleTexts(page), text => text == model.CardsSummary);
+        var builtIn = page.GetVisualDescendants().OfType<Card>().Single(card => card.CardId == "built-in");
+        Assert.False(builtIn.IsExpanded);
+        Assert.DoesNotContain(VisibleTexts(page), text => text == "环境信息");
+        builtIn.IsExpanded = true;
+        LayoutProbe.Settle();
+        Assert.Contains(VisibleTexts(page), text => text == "环境信息");
+        // 浮窗版面的入口在侧栏底部，但仍是可以停用的内建模块；没有对应后端模块的页面写“始终启用”，不写状态未知。
+        Assert.True(model.Cards.Single(card => card.Id == "presentation").ShowsToggle);
+        Assert.Equal(("始终启用", false), (model.Cards.Single(card => card.Id == "market").ToggleLabel, model.Cards.Single(card => card.Id == "market").ShowsToggle));
         // 模块清单的多语言文字按界面语言选取，缺当前语言时取另一种中文，旧宿主没有时为空（卡片以标识显示）。
         Assert.Equal("游戏连接", ModuleText.Pick(new Dictionary<string, string> { ["zh-Hans"] = "游戏连接", ["zh-Hant"] = "遊戲連線" }));
         Assert.Equal("遊戲連線", ModuleText.Pick(new Dictionary<string, string> { ["zh-Hant"] = "遊戲連線" }));
         Assert.Null(ModuleText.Pick(null));
-        Assert.Equal(6, model.ExtensionPoints.Count);
-        Assert.Equal(6, model.AssetSlots.Count);
 
         // 核心模块（模块清单标为 essential）没有停用入口，只写明始终启用。
         var core = model.Cards.Single(card => card.Id == "game-access");
@@ -65,12 +75,14 @@ public sealed class ShellModulesTests
         Assert.False(core.CanToggle);
         Assert.DoesNotContain(page.GetVisualDescendants().OfType<Button>(),
             button => button.IsEffectivelyVisible && button.CommandParameter as string == "modules.toggle:game-access");
-        Assert.Contains(VisibleTexts(page), text => text == "核心模块，始终启用");
+        Assert.Contains(VisibleTexts(page), text => text == "始终启用");
 
         var toggle = page.GetVisualDescendants().OfType<Button>()
             .Single(button => button.CommandParameter as string == "modules.toggle:color");
         Click(window, toggle);
         Assert.Equal("已停用", model.Cards.Single(card => card.Id == "color").ToggleLabel);
+        Assert.Equal("11 个，1 个已停用", model.CardsSummary);
+        CardStateStore.ResetCards("modules", ["built-in"]);
         window.Close();
     }
 
@@ -336,6 +348,8 @@ public sealed class ShellModulesTests
             Pump(window, 200);
             var page = Page<ModulesPage>(window);
             var model = (ModulesPageModel)page.DataContext!;
+            page.GetVisualDescendants().OfType<Card>().Single(card => card.CardId == "built-in").IsExpanded = true;
+            Pump(window, 400);
             Button Toggle() => page.GetVisualDescendants().OfType<Button>()
                 .Single(button => button.CommandParameter as string == "modules.toggle:color");
             var toggle = Toggle();
@@ -356,6 +370,7 @@ public sealed class ShellModulesTests
         }
         finally
         {
+            CardStateStore.ResetCards("modules", ["built-in"]);
             UiMotion.Enabled = false;
             window.Close();
         }

@@ -58,6 +58,8 @@ public static class ExtensionPackageInspector
     public const long MaximumPackageBytes = 32L * 1024 * 1024;
     public const int MaximumExpandedBytes = 64 * 1024 * 1024, MaximumEntries = 1000, MaximumManifestBytes = 64 * 1024;
     public const string ManifestName = "extension.json";
+    /// <summary>清单没有写 <c>hostApi</c> 时的兼容范围：宿主 API 1.x。</summary>
+    private static readonly ExtensionHostApiRange DefaultHostApi = new(new(1, 0), new(2, 0));
 
     /// <summary>已登记的扩展权限，见 <see cref="ExtensionPermissions"/>；输入与截图沿用模块清单的权限名称。</summary>
     public static IReadOnlySet<string> KnownPermissions => ExtensionPermissions.Known;
@@ -124,15 +126,19 @@ public static class ExtensionPackageInspector
         {
             var root = Object(document.RootElement, "清单", "schemaVersion", "id", "version", "hostApi", "displayNames", "descriptions",
                 "provides", "permissions", "dependencies", "highRiskBehaviors", "assetPack", "signature", "runtime", "network", "settings", "commands");
-            if (!root.TryGetValue("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number ||
-                !schema.TryGetInt32(out var schemaVersion) || schemaVersion != 1) throw Manifest("schemaVersion 必须为 1");
+            // 固定内容可以不写：格式版本按 1、兼容范围按当前主版本处理。
+            if (root.TryGetValue("schemaVersion", out var schema) && (schema.ValueKind != JsonValueKind.Number ||
+                !schema.TryGetInt32(out var schemaVersion) || schemaVersion != 1)) throw Manifest("schemaVersion 必须为 1");
             var id = Text(root, "id", 65);
             var parts = id.Split('.');
             if (parts.Length != 2 || !parts.All(Segment.IsMatch)) throw Manifest("标识必须写成“发布者.名称”");
             var version = ThreePart(Text(root, "version", 32), "version");
-            if (!root.TryGetValue("hostApi", out var hostElement)) throw Manifest("缺少 hostApi");
-            var host = Object(hostElement, "hostApi", "minimum", "maximumExclusive");
-            var range = new ExtensionHostApiRange(Api(Text(host, "minimum", 16)), Api(Text(host, "maximumExclusive", 16)));
+            var range = DefaultHostApi;
+            if (root.TryGetValue("hostApi", out var hostElement))
+            {
+                var host = Object(hostElement, "hostApi", "minimum", "maximumExclusive");
+                range = new(Api(Text(host, "minimum", 16)), Api(Text(host, "maximumExclusive", 16)));
+            }
             if (range.Minimum >= range.MaximumExclusive) throw Manifest("hostApi 范围为空");
             var names = Localized(root, "displayNames", 64, required: true);
             var descriptions = Localized(root, "descriptions", 200, required: false);
@@ -217,8 +223,9 @@ public static class ExtensionPackageInspector
     private static ExtensionRuntimeSpec Runtime(JsonElement element)
     {
         var fields = Object(element, "runtime", "protocol", "kind", "entry", "interpreter", "arguments");
-        if (!fields.TryGetValue("protocol", out var protocol) || protocol.ValueKind != JsonValueKind.Number ||
-            !protocol.TryGetInt32(out var version) || version != ExtensionProtocol.Version)
+        var version = ExtensionProtocol.Version;
+        if (fields.TryGetValue("protocol", out var protocol) && (protocol.ValueKind != JsonValueKind.Number ||
+            !protocol.TryGetInt32(out version) || version != ExtensionProtocol.Version))
             throw Manifest("runtime.protocol 必须为 " + ExtensionProtocol.Version);
         var kind = Text(fields, "kind", 16);
         var entry = PackagePath(Text(fields, "entry", 260), "runtime.entry");
@@ -327,7 +334,10 @@ public static class ExtensionPackageInspector
     private static IReadOnlyDictionary<string, string> Localized(Dictionary<string, JsonElement> owner, string name, int maximum, bool required)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (owner.TryGetValue(name, out var value))
+        if (owner.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String)
+            // 只写一句文字时当作简体，繁体界面也显示它。
+            result["zh-Hans"] = Text(owner, name, maximum);
+        else if (owner.ContainsKey(name))
             foreach (var (language, element) in Object(value, name, [.. Languages]))
                 result[language] = element.ValueKind == JsonValueKind.String && element.GetString() is { Length: > 0 } text &&
                     text.Length <= maximum && !text.Any(char.IsControl) ? text : throw Manifest(name + "." + language + " 无效");

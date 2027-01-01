@@ -14,7 +14,13 @@ internal static partial class ExtensionEndpoints
         {
             var installer = Installer(context);
             ExtensionInstallPreview preview;
-            if (request is { UploadId: { } uploadId, InboxName: null })
+            if (request is { UploadId: null, InboxName: null, Address: { } address })
+            {
+                var package = await Required<ExtensionRepositorySource>(context).FetchAsync(address, ct);
+                using var content = new MemoryStream(package.Content, writable: false);
+                preview = await installer.PreviewAsync(content, "github", null, ct, package.Origin);
+            }
+            else if (request is { UploadId: { } uploadId, InboxName: null, Address: null })
             {
                 var session = LocalApiMiddleware.Session(context);
                 var upload = Required<FileTransferStore>(context).Get(uploadId, session.ClientId);
@@ -24,10 +30,15 @@ internal static partial class ExtensionEndpoints
                     "extension-read:" + Guid.NewGuid().ToString("N"), ExtensionPackageInspector.MaximumPackageBytes, ct);
                 preview = await installer.PreviewAsync(lease.Content, "upload", null, ct);
             }
-            else if (request is { UploadId: null, InboxName: { } name }) preview = await installer.PreviewInboxAsync(name, ct);
-            else throw new OperationException("request.invalid", "安装预览须提供上传编号或投放位置里的文件名之一");
+            else if (request is { UploadId: null, InboxName: { } name, Address: null }) preview = await installer.PreviewInboxAsync(name, ct);
+            else throw new OperationException("request.invalid", "安装预览须提供上传编号、投放位置里的文件名或 GitHub 地址之一");
             return Results.Json(preview, statusCode: StatusCodes.Status201Created);
         }).WithMetadata(ApiContract.PreviewExtensionInstall);
+        app.MapPost(ApiContract.CheckExtensionUpdates.Path, async (HttpContext context, CancellationToken ct) =>
+        {
+            await Required<ExtensionUpdateChecker>(context).CheckAsync(ct);
+            return Results.Ok(Installer(context).Catalog(Native(context)));
+        }).WithMetadata(ApiContract.CheckExtensionUpdates);
         app.MapPost(ApiContract.InstallExtension.Path, async (string id, HttpContext context, CancellationToken ct) =>
         {
             var installed = await Installer(context).InstallAsync(id, Native(context), ct);

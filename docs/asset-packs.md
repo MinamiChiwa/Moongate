@@ -98,10 +98,10 @@ my-pack/
 
 ## 5. 随扩展分发
 
-素材包可以打进纯数据扩展模块，方便分享与升级：
+素材包可以做成纯数据扩展，方便分享与升级。**最简单的做法是把下面这些文件直接放进一个公开的 GitHub 仓库**：用户在“模块与扩展”页粘贴仓库地址就能安装，提高 `version` 后会收到升级提示，不需要打包或发布。
 
 ```text
-fishing-skin.zip
+仓库根目录（或 fishing-skin.zip）
   extension.json
   assets/pack.json
   assets/icons/combat.png
@@ -119,9 +119,9 @@ fishing-skin.zip
 }
 ```
 
-- `assetPack` 指向包内 `pack.json` 的相对路径。`extension.json` 必须在 ZIP 根目录。
-- 纯数据扩展只能包含 `.json`、`.txt`、`.md`、`.csv`、`.png`、`.jpg`、`.jpeg`、`.webp`、`.bmp`；ZIP 不超过 32 MiB、解压后不超过 64 MiB、最多 1,000 个文件。清单的其余规则与安装检查见[扩展模块开发](extensions.md#3-扩展包结构与清单)。
-- 用户安装并启用扩展后，扩展卡片上出现“用作素材包”，按下即载入；扩展被停用或卸载时回到内建外观。
+- `assetPack` 指向包内 `pack.json` 的相对路径。`extension.json` 必须在仓库或 ZIP 的根目录。
+- 仓库里的其他文件（`LICENSE`、设计稿等）安装时自动略过；自己打 ZIP 时只能包含 `.json`、`.txt`、`.md`、`.csv`、`.png`、`.jpg`、`.jpeg`、`.webp`、`.bmp`；ZIP 不超过 32 MiB、解压后不超过 64 MiB、最多 1,000 个文件。清单的其余规则与安装检查见[扩展模块开发](extensions.md#3-扩展包结构与清单)。
+- 用户安装扩展后，扩展卡片上出现“用作素材包”，按下即载入；扩展被停用或卸载时回到内建外观。
 
 ## 6. 导入、生效与撤销
 

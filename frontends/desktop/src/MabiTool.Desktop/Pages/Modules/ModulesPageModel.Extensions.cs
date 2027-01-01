@@ -10,15 +10,23 @@ namespace MabiTool.Desktop.Pages.Modules;
 /// 一个已安装扩展的一行。<see cref="UninstallLabel"/> 在按过一次“卸载”后变为“确认卸载”；
 /// <see cref="CanUsePack"/> 为真表示扩展启用、完好且带素材包，后端给了素材包目录。
 /// </summary>
-public sealed record ExtensionRow(string Id, string Name, string Meta, string State, string Contents, string Description,
-    string ToggleLabel, bool CanToggle, string UninstallLabel, bool CanUsePack, bool IsDamaged)
+public sealed record ExtensionRow(string Id, string Name, string Version, string Meta, string State, string Description,
+    string ToggleLabel, bool CanToggle, string UninstallLabel, bool CanUsePack, bool IsActive)
 {
     public bool HasDescription => Description.Length > 0;
-    /// <summary>带代码扩展的运行状态一句话；纯数据扩展为空。</summary>
-    public string Runtime { get; init; } = string.Empty;
-    public bool HasRuntime => Runtime.Length > 0;
+    /// <summary>损坏或程序没跑起来时的原因；正常时为空。</summary>
+    public string Problem { get; init; } = string.Empty;
+    public bool HasProblem => Problem.Length > 0;
+    /// <summary>来源仓库有更高版本时的升级按钮文字；没有时为空。</summary>
+    public string UpgradeLabel { get; init; } = string.Empty;
+    public bool HasUpgrade => UpgradeLabel.Length > 0;
+    public bool DeclaresPermissions { get; init; }
+    public string PermissionsLabel { get; init; } = string.Empty;
+    /// <summary>按过“权限”后展开的逐项开关；收起时为空。</summary>
     public IReadOnlyList<PermissionRow> Permissions { get; init; } = [];
     public bool HasPermissions => Permissions.Count > 0;
+    /// <summary>带程序的扩展出错或正在开发时才给出重启与日志。</summary>
+    public bool Troubleshoots { get; init; }
     public bool CanRestart { get; init; }
     public string RestartLabel => UiText.Pick("重启", "重新啟動");
     public string LogsLabel { get; init; } = UiText.Pick("日志", "日誌");
@@ -32,9 +40,8 @@ public sealed record ExtensionRow(string Id, string Name, string Meta, string St
 /// </summary>
 public sealed record PermissionRow(string ExtensionId, string Id, string Name, string Description, bool High, bool Granted, bool CanToggle)
 {
-    public string Risk => High ? UiText.Pick("高风险", "高風險") : UiText.Pick("普通", "普通");
-    public string ToggleLabel => Granted ? UiText.Pick("撤销", "撤銷") : UiText.Pick("授予", "授予");
-    public string Status => Granted ? UiText.Pick("已授予", "已授予") : UiText.Pick("未授予", "未授予");
+    public string Risk => UiText.Pick("高风险", "高風險");
+    public string ToggleLabel => Granted ? UiText.Pick("已开启", "已開啟") : UiText.Pick("已关闭", "已關閉");
 }
 
 /// <summary>投放位置里的一个待安装包。</summary>
@@ -66,6 +73,19 @@ public sealed partial class ModulesPageModel
     public ICommand UseAssetPackCommand { get; }
     public ICommand OpenExtensionsFolderCommand { get; }
 
+    private string address = string.Empty;
+
+    /// <summary>用户填写的 GitHub 仓库地址。</summary>
+    public string Address
+    {
+        get => address;
+        set { if (address == value) return; address = value ?? string.Empty; Raise(); Raise(nameof(CanInstallAddress)); }
+    }
+
+    public bool CanInstallAddress => !busy && !string.IsNullOrWhiteSpace(address);
+    public ICommand InstallAddressCommand { get; }
+    public ICommand UpgradeExtensionCommand { get; }
+
     public bool ExtensionsAvailable => Data.Extensions is not null;
     public bool ExtensionsUnavailable => Data.Extensions is null;
 
@@ -79,27 +99,47 @@ public sealed partial class ModulesPageModel
 
     public bool CanOpenExtensionsFolder => Data.Extensions?.Directory is not null;
 
-    /// <summary>安装预览的各项；没有预览时为空。</summary>
-    public IReadOnlyList<KeyValue> PreviewRows => preview is not { Package: var package } ? [] :
-    [
-        new(UiText.Pick("名称", "名稱"), ModuleText.Pick(package.DisplayNames) ?? package.Id),
-        new(UiText.Pick("标识", "標識"), package.Id),
-        new(UiText.Pick("版本", "版本"), preview.InstalledVersion is { } installed && preview.Action == "upgrade"
-            ? UiText.Pick($"{installed} → {package.Version}", $"{installed} → {package.Version}") : package.Version),
-        new(UiText.Pick("发布者", "發布者"), package.Publisher),
-        new(UiText.Pick("文件数", "檔案數"), package.FileCount.ToString(System.Globalization.CultureInfo.InvariantCulture)),
-        new(UiText.Pick("大小", "大小"), Size(package.SizeBytes.Value)),
-        new(UiText.Pick("签名", "簽章"), SignatureText(package.Signature)),
-        new(UiText.Pick("提供", "提供"), ContentsText(package.Contributions)),
-        .. RuntimeRows(package),
-        new(UiText.Pick("动作", "動作"), preview.Action switch
+    /// <summary>安装确认的标题：动作、扩展名称与版本。</summary>
+    public string PreviewTitle
+    {
+        get
         {
-            "install" => UiText.Pick("安装，装好后为停用", "安裝，裝好後為停用"),
-            "upgrade" => UiText.Pick("升级，保持原启用状态", "升級，保持原啟用狀態"),
-            "reinstall" => UiText.Pick("重新安装，内容与已安装的相同", "重新安裝，內容與已安裝的相同"),
-            var other => other
-        })
-    ];
+            if (preview is not { Package: var package }) return string.Empty;
+            var name = ModuleText.Pick(package.DisplayNames) ?? package.Id;
+            return preview.Action switch
+            {
+                "upgrade" => UiText.Pick($"升级“{name}” {preview.InstalledVersion} → {package.Version}", $"升級「{name}」 {preview.InstalledVersion} → {package.Version}"),
+                "reinstall" => UiText.Pick($"“{name}” {package.Version} 已经装好，不用再装", $"「{name}」 {package.Version} 已經裝好，不用再裝"),
+                _ => UiText.Pick($"安装“{name}” {package.Version}", $"安裝「{name}」 {package.Version}")
+            };
+        }
+    }
+
+    /// <summary>安装确认要看的几项：来源、随安装给出的权限、装好后要用户自己打开的高风险权限；镜像内容没能核对时另加提醒。</summary>
+    public IReadOnlyList<KeyValue> PreviewRows
+    {
+        get
+        {
+            if (preview is not { Package: var package }) return [];
+            var rows = new List<KeyValue> { preview.Origin is { } origin
+                ? new(UiText.Pick("来源", "來源"), "github.com/" + origin.Repository)
+                : new(UiText.Pick("发布者", "發布者"), package.Publisher) };
+            if (Data.Extensions?.Installed.FirstOrDefault(item => item.Id == package.Id) is { Origin: { } before } && preview.Origin is { } now
+                && !string.Equals(before.Repository, now.Repository, StringComparison.OrdinalIgnoreCase))
+                rows.Add(new(UiText.Pick("原来装自", "原本裝自"), "github.com/" + before.Repository));
+            if (preview.Origin is { Verified: false })
+                rows.Add(new(UiText.Pick("提醒", "提醒"), UiText.Pick("从镜像下载，没能和 GitHub 核对内容", "從鏡像下載，沒能和 GitHub 核對內容")));
+            var permissions = package.Permissions ?? [];
+            string List(bool high) => string.Join("、", permissions.Where(x => x.Risk == "high" == high).Select(x => (ModuleText.Pick(x.Names) ?? x.Id)
+                + (x.Id == "network.fetch" && package.NetworkHosts is { Count: > 0 } hosts ? UiText.Pick("（", "（") + string.Join("、", hosts) + UiText.Pick("）", "）") : string.Empty)
+                + (x.Added ? UiText.Pick("（新增）", "（新增）") : string.Empty)));
+            if (List(false) is { Length: > 0 } normal) rows.Add(new(UiText.Pick("权限", "權限"), normal));
+            if (List(true) is { Length: > 0 } high) rows.Add(new(UiText.Pick("装好后由你决定", "裝好後由你決定"), high));
+            return rows;
+        }
+    }
+
+    public bool PreviewRunsCode => preview?.Package.Runtime is not null;
 
     public bool HasPreview => preview is not null;
     public bool CanConfirm => preview is not null && !busy;
@@ -123,26 +163,61 @@ public sealed partial class ModulesPageModel
     private ExtensionRow Row(InstalledExtension item)
     {
         var package = item.Package;
-        var name = ModuleText.Pick(package?.DisplayNames) ?? item.Id;
-        var meta = UiText.Pick($"版本 {item.Version ?? "未知"} · 发布者 {package?.Publisher ?? "未知"}",
-            $"版本 {item.Version ?? "未知"} · 發布者 {package?.Publisher ?? "未知"}");
         var damaged = item.State != "ready";
-        var state = damaged ? UiText.Pick($"损坏：{item.Problem ?? "未知"}", $"損壞：{item.Problem ?? "未知"}")
-            : item.Enabled ? UiText.Pick("已启用", "已啟用") : UiText.Pick("已停用", "已停用");
-        var contents = package is null ? UiText.Pick("提供：未知", "提供：未知") : ContentsText(package.Contributions);
-        if (item.Development) meta += UiText.Pick(" · 开发模式", " · 開發模式");
-        return new(item.Id, name, meta, state, contents, ModuleText.Pick(package?.Descriptions) ?? string.Empty,
+        var failed = item is { Enabled: true, Runtime.State: "failed" or "restarting" };
+        // 开发模式关着时开发中的扩展不会运行，写明原因；重启、升级途中的短暂停止不当作问题。
+        var halted = item is { Enabled: true, Runtime: { State: "stopped", ReasonCode: "extension.developmentModeOff" } };
+        var problem = damaged ? item.Problem ?? UiText.Pick("扩展已损坏，请卸载后重装", "擴充已損壞，請解除安裝後重裝")
+            : failed || halted ? item.Runtime!.Reason ?? UiText.Pick("程序没有运行起来", "程式沒有執行起來") : string.Empty;
+        var state = damaged ? UiText.Pick("已损坏", "已損壞") : failed ? UiText.Pick("出错", "出錯")
+            : !item.Enabled ? UiText.Pick("已停用", "已停用")
+            : item.Runtime?.State switch
+            {
+                "running" => UiText.Pick("运行中", "執行中"),
+                "starting" => UiText.Pick("正在启动", "正在啟動"),
+                "stopped" or "stopping" => UiText.Pick("未运行", "未執行"),
+                _ => UiText.Pick("已启用", "已啟用")
+            };
+        var permissions = item.Permissions ?? [];
+        var closed = permissions.Count(x => !x.Granted);
+        var opened = permissionsFor == item.Id;
+        var meta = item.Origin is { } origin ? "github.com/" + origin.Repository : UiText.Pick($"发布者 {package?.Publisher ?? "未知"}", $"發布者 {package?.Publisher ?? "未知"}");
+        return new(item.Id, ModuleText.Pick(package?.DisplayNames) ?? item.Id,
+            (item.Version ?? string.Empty) + (item.Development ? UiText.Pick(" 开发中", " 開發中") : string.Empty), meta, state,
+            ModuleText.Pick(package?.Descriptions) ?? string.Empty,
             item.Enabled ? UiText.Pick("停用", "停用") : UiText.Pick("启用", "啟用"), !busy && (item.Enabled || !damaged),
             confirmingUninstall == item.Id ? UiText.Pick("确认卸载", "確認解除安裝") : UiText.Pick("卸载", "解除安裝"),
-            item.AssetPackDirectory is not null && !busy, damaged)
+            item.AssetPackDirectory is not null && !busy,
+            item.Enabled && problem.Length == 0 && item.Runtime?.State is null or "running")
         {
-            Runtime = item.Runtime is { } runtime ? RuntimeText(runtime) : string.Empty,
-            Permissions = (item.Permissions ?? []).OrderBy(x => x.Risk == "high").Select(x => new PermissionRow(item.Id, x.Id,
-                ModuleText.Pick(x.Names) ?? x.Id, ModuleText.Pick(x.Descriptions) ?? string.Empty, x.Risk == "high", x.Granted, !busy && !damaged)).ToArray(),
+            Problem = problem,
+            UpgradeLabel = item is { Origin: not null, AvailableVersion: { } available } ? UiText.Pick($"升级到 {available}", $"升級到 {available}") : string.Empty,
+            DeclaresPermissions = permissions.Count > 0,
+            PermissionsLabel = opened ? UiText.Pick("收起权限", "收起權限")
+                : closed > 0 ? UiText.Pick($"权限（{closed} 项未开）", $"權限（{closed} 項未開）") : UiText.Pick("权限", "權限"),
+            Permissions = opened ? permissions.OrderByDescending(x => x.Risk == "high").Select(x => new PermissionRow(item.Id, x.Id,
+                ModuleText.Pick(x.Names) ?? x.Id, ModuleText.Pick(x.Descriptions) ?? string.Empty, x.Risk == "high", x.Granted, !busy && !damaged)).ToArray() : [],
+            Troubleshoots = package?.Runtime is not null && (failed || item.Development),
             CanRestart = item.Runtime is not null && item.Enabled && !damaged && !busy,
             LogsLabel = logsFor == item.Id ? UiText.Pick("收起日志", "收起日誌") : UiText.Pick("日志", "日誌"),
             Logs = logsFor == item.Id ? logText : string.Empty
         };
+    }
+
+    // 打开页面时顺带检查一次升级，不显示进度；有新版本时卡片上出现“升级到”。
+    protected override void OnShownChanged(bool shown)
+    {
+        if (shown) _ = Backend.CheckExtensionUpdatesAsync(CancellationToken.None);
+    }
+
+    private string? permissionsFor;
+    public ICommand ShowPermissionsCommand { get; }
+
+    // 权限按一次展开、再按一次收起，同一时间只展开一个扩展的。
+    private void ShowPermissions(string? id)
+    {
+        permissionsFor = permissionsFor == id ? null : id;
+        Raise(nameof(ExtensionRows));
     }
 
     private string? logsFor;
@@ -152,56 +227,14 @@ public sealed partial class ModulesPageModel
     public ICommand RestartExtensionCommand { get; }
     public ICommand ShowLogsCommand { get; }
 
-    private static string RuntimeText(ExtensionRuntimeState runtime)
-    {
-        var text = runtime.State switch
-        {
-            "running" => UiText.Pick($"运行中（进程 {runtime.ProcessId}）", $"執行中（處理程序 {runtime.ProcessId}）"),
-            "starting" => UiText.Pick("正在启动", "正在啟動"),
-            "stopping" => UiText.Pick("正在停止", "正在停止"),
-            "restarting" => UiText.Pick($"异常退出，将自动重启（第 {runtime.Restarts} 次）", $"異常結束，將自動重新啟動（第 {runtime.Restarts} 次）"),
-            "failed" => UiText.Pick("已停止，不再自动重启", "已停止，不再自動重新啟動"),
-            "stopped" => UiText.Pick("未运行", "未執行"),
-            var other => other
-        };
-        return runtime.Reason is { Length: > 0 } reason && runtime.State != "running"
-            ? text + UiText.Pick("：", "：") + reason + (runtime.ReasonCode is { } code ? $"（{code}）" : string.Empty)
-            : text;
-    }
-
-    private static IEnumerable<KeyValue> RuntimeRows(ExtensionPackageSummary package)
-    {
-        if (package.Runtime is { } runtime)
-            yield return new(UiText.Pick("运行方式", "執行方式"), runtime.Kind switch
-            {
-                "executable" => UiText.Pick("随包程序 ", "隨包程式 ") + runtime.Entry,
-                "script" => UiText.Pick($"随包解释器 {runtime.Interpreter} 运行 {runtime.Entry}", $"隨包直譯器 {runtime.Interpreter} 執行 {runtime.Entry}"),
-                "dotnet" => UiText.Pick("工具所用的 .NET 运行时运行 ", "工具所用的 .NET 執行階段執行 ") + runtime.Entry,
-                var other => other + " " + runtime.Entry
-            });
-        var permissions = package.Permissions ?? [];
-        string List(IEnumerable<ExtensionPermissionInfo> items) => string.Join("、", items.Select(x =>
-            (ModuleText.Pick(x.Names) ?? x.Id) + (x.Added ? UiText.Pick("（新增）", "（新增）") : string.Empty)));
-        if (permissions.Any(x => x.Risk != "high"))
-            yield return new(UiText.Pick("普通权限", "普通權限"), List(permissions.Where(x => x.Risk != "high")) + UiText.Pick("，确认安装即授予", "，確認安裝即授予"));
-        if (permissions.Any(x => x.Risk == "high"))
-            yield return new(UiText.Pick("高风险权限", "高風險權限"), List(permissions.Where(x => x.Risk == "high")) +
-                UiText.Pick("。默认关闭，装好后在扩展卡片上逐项打开", "。預設關閉，裝好後在擴充卡片上逐項開啟"));
-        if (package.NetworkHosts is { Count: > 0 } hosts)
-            yield return new(UiText.Pick("访问的主机", "存取的主機"), string.Join("、", hosts));
-        if (package.Runtime is not null)
-            yield return new(UiText.Pick("说明", "說明"), UiText.Pick("扩展程序以当前用户身份在独立进程里运行，工具只能约束它经工具开放的接口所做的事",
-                "擴充程式以目前使用者身分在獨立處理程序裡執行，工具只能約束它經工具開放的介面所做的事"));
-    }
-
     public ICommand ToggleDevelopmentCommand { get; }
     public ICommand LoadDevelopmentCommand { get; }
     public bool DevelopmentMode => Data.Extensions?.DevelopmentMode == true;
     public string LoadDevelopmentLabel => UiText.Pick("加载开发目录", "載入開發目錄");
     public string DevelopmentLabel => DevelopmentMode ? UiText.Pick("关闭开发模式", "關閉開發模式") : UiText.Pick("开启开发模式", "開啟開發模式");
     public string DevelopmentNote => DevelopmentMode
-        ? UiText.Pick("开发模式已开启：可以直接加载开发目录，改完后按扩展的“重启”即生效", "開發模式已開啟：可以直接載入開發目錄，改完後按擴充的「重新啟動」即生效")
-        : UiText.Pick("开发模式供扩展作者使用：开启后可以直接加载本机目录里的扩展，不需要打包", "開發模式供擴充作者使用：開啟後可以直接載入本機目錄裡的擴充，不需要打包");
+        ? UiText.Pick("可以直接加载本机目录里的扩展，重新编译后自动重启", "可以直接載入本機目錄裡的擴充，重新編譯後自動重新啟動")
+        : UiText.Pick("供扩展作者使用：直接加载本机目录里的扩展，不需要打包", "供擴充作者使用：直接載入本機目錄裡的擴充，不需要打包");
 
     private async Task ToggleDevelopmentAsync()
     {
@@ -261,7 +294,23 @@ public sealed partial class ModulesPageModel
         SetBusy(true, UiText.Pick("正在检查扩展包…", "正在檢查擴充包…"));
         var reply = await Backend.PreviewExtensionAsync(path, inboxName, CancellationToken.None);
         preview = reply.Preview;
-        SetBusy(false, reply.Preview is null ? reply.Message : UiText.Pick("检查通过，确认后安装", "檢查通過，確認後安裝"));
+        SetBusy(false, reply.Preview is null ? reply.Message : string.Empty);
+    }
+
+    private Task InstallAddressAsync() => string.IsNullOrWhiteSpace(address) ? Task.CompletedTask : PreviewAddressAsync(address.Trim());
+
+    private async Task PreviewAddressAsync(string source)
+    {
+        if (busy) return;
+        SetBusy(true, UiText.Pick("正在从 GitHub 获取扩展…", "正在從 GitHub 取得擴充…"));
+        var reply = await Backend.PreviewExtensionAddressAsync(source, CancellationToken.None);
+        preview = reply.Preview;
+        SetBusy(false, reply.Preview is null ? reply.Message : string.Empty);
+    }
+
+    private async Task UpgradeAsync(string? id)
+    {
+        if (Data.Extensions?.Installed.FirstOrDefault(item => item.Id == id)?.Origin is { } origin) await PreviewAddressAsync(origin.Address);
     }
 
     private async Task ConfirmInstallAsync()
@@ -270,6 +319,7 @@ public sealed partial class ModulesPageModel
         SetBusy(true, UiText.Pick("正在安装…", "正在安裝…"));
         var reply = await Backend.InstallExtensionAsync(current.Id, CancellationToken.None);
         preview = null;
+        if (reply.Ok) Address = string.Empty;
         SetBusy(false, reply.Message);
     }
 
@@ -319,28 +369,10 @@ public sealed partial class ModulesPageModel
     {
         busy = value;
         extensionMessage = message;
-        foreach (var name in new[] { nameof(PreviewRows), nameof(HasPreview), nameof(CanConfirm), nameof(ExtensionMessage),
+        foreach (var name in new[] { nameof(PreviewRows), nameof(PreviewTitle), nameof(PreviewRunsCode), nameof(HasPreview), nameof(CanConfirm), nameof(CanInstallAddress), nameof(ExtensionMessage),
                      nameof(HasExtensionMessage), nameof(ExtensionRows) })
             Raise(name);
     }
-
-    private static string SignatureText(string signature) => signature switch
-    {
-        "unsigned" => UiText.Pick("未签名", "未簽章"),
-        "unverified" => UiText.Pick("已附签名，未验证", "已附簽章，未驗證"),
-        _ => UiText.Pick("未知", "未知")
-    };
-
-    private static string ContentsText(IReadOnlyList<string> contributions) => contributions.Count == 0
-        ? UiText.Pick("提供：没有可用的内容", "提供：沒有可用的內容")
-        : UiText.Pick("提供：", "提供：") + string.Join("、", contributions.Select(item => item switch
-        {
-            "assetPack" => UiText.Pick("素材包", "素材包"),
-            "code" => UiText.Pick("程序", "程式"),
-            "settings" => UiText.Pick("设置项", "設定項"),
-            "commands" => UiText.Pick("快捷键命令", "快捷鍵命令"),
-            var other => other
-        }));
 
     private static string Size(ulong bytes) => bytes switch
     {

@@ -15,23 +15,29 @@
 
 只想换外观时做纯数据扩展：先按[素材包制作](asset-packs.md)做好素材包，再按[素材包制作第 5 节](asset-packs.md#5-随扩展分发)打成扩展 ZIP。需要读数据、显示自己的内容或做操作时做带程序的扩展，下面各节都针对它。
 
-## 2. 五分钟跑起示例
+## 2. 快速上手
 
-仓库的 `frontends/examples/extensions/kill-timer` 是一个击杀计时器：订阅战斗事件，显示当前战斗用时与最近几次击杀用时，提供一个页面、一个浮窗元件和两个设置项，只用普通权限。
+### 2.1 三步做出一个带程序的扩展
 
-1. 构建示例（需要 .NET SDK，见[开发文档](development.md#3-环境要求)）：
+1. 打开[扩展模板](https://github.com/MinamiChiwa/moongate-extension-template)，按“Use this template”复制出自己的仓库。模板已经能运行：显示这场战斗的用时和 DPS，有一个页面和一个浮窗元件。
+2. 把 `extension.json` 里的 `id` 改成 `你的名字.扩展名`，改好名称与说明，在 `Program.cs` 里写自己的内容。先后顺序随意，可以分多次提交：`version` 为 `0.0.0` 时不会发布。
+3. 写好后把 `version` 改成 `1.0.0` 并推送，仓库自带的流程会检查清单、编译、打包并发布。以后每次发新版，提高 `version` 再推送即可。没有发布出来时，仓库的 Actions 页写明原因。
 
-   ```powershell
-   dotnet build frontends/examples/extensions/kill-timer -c Release
-   ```
+用户把你的仓库地址粘贴到 Moongate 的“模块与扩展”页就能安装，有新版时卡片上会出现“升级到”按钮。第 12 节写明工具怎样从仓库里找到扩展。
 
-   输出目录 `artifacts/build/bin/Moongate.Examples.KillTimer/release` 里有 `extension.json` 与 `Moongate.Examples.KillTimer.dll`。
+### 2.2 只做素材包
 
-2. 打开 Moongate 的“模块与扩展”页，在“扩展”卡片上按“开启开发模式”，再按“加载开发目录”，选择上面的输出目录。
-3. 扩展卡片显示“运行中（进程号）”后，侧栏“扩展”分组出现“击杀计时器”，浮窗版面页的元件库里出现同名元件，设置页“扩展”卡片里出现两个设置项。
-4. 打几只怪，页面上的用时与击杀记录随之更新。改代码后重新构建，在扩展卡片上按“重启”即生效；按“日志”查看扩展输出。
+把素材包和 `extension.json` 直接放进一个公开仓库就能安装，不用打包，也不用发布，见[素材包制作第 5 节](asset-packs.md#5-随扩展分发)。
 
-第 4.3 节逐段讲解这个示例。
+### 2.3 边改边看
+
+1. 在“模块与扩展”页的“扩展”卡片上按“开启开发模式”，再按“加载开发目录”，选择编译输出目录（模板是 `bin/Debug/net10.0`）。
+2. 改完代码执行 `dotnet build`，扩展随即自动重启。扩展从目录的副本运行，编译时不需要先停用。
+3. 出错时卡片上写明原因；按“日志”查看输出。
+
+### 2.4 功能更全的示例
+
+本仓库的 `frontends/examples/extensions/kill-timer` 是一个击杀计时器，演示了设置项、存储与按钮。执行 `dotnet build frontends/examples/extensions/kill-timer -c Release`（需要 .NET SDK，见[开发文档](development.md#3-环境要求)），再用开发模式加载 `artifacts/build/bin/Moongate.Examples.KillTimer/release`。第 10.3 节逐段讲解它。
 
 ## 3. 扩展包结构与清单
 
@@ -54,11 +60,11 @@ my-extension/
 
 | 字段 | 必填 | 规则 |
 |---|---|---|
-| `schemaVersion` | 是 | 固定为 `1` |
+| `schemaVersion` | 否 | 固定为 `1`，可以不写；要兼容 0.2.9 及更早版本的 Moongate 时，它与 `hostApi`、`runtime.protocol` 都要写 |
 | `id` | 是 | `<发布者>.<名称>`，两段都以小写字母开头，各最多 32 个小写字母、数字或连字符，例如 `example.kill-timer` |
 | `version` | 是 | 三段数字，如 `1.2.0`；升级时必须提高 |
-| `hostApi` | 是 | `{ "minimum": "1.0", "maximumExclusive": "2.0" }`，两段数字；必须包含当前宿主 API 1.0，否则 `extension.hostApiIncompatible` |
-| `displayNames` | 是 | 至少一种语言，键为 `zh-Hans`、`zh-Hant`，每项最多 64 字 |
+| `hostApi` | 否 | 兼容的宿主 API 范围，两段数字；不写时为 `{ "minimum": "1.0", "maximumExclusive": "2.0" }`。必须包含当前宿主 API 1.0，否则 `extension.hostApiIncompatible` |
+| `displayNames` | 是 | 至少一种语言，键为 `zh-Hans`、`zh-Hant`，每项最多 64 字；只有一种写法时可以直接写字符串，如 `"displayNames": "击杀计时器"` |
 | `descriptions` | 否 | 同上，每项最多 200 字，显示在安装预览里 |
 | `runtime` | 带程序时必填 | 运行入口，见第 3.3 节 |
 | `permissions` | 否 | 最多 16 项，只能是第 5 节权限目录里的名称；未登记的名称为 `extension.permissionUnknown` |
@@ -69,7 +75,7 @@ my-extension/
 | `provides` | 否 | 预留：本扩展提供的能力编号，每项以 `<id>.` 开头，最多 32 项；当前版本只校验格式 |
 | `dependencies` | 否 | 预留：`[{ "id": "...", "minimumVersion": "1.0.0" }]`，最多 16 项；当前版本只校验格式 |
 | `highRiskBehaviors` | 否 | 预留：`memoryRead`、`memoryInjection`、`gameFileModification`、`gamePacketSend`；当前版本只校验格式 |
-| `signature` | 否 | `{ "algorithm", "keyId", "value" }`；当前版本只记录，安装预览显示“已附签名，未验证” |
+| `signature` | 否 | `{ "algorithm", "keyId", "value" }`；当前版本只核对格式，不验证 |
 
 声明了 `permissions`、`network`、`settings`、`commands`、`provides` 或 `highRiskBehaviors` 中任一项而没有 `runtime` 的包，以 `extension.codeNotSupported` 拒绝。
 
@@ -81,7 +87,7 @@ my-extension/
 
 | 字段 | 规则 |
 |---|---|
-| `protocol` | 固定为 `1` |
+| `protocol` | 固定为 `1`，可以不写 |
 | `kind` | `executable`：运行包内的 `entry`（`.exe`）。`dotnet`：用工具自带的 .NET 10 运行时执行包内的 `entry`（`.dll`，须随包带 `.runtimeconfig.json`）。`script`：用包内的解释器 `interpreter`（`.exe`）运行包内脚本 `entry` |
 | `entry` | 包内相对路径，用 `/` 分隔 |
 | `interpreter` | 只用于 `script`，包内 `.exe` 的相对路径，例如随包的嵌入式 Python `python/python.exe` |
@@ -522,10 +528,10 @@ while True:
 ## 11. 调试
 
 1. “模块与扩展”页的“扩展”卡片上按“开启开发模式”。
-2. 按“加载开发目录”，选择含 `extension.json` 的目录。开发模式只加载声明了 `runtime` 的扩展；工具直接从该目录运行，不复制文件，扩展名后标“· 开发模式”。
-3. 改完代码重新构建，在扩展卡片上按“重启”。
-4. 按“日志”查看最后 200 行：工具记录的启动、握手、授权变化与结束原因，扩展经 `log` 写的日志，以及标准错误的每一行。
-5. 卡片上的运行状态写明“运行中（进程号）”“正在启动”“异常退出，将自动重启（第 N 次）”“已停止，不再自动重启”等，非运行状态附原因码（第 4.6 节）。
+2. 按“加载开发目录”，选择含 `extension.json` 的目录，加载后立即运行。开发模式只加载声明了 `runtime` 的扩展，版本号后标“开发中”。
+3. 改完代码重新编译，扩展自动重启。工具把目录复制一份再运行（跳过 `obj`、`node_modules` 与以点开头的目录），编译不会因为文件被占用而失败；目录超过 1,000 个文件或 64 MiB 时直接从原目录运行，这时要先停用再编译。
+4. 按“日志”查看最后 200 行：工具记录的启动、握手、授权变化与结束原因，扩展经 `log` 写的日志，以及标准错误的每一行。“重启”与“日志”在开发中的扩展上一直显示，正式安装的扩展只在出错时显示。
+5. 卡片上的状态为“运行中”“正在启动”“未运行”“出错”等，出错时附原因（第 4.6 节）。
 
 关闭开发模式时开发中的扩展随之停止；卸载开发扩展不会删除你的目录。也可以从源码运行工具调试，见[开发文档第 4 节](development.md#4-构建与运行)。
 
@@ -533,7 +539,7 @@ while True:
 
 ### 12.1 打包
 
-把 `extension.json` 和程序需要的全部文件放进一个目录，压缩成 ZIP，`extension.json` 必须在 ZIP 根目录（不要多套一层文件夹）。.NET 扩展用 `dotnet publish -c Release -o <目录>` 输出后把 `extension.json` 放进去。
+把 `extension.json` 和程序需要的全部文件放进一个目录，压缩成 ZIP，`extension.json` 放在 ZIP 根目录。.NET 扩展用 `dotnet publish -c Release -o <目录>` 输出后把 `extension.json` 放进去。[扩展模板](https://github.com/MinamiChiwa/moongate-extension-template)的自动流程已经包含这些步骤。
 
 | 项目 | 上限 |
 |---|---|
@@ -559,13 +565,37 @@ while True:
 | `extension.versionConflict` | 已安装同一版本但内容不同；请提高版本号 |
 | `extension.downgradeRejected` | 版本低于已安装的版本；需先卸载 |
 | `extension.previewExpired` | 安装预览超过 15 分钟，需要重新检查 |
+| `extension.addressInvalid` | 填的不是 GitHub 仓库地址 |
+| `extension.sourceNotFound` | 仓库不存在或未公开，或者里面没有扩展 |
+| `extension.sourceUnpublished` | 仓库里只有源码，还没有可安装的发布版 |
+| `extension.sourceAmbiguous` | 发布版里有多个 ZIP，分不清哪个是扩展 |
+| `extension.sourceUnreachable` | GitHub 与全部镜像都连不上 |
+| `extension.sourceMismatch` | 下载到的内容与 GitHub 上的不一致 |
 
-### 12.3 安装与升级
+### 12.3 从 GitHub 仓库安装
 
-1. 用户在“模块与扩展”页按“安装扩展模块”选择 ZIP，或把 ZIP 放进扩展文件夹的 `inbox`（卡片底部“打开扩展文件夹”可以找到），在“待安装”里逐个“检查”。
-2. 工具先在暂存区检查，显示预览：标识、版本、发布者、文件数、大小、签名状态、运行方式、普通权限、高风险权限、访问的主机与动作（安装／升级／重新安装）。
-3. 用户确认后安装，新装的扩展默认停用，用户按“启用”后启动。
-4. 版本更高为升级，沿用原来的启用状态；同版本同内容为重新安装。
+用户粘贴地址后，工具按下面的顺序找扩展：
+
+1. **发布版里的 ZIP**：取最新的正式发布（不含草稿与预发布）。只有一个 `.zip` 附件时就是它；有多个时取文件名含 `moongate` 的那个，建议命名为 `moongate-extension.zip`。ZIP 里多套了一层文件夹也能识别。
+2. **仓库里的文件**：没有发布版或发布版里没有 ZIP，而仓库根目录有 `extension.json` 时，直接安装仓库内容。以点开头的文件与目录不装；纯数据扩展只装第 1 节列出的文件类型，`LICENSE`、设计稿等自动略过。
+
+| 地址 | 安装的内容 |
+|---|---|
+| `作者/仓库`、`github.com/作者/仓库`，以及仓库里的任意页面 | 最新发布版，没有时用默认分支 |
+| `…/releases/tag/<标签>` | 指定的发布版 |
+| `…/releases/download/<标签>/<文件>.zip` | 指定的附件 |
+| `…/tree/<分支或标签>` | 该分支或标签的仓库文件，以后也跟随它升级 |
+
+**连不上 GitHub 时**工具自动换用镜像。能直接从 GitHub 取得校验值时，镜像给出的内容必须与之一致，否则丢弃并换下一个镜像；取不到校验值时照常给出预览，并提醒用户内容没有核对过。
+
+**检查升级**：用户打开“模块与扩展”页时检查，同一扩展每 10 分钟最多一次。发布版以标签结尾的三段版本号为准，标签请写成 `v<版本>`，与清单的 `version` 一致；直接安装仓库文件的以清单的 `version` 为准。
+
+### 12.4 安装与升级
+
+1. 用户在“模块与扩展”页粘贴仓库地址后按“安装”，或按“从本机选 ZIP”，也可以把 ZIP 放进扩展文件夹的 `inbox`（卡片底部“打开扩展文件夹”可以找到），在“待安装”里逐个“检查”。
+2. 工具先在暂存区检查，显示名称、版本、来源、随安装给出的权限，以及装好后由用户决定的高风险权限。
+3. 用户确认后安装并启用。
+4. 版本更高为升级，沿用原来的启用状态与已授予的高风险权限；来源仓库与原来不同时，高风险权限回到关闭。同版本同内容不重复安装。
 
 ## 13. 安全边界
 
@@ -584,8 +614,9 @@ while True:
 | 接口 | 行为 |
 |---|---|
 | `GET /api/v1/extensions` | 已安装扩展、运行状态、权限与待安装包 |
-| `POST /api/v1/extensions/previews` | 正文 `uploadId` 或 `inboxName`，返回安装预览 |
-| `POST /api/v1/extensions/previews/{id}/install` | 按预览安装 |
+| `POST /api/v1/extensions/previews` | 正文 `uploadId`、`inboxName` 或 `address`（GitHub 地址）之一，返回安装预览 |
+| `POST /api/v1/extensions/updates` | 检查从 GitHub 安装的扩展有没有新版本，返回扩展列表 |
+| `POST /api/v1/extensions/previews/{id}/install` | 按预览安装并启用 |
 | `POST /api/v1/extensions/{id}/enabled` | 正文 `enabled`，启用或停用 |
 | `POST /api/v1/extensions/{id}/permissions` | 正文 `grants`（权限 → 是否授予），授予或撤销权限 |
 | `POST /api/v1/extensions/{id}/restart` | 重启 |
