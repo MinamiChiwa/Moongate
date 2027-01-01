@@ -56,11 +56,33 @@ public sealed partial class LiveBackend
         return new(reply.Ok ? preview : null, reply.Message);
     }
 
+    public async Task<ExtensionPreviewReply> PreviewExtensionAddressAsync(string address, CancellationToken cancellationToken)
+    {
+        ExtensionInstallPreview? preview = null;
+        var reply = await ExtensionReplyAsync(async (api, token) =>
+        {
+            preview = await api.PreviewExtensionInstallAsync(new(Address: address), token);
+            return string.Empty;
+        }, cancellationToken, remember: false);
+        return new(reply.Ok ? preview : null, reply.Message);
+    }
+
+    // 没有从 GitHub 安装的扩展时不打扰后端；查不到只是不提示升级，不显示错误。
+    public async Task CheckExtensionUpdatesAsync(CancellationToken cancellationToken)
+    {
+        MabiToolClient? api;
+        lock (gate) api = extensions?.Installed.Any(item => item.Origin is not null) == true ? client : null;
+        if (api is null || await Try(() => api.CheckExtensionUpdatesAsync(cancellationToken)) is null) return;
+        lock (gate) pagesDue = true;
+        Signal();
+    }
+
     public Task<BackendReply> InstallExtensionAsync(string previewId, CancellationToken cancellationToken) =>
         ExtensionReplyAsync(async (api, token) =>
         {
             var installed = await api.InstallExtensionAsync(previewId, token);
-            return Pick($"已安装扩展 {installed.Id} {installed.Version}", $"已安裝擴充 {installed.Id} {installed.Version}");
+            var name = Pages.Modules.ModuleText.Pick(installed.Package?.DisplayNames) ?? installed.Id;
+            return Pick($"“{name}”已装好", $"「{name}」已裝好");
         }, cancellationToken);
 
     public Task<BackendReply> SetExtensionEnabledAsync(string id, bool enabled, CancellationToken cancellationToken) =>
@@ -182,7 +204,7 @@ public sealed partial class LiveBackend
         ExtensionReplyAsync(async (api, token) =>
         {
             var installed = await api.LoadDevelopmentExtensionAsync(new(directory), token);
-            return Pick($"已加载开发中的扩展 {installed.Id}，启用后运行", $"已載入開發中的擴充 {installed.Id}，啟用後執行");
+            return Pick($"已加载 {installed.Id}，重新编译后会自动重启", $"已載入 {installed.Id}，重新編譯後會自動重新啟動");
         }, cancellationToken);
 
     public async Task<ExtensionLogPage?> GetExtensionLogsAsync(string id, CancellationToken cancellationToken)
@@ -204,7 +226,7 @@ public sealed partial class LiveBackend
                 try { return await send(api, token); }
                 catch (MabiToolApiException error) when (error.Problem is { } problem)
                 {
-                    throw new ExtensionRejectedException(Localization.CodeText.Readable(problem.Title) ?? Localization.CodeText.Reason(problem.Code));
+                    throw new ExtensionRejectedException(Rejection(problem));
                 }
             }, cancellationToken, remember);
         }
@@ -216,6 +238,14 @@ public sealed partial class LiveBackend
             return new(false, error.Message);
         }
     }
+
+    // 找不到、连不上之类的原因有简繁两套完整说明；清单与包内容的问题原样显示后端的说明（含字段名与文件名），扩展作者据此修改。
+    private static string Rejection(ApiProblem problem) =>
+        problem.Code is "extension.manifestInvalid" or "extension.fileTypeRejected" or "extension.permissionUnknown" && problem.Title.Any(c => c is >= '一' and <= '鿿')
+            ? problem.Title
+            : problem.Code.StartsWith("extension.source", StringComparison.Ordinal) || problem.Code == "extension.addressInvalid"
+                ? Localization.CodeText.Reason(problem.Code)
+                : Localization.CodeText.Readable(problem.Title) ?? Localization.CodeText.Reason(problem.Code);
 
     private sealed class ExtensionRejectedException(string message) : Exception(message);
 }

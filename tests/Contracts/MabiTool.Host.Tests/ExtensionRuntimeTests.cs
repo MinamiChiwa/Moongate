@@ -104,6 +104,25 @@ public sealed class ExtensionRuntimeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RebuildingADevelopmentDirectoryIsNotBlockedAndRestartsTheExtension()
+    {
+        await StartAsync("test.rebuild", "subscribe", ["combat.read"]);
+        var first = await WaitStateAsync("test.rebuild", x => x.State == "running");
+        // 运行中可以直接覆盖程序文件（编译器就是这样写的），安静下来后自动重启。
+        var library = Path.Combine(root, "dev", "test.rebuild", "MabiTool.ExtensionFixture.dll");
+        File.WriteAllBytes(library, File.ReadAllBytes(library));
+        var second = await WaitStateAsync("test.rebuild", x => x.State == "running" && x.ProcessId != first.ProcessId);
+        Assert.Equal(0, second.Restarts);
+
+        // 停用后不再盯着目录。
+        await installer.SetEnabledAsync("test.rebuild", false, false, CancellationToken.None);
+        await runtime.ApplyAsync("test.rebuild");
+        File.WriteAllBytes(library, File.ReadAllBytes(library));
+        await Task.Delay(1500);
+        Assert.Equal("stopped", runtime.State("test.rebuild")!.State);
+    }
+
+    [Fact]
     public async Task CrashingExtensionRestartsWithBackoffAndThenStops()
     {
         await StartAsync("test.crash", "crash");
@@ -361,7 +380,7 @@ public sealed class ExtensionRuntimeTests : IAsyncLifetime
             ["network"] = hosts is null ? null : new { hosts },
             ["commands"] = commands ? new[] { new { id = "reset", labels = new Dictionary<string, string> { ["zh-Hans"] = "清空" } } } : null
         }.Where(x => x.Value is not null).ToDictionary()));
-        await installer.LoadDevelopmentAsync(directory, false, CancellationToken.None);
+        await installer.LoadDevelopmentAsync(directory, false, CancellationToken.None, enable: false);
         if (grantAll) await installer.SetGrantsAsync(id, (permissions ?? []).ToDictionary(x => x, _ => true), false, CancellationToken.None);
         await installer.SetEnabledAsync(id, true, false, CancellationToken.None);
         await runtime.ApplyAsync(id);

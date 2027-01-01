@@ -27,6 +27,8 @@ public sealed class ExtensionRuntime : IHostedService, IAsyncDisposable
         public DateTimeOffset? NextStart;
         public CancellationTokenSource? Delay;
         public bool Failed;
+        /// <summary>开发中的扩展：盯着开发目录，编译完自动重启。</summary>
+        public ExtensionDevelopmentDirectory? Development;
     }
 
     private sealed record Work(string Id, string Kind, ExtensionSession? Session, string? Code, string? Reason, TaskCompletionSource Done);
@@ -169,7 +171,7 @@ public sealed class ExtensionRuntime : IHostedService, IAsyncDisposable
                     case "shutdown":
                         Slot[] all;
                         lock (slots) all = slots.Values.ToArray();
-                        foreach (var slot in all) slot.Delay?.Cancel();
+                        foreach (var slot in all) { slot.Delay?.Cancel(); slot.Development?.Dispose(); slot.Development = null; }
                         await Task.WhenAll(all.Where(x => x.Session is not null).Select(x => StopSlotAsync(x, work.Code!, work.Reason!)));
                         break;
                     case "ended": await EndedAsync(work.Id, work.Session!); break;
@@ -209,6 +211,7 @@ public sealed class ExtensionRuntime : IHostedService, IAsyncDisposable
     private async Task ReconcileAsync(Slot slot)
     {
         if (shuttingDown) return;
+        WatchDevelopment(slot);
         var target = installer.Runnable().FirstOrDefault(x => x.Id == slot.Id);
         if (target is null)
         {
@@ -236,6 +239,24 @@ public sealed class ExtensionRuntime : IHostedService, IAsyncDisposable
         await StartSlotAsync(slot, target);
     }
 
+    // 清单写到一半读不出来时扩展暂时停下，但仍盯着目录，写完后再启动；停用、卸载或关闭开发模式后不再盯。
+    private void WatchDevelopment(Slot slot)
+    {
+        var directory = installer.DevelopmentDirectory(slot.Id);
+        if (slot.Development?.Path == directory) return;
+        slot.Development?.Dispose();
+        slot.Development = null;
+        if (directory is null || !Directory.Exists(directory)) return;
+        try
+        {
+            slot.Development = new(directory, time, () => _ = EnqueueAsync(slot.Id, "restart", "extension.restarting", "开发目录有改动，正在重启"));
+        }
+        catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            Log(slot.Id).Write("warning", "host", "无法监视开发目录，改完后请手动重启：" + error.Message);
+        }
+    }
+
     private (string Code, string Reason) StopReason(string id)
     {
         try
@@ -260,7 +281,7 @@ public sealed class ExtensionRuntime : IHostedService, IAsyncDisposable
             }
         var log = Log(slot.Id);
         ExtensionLaunch launch;
-        try { launch = Launch(target); }
+        try { launch = Launch(target.Development ? target with { Directory = DevelopmentCopy(target, log) } : target); }
         catch (ExtensionCallException error)
         {
             slot.Failed = true;
@@ -286,6 +307,21 @@ public sealed class ExtensionRuntime : IHostedService, IAsyncDisposable
             slot.Code = null; slot.Reason = null;
             Publish(slot, "running", null, null);
             SessionChanged?.Invoke(slot.Id);
+        }
+    }
+
+    private string DevelopmentCopy(RunnableExtension target, ExtensionLog log)
+    {
+        try
+        {
+            if (ExtensionDevelopmentDirectory.Copy(target.Directory, installer.TempDirectory(target.Id)) is { } copy) return copy;
+            log.Write("warning", "host", "开发目录文件太多或太大，直接从原目录运行；重新编译前请先停用扩展");
+            return target.Directory;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // 编译正在写文件：这次启动不了，写完后会再触发一次重启。
+            throw new ExtensionCallException("extension.startFailed", "开发目录里的文件正在写入：" + error.Message);
         }
     }
 

@@ -33,6 +33,8 @@ public static class ApiErrors
         new("extension.hostApiIncompatible", 422, false), new("extension.codeNotSupported", 422, false), new("extension.fileTypeRejected", 422, false),
         new("extension.versionConflict", 409, false), new("extension.downgradeRejected", 409, false), new("extension.installDamaged", 409, false),
         new("extension.previewExpired", 409, false), new("extension.permissionUnavailable", 422, false),
+        new("extension.addressInvalid", 400, false), new("extension.sourceNotFound", 404, false), new("extension.sourceAmbiguous", 422, false),
+        new("extension.sourceUnreachable", 503, true), new("extension.sourceMismatch", 502, true),
         new("extension.notRunning", 409, false), new("extension.developmentModeOff", 409, false), new("extension.settingInvalid", 422, false),
         new("module.capacityExceeded", 429, true), new("module.startFailed", 503, true),
         new("module.dependencyFailed", 503, true), new("events.resyncRequired", 409, false),

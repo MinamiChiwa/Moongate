@@ -16,7 +16,7 @@ public sealed record RunnableExtension(string Id, string Version, string Directo
 /// 安装时不执行包内任何内容，程序只在启用后由 <see cref="ExtensionRuntime"/> 按入口启动。
 /// 安装先生成预览，确认后在 staging/ 解出、复核内容树哈希，再以同卷改名发布到 &lt;标识&gt;/&lt;版本&gt;/；
 /// 进程中断留下的暂存与未完成发布由 <see cref="Initialize"/> 在下次启动时收尾。
-/// 确认安装即同意清单里的普通权限，高风险权限默认关闭；授权记录在安装记录里，升级保留仍声明的高风险授权。
+/// 确认安装即同意清单里的普通权限并启用，高风险权限默认关闭；授权记录在安装记录里，同一来源的升级保留仍声明的高风险授权。
 /// </summary>
 public sealed class ExtensionInstaller : IDisposable
 {
@@ -35,6 +35,9 @@ public sealed class ExtensionInstaller : IDisposable
     /// <summary>运行时提供的当前运行状态；没有运行时（嵌入测试宿主）时为空。</summary>
     public Func<string, ExtensionRuntimeState?>? RuntimeState { get; set; }
 
+    /// <summary>来源仓库当前提供的版本；没有检查过或没有 GitHub 来源时为空。</summary>
+    public Func<string, Version?>? AvailableVersion { get; set; }
+
     private static readonly HashSet<string> DataSuffixes = new(StringComparer.OrdinalIgnoreCase)
         { ".json", ".txt", ".md", ".csv", ".png", ".jpg", ".jpeg", ".webp", ".bmp" };
     private static readonly Regex IdPattern = new("^[a-z][a-z0-9-]{0,31}\\.[a-z][a-z0-9-]{0,31}$", RegexOptions.CultureInvariant);
@@ -43,7 +46,7 @@ public sealed class ExtensionInstaller : IDisposable
 
     private sealed record Preview(ExtensionInstallPreview Snapshot, string PackagePath, ExtensionPackageInspection Inspection, long CreatedAt);
     private sealed record InstallRecord(int SchemaVersion, string Version, bool Enabled, string TreeSha256, DateTimeOffset InstalledAt,
-        Dictionary<string, bool>? Grants = null, string? DevelopmentDirectory = null);
+        Dictionary<string, bool>? Grants = null, string? DevelopmentDirectory = null, ExtensionOrigin? Origin = null);
     private sealed record DevelopmentSetting(int SchemaVersion, bool Enabled);
     private sealed record InstallingMarker(int SchemaVersion, string Version);
 
@@ -188,9 +191,9 @@ public sealed class ExtensionInstaller : IDisposable
 
     /// <summary>
     /// 以开发模式加载一个本机目录：不复制文件，每次启动都从该目录读取清单与程序，便于改完即重启查看。
-    /// 只在开发模式开启时接受；同一标识已正式安装时须先卸载。加载后为停用状态，普通权限已授予。
+    /// 只在开发模式开启时接受；同一标识已正式安装时须先卸载。首次加载即启用，普通权限已授予；重新加载沿用原来的启停。
     /// </summary>
-    public async Task<InstalledExtension> LoadDevelopmentAsync(string source, bool includePaths, CancellationToken ct)
+    public async Task<InstalledExtension> LoadDevelopmentAsync(string source, bool includePaths, CancellationToken ct, bool enable = true)
     {
         if (!DevelopmentMode) throw new OperationException("extension.developmentModeOff", "开发模式未开启，请先在模块页开启");
         if (source.Length > 260 || !Path.IsPathFullyQualified(source) || !Directory.Exists(source))
@@ -215,13 +218,17 @@ public sealed class ExtensionInstaller : IDisposable
             if (ReadRecord(directory) is { DevelopmentDirectory: null })
                 throw new OperationException("request.invalid", "已正式安装同一标识的扩展，请先卸载");
             Directory.CreateDirectory(directory);
-            WriteAtomic(Path.Combine(directory, StateFile), new InstallRecord(1, Text(manifest.Version), false, DevelopmentTree, time.GetUtcNow(),
+            WriteAtomic(Path.Combine(directory, StateFile), new InstallRecord(1, Text(manifest.Version), ReadRecord(directory)?.Enabled ?? enable, DevelopmentTree, time.GetUtcNow(),
                 InitialGrants(manifest, null), source));
         }
         finally { gate.Release(); }
         Changed?.Invoke(manifest.Id);
         return Describe(directory, includePaths);
     }
+
+    /// <summary>启用中的开发扩展的目录；不是开发扩展、已停用或开发模式关闭时为空。</summary>
+    internal string? DevelopmentDirectory(string id) =>
+        DevelopmentMode && IdPattern.IsMatch(id) && ReadRecord(Path.Combine(root, id)) is { Enabled: true } record ? record.DevelopmentDirectory : null;
 
     /// <summary>为投放位置里的一个包生成安装预览。</summary>
     public async Task<ExtensionInstallPreview> PreviewInboxAsync(string name, CancellationToken ct)
@@ -237,9 +244,10 @@ public sealed class ExtensionInstaller : IDisposable
 
     /// <summary>
     /// 把包复制到 staging/ 后检查，判定是否为纯数据扩展并算出安装动作；通过时返回十五分钟有效的预览。
-    /// 安装使用这份暂存副本，预览之后原文件的变化不影响安装内容。
+    /// 安装使用这份暂存副本，预览之后原文件的变化不影响安装内容。<paramref name="origin"/> 是从 GitHub 取得的包的来历，随安装记录保存。
     /// </summary>
-    public async Task<ExtensionInstallPreview> PreviewAsync(Stream package, string source, string? inboxName, CancellationToken ct)
+    public async Task<ExtensionInstallPreview> PreviewAsync(Stream package, string source, string? inboxName, CancellationToken ct,
+        ExtensionOrigin? origin = null)
     {
         Directory.CreateDirectory(staging);
         var id = Guid.NewGuid().ToString("N");
@@ -266,7 +274,7 @@ public sealed class ExtensionInstaller : IDisposable
             var (action, installedVersion) = Decide(inspection);
             var previous = installedVersion is null ? null : Load(Path.Combine(root, inspection.Manifest.Id), ReadRecord(Path.Combine(root, inspection.Manifest.Id))!);
             var snapshot = new ExtensionInstallPreview(id, source, inboxName, Summary(inspection, previous?.Manifest), action, installedVersion,
-                time.GetUtcNow() + PreviewLifetime);
+                time.GetUtcNow() + PreviewLifetime, origin);
             lock (previewGate)
             {
                 Expire();
@@ -319,6 +327,9 @@ public sealed class ExtensionInstaller : IDisposable
             var (action, _) = Decide(preview.Inspection);
             if (action == "reinstall")
             {
+                // 内容相同：只在这次来自 GitHub 时记下来历，以后可以检查升级。
+                if (preview.Snapshot.Origin is { } source && ReadRecord(directory) is { } same)
+                    WriteAtomic(Path.Combine(directory, StateFile), same with { Origin = source });
                 TryDelete(preview.PackagePath);
                 RemoveFromInbox(preview.Snapshot);
                 return Describe(directory, includePaths);
@@ -337,10 +348,12 @@ public sealed class ExtensionInstaller : IDisposable
             try
             {
                 Directory.Move(work, target);
-                var grants = previous is null || previousManifest is null ? InitialGrants(manifest, null)
+                // 换了来源仓库的“升级”可能出自另一个作者：高风险权限回到关闭，由用户重新打开。
+                var sameSource = string.Equals(previous?.Origin?.Repository, preview.Snapshot.Origin?.Repository, StringComparison.OrdinalIgnoreCase);
+                var grants = previous is null || previousManifest is null || !sameSource ? InitialGrants(manifest, null)
                     : InitialGrants(manifest, Granted(previousManifest, previous));
-                WriteAtomic(Path.Combine(directory, StateFile), new InstallRecord(1, version, previous?.Enabled ?? false,
-                    preview.Inspection.TreeSha256, time.GetUtcNow(), grants));
+                WriteAtomic(Path.Combine(directory, StateFile), new InstallRecord(1, version, previous?.Enabled ?? true,
+                    preview.Inspection.TreeSha256, time.GetUtcNow(), grants, Origin: preview.Snapshot.Origin));
             }
             catch
             {
@@ -423,6 +436,9 @@ public sealed class ExtensionInstaller : IDisposable
         gate.Dispose();
     }
 
+    /// <summary>纯数据扩展允许的文件类型。</summary>
+    internal static bool IsDataFile(string path) => DataSuffixes.Contains(Path.GetExtension(path));
+
     /// <summary>
     /// 纯数据扩展只能含数据文件、不声明任何需要程序的字段；带代码的扩展必须声明运行入口，文件类型不限，
     /// 但不能申请不开放的权限（读取游戏进程内存）。
@@ -434,7 +450,7 @@ public sealed class ExtensionInstaller : IDisposable
         {
             if (inspection.ContainsExecutableCode || manifest.DeclaresCode)
                 throw new OperationException("extension.codeNotSupported", CodeNotSupportedMessage);
-            if (inspection.Files.FirstOrDefault(file => !DataSuffixes.Contains(Path.GetExtension(file.Path))) is { } other)
+            if (inspection.Files.FirstOrDefault(file => !IsDataFile(file.Path)) is { } other)
                 throw new OperationException("extension.fileTypeRejected", "纯数据扩展只能包含清单、图片与数据文件，不支持：" + other.Path);
         }
         RequirePermissionsAvailable(manifest);
@@ -484,7 +500,7 @@ public sealed class ExtensionInstaller : IDisposable
         if (manifest.Version < installed)
             throw new OperationException("extension.downgradeRejected", $"已安装更高的版本 {record.Version}，请先卸载再安装 {Text(manifest.Version)}");
         if (record.TreeSha256 != inspection.TreeSha256)
-            throw new OperationException("extension.versionConflict", $"已安装的 {record.Version} 与这个包内容不同，同一版本不能替换，请提高版本号");
+            throw new OperationException("extension.versionConflict", $"已装着 {record.Version}，这个包版本号相同但内容不同。请等作者提高版本号，或先卸载再装");
         return ("reinstall", record.Version);
     }
 
@@ -555,7 +571,8 @@ public sealed class ExtensionInstaller : IDisposable
         }
         var usable = includePaths && record.Enabled;
         return new(id, record.Version, record.Enabled, "ready", package, null, null, record.InstalledAt,
-            usable ? installed : null, usable ? packDirectory : null, manifest.Runtime is null ? null : permissions, runtime, development);
+            usable ? installed : null, usable ? packDirectory : null, manifest.Runtime is null ? null : permissions, runtime, development, record.Origin,
+            record.Origin is not null && AvailableVersion?.Invoke(id) is { } available && available > manifest.Version ? Text(available) : null);
     }
 
     /// <summary>扩展自己的数据目录（键值与文件存储），卸载时随扩展目录一起删除。</summary>

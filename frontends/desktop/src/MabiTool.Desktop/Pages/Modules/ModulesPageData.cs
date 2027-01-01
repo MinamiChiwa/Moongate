@@ -21,12 +21,11 @@ public sealed record ModulesPageData(bool Connected, IReadOnlyList<ModuleState> 
     MabiTool.Contracts.ExtensionCatalog? Extensions = null);
 
 public sealed record ModuleCard(string Id, string Glyph, IBrush Accent, string Name, string Source, string ToggleLabel,
-    string State, string Adds, bool CanToggle, string Description = "", bool IsEssential = false)
+    string State, string Adds, bool CanToggle, string Description = "", bool IsEssential = false, bool HasProblem = false)
 {
     public string ToggleIntent => "modules.toggle:" + Id;
     public string Slot => "module." + Id;
-    public bool HasDescription => Description.Length > 0;
-    /// <summary>可启停的模块显示启停按钮；核心模块改为显示“核心模块，始终启用”。</summary>
+    /// <summary>可启停的模块显示启停按钮；核心模块与只有前端页面的模块改为显示“始终启用”。</summary>
     public bool ShowsToggle => !IsEssential;
 }
 
@@ -41,8 +40,6 @@ public static class ModuleText
             : texts.TryGetValue(second, out text) && text.Length > 0 ? text : null;
     }
 }
-
-public sealed record ExtensionPoint(string Name, string Description);
 
 public sealed record AssetSlot(string Name, string Note, string Current);
 
@@ -66,6 +63,8 @@ public sealed partial class ModulesPageModel : BackendPageModel<ModulesPageData>
         ImportAssetsCommand = new RelayCommand(_ => _ = ImportAsync());
         RemoveAssetsCommand = new RelayCommand(_ => RemovePack());
         InstallExtensionCommand = new RelayCommand(_ => _ = PickAndPreviewAsync());
+        InstallAddressCommand = new RelayCommand(_ => _ = InstallAddressAsync());
+        UpgradeExtensionCommand = new RelayCommand(id => _ = UpgradeAsync(id as string));
         InspectPendingCommand = new RelayCommand(name => _ = PreviewAsync(null, name as string));
         ConfirmInstallCommand = new RelayCommand(_ => _ = ConfirmInstallAsync());
         CancelPreviewCommand = new RelayCommand(_ => ClearPreview(string.Empty));
@@ -74,6 +73,7 @@ public sealed partial class ModulesPageModel : BackendPageModel<ModulesPageData>
         UseAssetPackCommand = new RelayCommand(id => UseAssetPack(id as string));
         OpenExtensionsFolderCommand = new RelayCommand(_ => _ = OpenExtensionsFolderAsync());
         ToggleGrantCommand = new RelayCommand(row => _ = ToggleGrantAsync(row as PermissionRow));
+        ShowPermissionsCommand = new RelayCommand(id => ShowPermissions(id as string));
         RestartExtensionCommand = new RelayCommand(id => _ = RestartAsync(id as string));
         ShowLogsCommand = new RelayCommand(id => _ = ShowLogsAsync(id as string));
         ToggleDevelopmentCommand = new RelayCommand(_ => _ = ToggleDevelopmentAsync());
@@ -135,37 +135,46 @@ public sealed partial class ModulesPageModel : BackendPageModel<ModulesPageData>
             Raise(name);
     }
 
+    /// <summary>内建模块卡片标题旁的一句话：总数，以及停用或有问题的数量；收起时也看得到。</summary>
+    public string CardsSummary
+    {
+        get
+        {
+            var cards = Cards;
+            if (!Data.Connected) return UiText.Pick($"{cards.Count} 个", $"{cards.Count} 個");
+            var disabled = Data.Modules.Count(module => !module.Enabled);
+            var failed = Data.Modules.Count(module => module is { Enabled: true, Problems.Length: > 0 });
+            return UiText.Pick($"{cards.Count} 个", $"{cards.Count} 個") + (disabled + failed == 0 ? UiText.Pick("，全部启用", "，全部啟用")
+                : (disabled > 0 ? UiText.Pick($"，{disabled} 个已停用", $"，{disabled} 個已停用") : string.Empty)
+                    + (failed > 0 ? UiText.Pick($"，{failed} 个不可用", $"，{failed} 個不可用") : string.Empty));
+        }
+    }
+
+    /// <summary>工具自带的模块：内建模块与只有后端的模块。扩展在“扩展”卡片里列出，不在这里重复。</summary>
     public IReadOnlyList<ModuleCard> Cards
     {
         get
         {
             var states = Data.Modules.ToDictionary(module => module.Id, StringComparer.Ordinal);
-            var known = catalog.Modules.Where(module => module.Origin != ModuleOrigin.Shell).Select(module =>
+            var known = catalog.Modules.Where(module => module.Origin == ModuleOrigin.BuiltIn).Select(module =>
             {
                 states.Remove(module.Id, out var state);
+                // 角色、交易所只有前端页面，没有可停用的后端模块：连接正常时写“始终启用”，不写成状态未知。
+                var always = state is null && Data.Connected;
                 return new ModuleCard(module.Id, module.Glyph.Current, module.AccentBrush, module.Title.Current,
-                    module.Origin == ModuleOrigin.BuiltIn ? UiText.Pick("内建", "內建") : UiText.Pick("扩展模块", "擴充模組"),
-                    ToggleLabel(state), module.Pending ? UiText.Pick("未实现，", "未實作，") + StateText(state) : StateText(state), Adds(module),
-                    Data.CanToggle && state is { Essential: false }, state?.Description ?? string.Empty, state?.Essential == true);
+                    UiText.Pick("内建", "內建"), always ? AlwaysOn : ToggleLabel(state),
+                    module.Pending ? UiText.Pick("未实现，", "未實作，") + StateText(state) : StateText(state), Adds(module),
+                    Data.CanToggle && state is { Essential: false }, state?.Description ?? Adds(module), always || state?.Essential == true,
+                    module.Pending || state is { Problems.Length: > 0 });
             }).ToList();
             // 只有后端有的模块：名称与功能说明取自模块清单，标识放在来源一行；旧宿主没有名称时以标识显示。
             known.AddRange(states.Values.Select(state => new ModuleCard(state.Id, "?", Neutral, state.Name ?? CodeText.Module(state.Id),
                 UiText.Pick("后端模块，没有前端页面", "後端模組，沒有前端頁面"), ToggleLabel(state), StateText(state),
                 UiText.Pick($"版本 {state.Version}", $"版本 {state.Version}"), Data.CanToggle && !state.Essential,
-                state.Description ?? UiText.Pick("后端没有提供功能说明", "後端沒有提供功能說明"), state.Essential)));
+                state.Description ?? UiText.Pick("后端没有提供功能说明", "後端沒有提供功能說明"), state.Essential, state.Problems.Length > 0)));
             return known;
         }
     }
-
-    public IReadOnlyList<ExtensionPoint> ExtensionPoints =>
-    [
-        new(UiText.Pick("导航", "導覽"), UiText.Pick("侧栏“扩展模块”区的入口，字章与色调可自定", "側欄「擴充模組」區的入口，字章與色調可自訂")),
-        new(UiText.Pick("页面", "頁面"), UiText.Pick("用同一套玻璃面板与格线组成的模块页", "用同一套玻璃面板與格線組成的模組頁")),
-        new(UiText.Pick("浮窗元件", "浮窗元件"), UiText.Pick("出现在浮窗版面的元件库，可拖放与设置", "出現在浮窗版面的元件庫，可拖放與設定")),
-        new(UiText.Pick("设置", "設定"), UiText.Pick("依模块提供的设置结构自动生成表单", "依模組提供的設定結構自動產生表單")),
-        new(UiText.Pick("活动栏", "活動列"), UiText.Pick("需要游戏输入的模块共用同一条活动栏与紧急停止", "需要遊戲輸入的模組共用同一條活動列與緊急停止")),
-        new(UiText.Pick("快捷键", "快捷鍵"), UiText.Pick("登记到统一的快捷键清单，冲突时提示", "登記到統一的快捷鍵清單，衝突時提示"))
-    ];
 
     public IReadOnlyList<AssetSlot> AssetSlots
     {
@@ -192,10 +201,12 @@ public sealed partial class ModulesPageModel : BackendPageModel<ModulesPageData>
 
     public bool Disconnected => !Data.Connected;
 
+    private static string AlwaysOn => UiText.Pick("始终启用", "始終啟用");
+
     private static string ToggleLabel(ModuleState? state) => state switch
     {
         null => UiText.Pick("状态未知", "狀態未知"),
-        { Essential: true } => UiText.Pick("核心模块，始终启用", "核心模組，始終啟用"),
+        { Essential: true } => AlwaysOn,
         { Enabled: true } => UiText.Pick("已启用", "已啟用"),
         _ => UiText.Pick("已停用", "已停用")
     };

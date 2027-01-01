@@ -19,6 +19,13 @@ public partial interface IDesktopBackend
     Task<ExtensionPreviewReply> PreviewExtensionAsync(string? filePath, string? inboxName, CancellationToken cancellationToken) =>
         Task.FromResult(new ExtensionPreviewReply(null, ExtensionsUnavailable));
 
+    /// <summary>请后端从 GitHub 仓库地址找到扩展包、下载并生成安装预览；连不上 GitHub 时由后端改用镜像。</summary>
+    Task<ExtensionPreviewReply> PreviewExtensionAddressAsync(string address, CancellationToken cancellationToken) =>
+        Task.FromResult(new ExtensionPreviewReply(null, ExtensionsUnavailable));
+
+    /// <summary>请后端检查从 GitHub 安装的扩展有没有新版本；后端自己限制频率，结果随扩展列表给出。</summary>
+    Task CheckExtensionUpdatesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     Task<BackendReply> InstallExtensionAsync(string previewId, CancellationToken cancellationToken) =>
         Task.FromResult(new BackendReply(false, ExtensionsUnavailable));
 
