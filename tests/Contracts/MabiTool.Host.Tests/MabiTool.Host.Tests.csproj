@@ -10,6 +10,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio"><PrivateAssets>all</PrivateAssets></PackageReference>
     <ProjectReference Include="../../../src/Host/MabiTool.Host.csproj" />
+    <ProjectReference Include="../../../scripts/maintenance/ExtensionMarket/MabiTool.ExtensionMarket.csproj" />
     <ProjectReference Include="../../../workers/game-observation/MabiTool.Observation.Worker.csproj" />
     <ProjectReference Include="../../EndToEnd/PersistenceProbe/MabiTool.PersistenceProbe.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../EndToEnd/ObservationProbe/MabiTool.ObservationProbe.csproj" ReferenceOutputAssembly="false" />

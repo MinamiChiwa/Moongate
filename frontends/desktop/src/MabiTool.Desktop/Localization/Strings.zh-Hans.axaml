@@ -271,7 +271,7 @@
   <sys:String x:Key="X.ImportAssets">导入素材包</sys:String>
   <sys:String x:Key="X.Install">安装</sys:String>
   <sys:String x:Key="X.PickPackage">从本机选 ZIP</sys:String>
-  <sys:String x:Key="X.AddressPlaceholder">粘贴 GitHub 仓库地址，例如 github.com/作者/仓库</sys:String>
+  <sys:String x:Key="X.AddressPlaceholder">搜索扩展，或粘贴 GitHub 仓库地址</sys:String>
   <sys:String x:Key="X.InstallUnavailable">后端未提供扩展安装</sys:String>
   <sys:String x:Key="X.BuiltIn">内建模块</sys:String>
   <sys:String x:Key="X.Disconnected">未连接后端</sys:String>
@@ -368,6 +368,8 @@
   <sys:String x:Key="X.RemoveAssets">移除素材包</sys:String>
   <sys:String x:Key="X.AssetsPersist">导入的素材包会记住，下次启动自动载入。</sys:String>
   <sys:String x:Key="X.Extensions">扩展</sys:String>
+  <sys:String x:Key="X.Market">更多扩展</sys:String>
+  <sys:String x:Key="X.OpenRepository">打开作者的仓库</sys:String>
   <sys:String x:Key="X.NoExtensions">还没有安装扩展</sys:String>
   <sys:String x:Key="X.PendingTitle">待安装（扩展文件夹的 inbox）</sys:String>
   <sys:String x:Key="X.Inspect">检查</sys:String>

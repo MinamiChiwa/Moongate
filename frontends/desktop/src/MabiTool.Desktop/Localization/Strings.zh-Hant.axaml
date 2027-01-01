@@ -271,7 +271,7 @@
   <sys:String x:Key="X.ImportAssets">匯入素材包</sys:String>
   <sys:String x:Key="X.Install">安裝</sys:String>
   <sys:String x:Key="X.PickPackage">從本機選 ZIP</sys:String>
-  <sys:String x:Key="X.AddressPlaceholder">貼上 GitHub 儲存庫網址，例如 github.com/作者/儲存庫</sys:String>
+  <sys:String x:Key="X.AddressPlaceholder">搜尋擴充，或貼上 GitHub 儲存庫網址</sys:String>
   <sys:String x:Key="X.InstallUnavailable">後端未提供擴充安裝</sys:String>
   <sys:String x:Key="X.BuiltIn">內建模組</sys:String>
   <sys:String x:Key="X.Disconnected">未連接後端</sys:String>
@@ -368,6 +368,8 @@
   <sys:String x:Key="X.RemoveAssets">移除素材包</sys:String>
   <sys:String x:Key="X.AssetsPersist">匯入的素材包會記住，下次啟動自動載入。</sys:String>
   <sys:String x:Key="X.Extensions">擴充</sys:String>
+  <sys:String x:Key="X.Market">更多擴充</sys:String>
+  <sys:String x:Key="X.OpenRepository">開啟作者的儲存庫</sys:String>
   <sys:String x:Key="X.NoExtensions">還沒有安裝擴充</sys:String>
   <sys:String x:Key="X.PendingTitle">待安裝（擴充資料夾的 inbox）</sys:String>
   <sys:String x:Key="X.Inspect">檢查</sys:String>

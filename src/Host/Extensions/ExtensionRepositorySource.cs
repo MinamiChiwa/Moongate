@@ -144,6 +144,10 @@ public sealed class ExtensionRepositorySource : IDisposable
         catch (ExtensionPackageException) { return null; }
     }, ct);
 
+    /// <summary>读取公开仓库默认分支上的一个 JSON 文件；文件不存在时为空。</summary>
+    public Task<byte[]?> ReadFileAsync(string repository, string path, int maximum, CancellationToken ct) => WithinAsync(async token =>
+        (await GetAsync(new($"https://raw.githubusercontent.com/{repository}/HEAD/{Escape(path)}"), maximum, "text/plain", Json, token))?.Content, ct);
+
     private async Task<T> WithinAsync<T>(Func<CancellationToken, Task<T>> action, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);

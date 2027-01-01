@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 扩展市场名单仓库的工作流调用的工具：检查、上架与定时更新。与工具本体用同一份下载、检查和名单代码，不会一边能过一边装不上。 -->
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Host/MabiTool.Host.csproj" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+</Project>

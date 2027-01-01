@@ -64,6 +64,8 @@ public sealed partial class ModulesPageModel : BackendPageModel<ModulesPageData>
         RemoveAssetsCommand = new RelayCommand(_ => RemovePack());
         InstallExtensionCommand = new RelayCommand(_ => _ = PickAndPreviewAsync());
         InstallAddressCommand = new RelayCommand(_ => _ = InstallAddressAsync());
+        InstallListedCommand = new RelayCommand(repository => _ = PreviewAddressAsync((string)repository!));
+        OpenRepositoryCommand = new RelayCommand(repository => OpenRepository(repository as string));
         UpgradeExtensionCommand = new RelayCommand(id => _ = UpgradeAsync(id as string));
         InspectPendingCommand = new RelayCommand(name => _ = PreviewAsync(null, name as string));
         ConfirmInstallCommand = new RelayCommand(_ => _ = ConfirmInstallAsync());
@@ -78,6 +80,7 @@ public sealed partial class ModulesPageModel : BackendPageModel<ModulesPageData>
         ShowLogsCommand = new RelayCommand(id => _ = ShowLogsAsync(id as string));
         ToggleDevelopmentCommand = new RelayCommand(_ => _ = ToggleDevelopmentAsync());
         LoadDevelopmentCommand = new RelayCommand(_ => _ = LoadDevelopmentAsync());
+        OtherStateChanged();
         OnDataChanged();
     }
 

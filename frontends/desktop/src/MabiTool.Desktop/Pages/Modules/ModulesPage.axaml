@@ -6,6 +6,21 @@
              x:Class="MabiTool.Desktop.Pages.Modules.ModulesPage"
              x:DataType="modules:ModulesPageModel"
              controls:Card.PageId="modules">
+  <UserControl.Styles>
+    <!-- 扩展的图标与名称：点一下打开作者的仓库，悬停时名称加下划线。 -->
+    <Style Selector="Button.author">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Button.author:pointerover"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="Button.author:pointerover TextBlock.strong"><Setter Property="TextDecorations" Value="Underline" /></Style>
+  </UserControl.Styles>
   <DockPanel>
     <StackPanel DockPanel.Dock="Top" Margin="8,4,8,14">
       <!-- 标题行：标题之后紧跟卡片布局的编辑入口（各页同一位置）；右端留给窗口右上角的按钮。 -->
@@ -95,15 +110,21 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="modules:ExtensionRow">
                   <!-- 平时只有名称、版本、状态与一句简介；出错时才多出原因、重启与日志，权限按一下展开。 -->
-                  <Border Classes="inset" CornerRadius="18" Padding="14,12" Background="{DynamicResource ControlBrush}" ToolTip.Tip="{Binding Meta}">
+                  <Border Classes="inset" CornerRadius="18" Padding="14,12" Background="{DynamicResource ControlBrush}">
                     <StackPanel Spacing="8">
                       <DockPanel>
                         <Button DockPanel.Dock="Right" Classes="chip primary" Margin="10,0,0,0" VerticalAlignment="Center" Content="{Binding UpgradeLabel}"
                                 IsVisible="{Binding HasUpgrade}" Command="{Binding $parent[UserControl].((modules:ModulesPageModel)DataContext).UpgradeExtensionCommand}" CommandParameter="{Binding Id}" />
                         <TextBlock DockPanel.Dock="Right" Classes="note" Classes.confirmed="{Binding IsActive}" Classes.unconfirmed="{Binding HasProblem}"
                                    FontWeight="Bold" Margin="10,0,0,0" VerticalAlignment="Center" Text="{Binding State}" />
-                        <TextBlock DockPanel.Dock="Left" Classes="name strong" VerticalAlignment="Center" Text="{Binding Name}" />
-                        <TextBlock Classes="name muted" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Version}" />
+                        <Button Classes="author" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="{Binding HasRepository}" Focusable="{Binding HasRepository}"
+                                ToolTip.Tip="{DynamicResource X.OpenRepository}" Command="{Binding $parent[UserControl].((modules:ModulesPageModel)DataContext).OpenRepositoryCommand}" CommandParameter="{Binding Repository}">
+                          <DockPanel>
+                            <controls:IconTile DockPanel.Dock="Left" Margin="0,0,10,0" VerticalAlignment="Center" Slot="{Binding Slot}" Fallback="{Binding Glyph}" Accent="#4B5563" />
+                            <TextBlock DockPanel.Dock="Left" Classes="name strong" VerticalAlignment="Center" Text="{Binding Name}" />
+                            <TextBlock Classes="name muted" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Version}" />
+                          </DockPanel>
+                        </Button>
                       </DockPanel>
                       <TextBlock Classes="body muted" FontSize="13" TextWrapping="Wrap" Text="{Binding Description}" IsVisible="{Binding HasDescription}" />
                       <TextBlock Classes="body unconfirmed" FontSize="13" TextWrapping="Wrap" Text="{Binding Problem}" IsVisible="{Binding HasProblem}" />
@@ -140,6 +161,41 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
+            <!-- 扩展市场：审核过、还没安装的扩展；上面的框输入文字时筛选。 -->
+            <StackPanel Spacing="8" IsVisible="{Binding HasMarket}">
+              <TextBlock Classes="name strong" Margin="2,4,0,0" Text="{DynamicResource X.Market}" />
+              <TextBlock Classes="note" Margin="2,0,0,0" TextWrapping="Wrap" Text="{Binding MarketNote}" IsVisible="{Binding HasMarketNote}" />
+              <ItemsControl controls:StableItems.Source="{Binding MarketRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><controls:ReflowPanel MinItemWidth="330" Spacing="10" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="modules:MarketRow">
+                    <Border Classes="inset" CornerRadius="18" Padding="14,10">
+                      <DockPanel>
+                        <Button DockPanel.Dock="Right" Classes="chip" Margin="10,0,0,0" VerticalAlignment="Center" Content="{DynamicResource X.Install}"
+                                Command="{Binding $parent[UserControl].((modules:ModulesPageModel)DataContext).InstallListedCommand}" CommandParameter="{Binding Repository}" />
+                        <Button Classes="author" VerticalAlignment="Center" ToolTip.Tip="{DynamicResource X.OpenRepository}"
+                                Command="{Binding $parent[UserControl].((modules:ModulesPageModel)DataContext).OpenRepositoryCommand}" CommandParameter="{Binding Repository}">
+                          <DockPanel>
+                            <controls:IconTile DockPanel.Dock="Left" Width="38" Height="38" Margin="0,0,12,0" VerticalAlignment="Center" Slot="{Binding Slot}"
+                                               Fallback="{Binding Glyph}" Accent="#4B5563" />
+                            <StackPanel Spacing="3" VerticalAlignment="Center">
+                              <DockPanel>
+                                <TextBlock DockPanel.Dock="Left" Classes="name strong" Text="{Binding Name}" />
+                                <TextBlock DockPanel.Dock="Left" Classes="name muted" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" Text="{Binding Version}" />
+                                <TextBlock Classes="name muted" FontSize="12" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Author}" />
+                              </DockPanel>
+                              <TextBlock Classes="body muted" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" Text="{Binding Description}" />
+                            </StackPanel>
+                          </DockPanel>
+                        </Button>
+                      </DockPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
             <StackPanel Spacing="6" IsVisible="{Binding HasPending}">
               <TextBlock Classes="name strong" Text="{DynamicResource X.PendingTitle}" />
               <ItemsControl controls:StableItems.Source="{Binding PendingRows}">

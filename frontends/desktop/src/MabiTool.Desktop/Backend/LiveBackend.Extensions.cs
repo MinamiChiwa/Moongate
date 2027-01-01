@@ -77,6 +77,27 @@ public sealed partial class LiveBackend
         Signal();
     }
 
+    private ExtensionMarket? extensionMarket;
+
+    public ExtensionMarket? GetExtensionMarket()
+    {
+        lock (gate) return extensionMarket;
+    }
+
+    // 名单较大且不常变，只在打开页面时读，不随页面状态轮询；读失败时沿用上一次的。
+    public async Task RefreshExtensionMarketAsync(CancellationToken cancellationToken)
+    {
+        MabiToolClient? api;
+        lock (gate) api = extensions is not null ? client : null;
+        if (api is null || await Try(() => api.GetExtensionMarketAsync(cancellationToken)) is not { } market) return;
+        lock (gate)
+        {
+            if (!market.Available && extensionMarket is { Available: true }) return;
+            extensionMarket = market;
+        }
+        Notify();
+    }
+
     public Task<BackendReply> InstallExtensionAsync(string previewId, CancellationToken cancellationToken) =>
         ExtensionReplyAsync(async (api, token) =>
         {
