@@ -48,6 +48,7 @@
   <Folder Name="/scripts/">
     <Project Path="scripts/build/ContractGenerator/MabiTool.ContractGenerator.csproj" />
     <Project Path="scripts/maintenance/CombatEvidenceInspector/MabiTool.CombatEvidenceInspector.csproj" />
+    <Project Path="scripts/maintenance/ExtensionMarket/MabiTool.ExtensionMarket.csproj" />
     <Project Path="scripts/maintenance/GameIconExtractor/MabiTool.GameIconExtractor.csproj" />
   </Folder>
   <Folder Name="/workers/">

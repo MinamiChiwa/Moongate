@@ -572,7 +572,8 @@ public sealed class ExtensionInstaller : IDisposable
         var usable = includePaths && record.Enabled;
         return new(id, record.Version, record.Enabled, "ready", package, null, null, record.InstalledAt,
             usable ? installed : null, usable ? packDirectory : null, manifest.Runtime is null ? null : permissions, runtime, development, record.Origin,
-            record.Origin is not null && AvailableVersion?.Invoke(id) is { } available && available > manifest.Version ? Text(available) : null);
+            record.Origin is not null && AvailableVersion?.Invoke(id) is { } available && available > manifest.Version ? Text(available) : null,
+            includePaths && File.Exists(Path.Combine(installed, ExtensionLogo.FileName)) ? Path.Combine(installed, ExtensionLogo.FileName) : null);
     }
 
     /// <summary>扩展自己的数据目录（键值与文件存储），卸载时随扩展目录一起删除。</summary>

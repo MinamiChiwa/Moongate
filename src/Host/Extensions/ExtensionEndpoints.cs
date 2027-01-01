@@ -39,6 +39,8 @@ internal static partial class ExtensionEndpoints
             await Required<ExtensionUpdateChecker>(context).CheckAsync(ct);
             return Results.Ok(Installer(context).Catalog(Native(context)));
         }).WithMetadata(ApiContract.CheckExtensionUpdates);
+        app.MapGet(ApiContract.ExtensionMarket.Path, async (HttpContext context, CancellationToken ct) =>
+            Results.Ok(await Required<ExtensionMarketSource>(context).GetAsync(ct))).WithMetadata(ApiContract.ExtensionMarket);
         app.MapPost(ApiContract.InstallExtension.Path, async (string id, HttpContext context, CancellationToken ct) =>
         {
             var installed = await Installer(context).InstallAsync(id, Native(context), ct);

@@ -187,11 +187,23 @@ public static class IconRegistry
 
     public static IReadOnlyCollection<string> BuiltInSlots => BuiltIn.Keys;
 
+    private static readonly Dictionary<string, IconSpec> Logos = new(StringComparer.Ordinal);
+
+    /// <summary>登记扩展作者提供的图标；素材包替换了同一个槽时以素材包为准。图片为空时撤下，回到字章。</summary>
+    public static void SetLogo(string slot, IImage? image)
+    {
+        if (Logos.TryGetValue(slot, out var current) ? ReferenceEquals(current.Image, image) : image is null) return;
+        if (image is null) Logos.Remove(slot);
+        else Logos[slot] = new IconSpec(null, image, "pop", "pop");
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
+
     /// <summary>没有登记的槽返回空，由调用方显示字章。</summary>
     public static IconSpec? Resolve(string? slot)
     {
         if (string.IsNullOrEmpty(slot)) return null;
         if (custom.TryGetValue(slot, out var replaced)) return replaced;
+        if (Logos.TryGetValue(slot, out var logo)) return logo;
         if (Vectors.TryGetValue(slot, out var cached)) return cached;
         if (!BuiltIn.TryGetValue(slot, out var builtIn)) return null;
         var spec = new IconSpec(Geometry.Parse(builtIn.Path), null, builtIn.Hover, "pop");

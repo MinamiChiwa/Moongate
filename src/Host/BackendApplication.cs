@@ -254,6 +254,7 @@ public static class BackendApplication
                 Version.Parse(ApiContract.Version), sp.GetRequiredService<TimeProvider>()));
             AddBackground<ExtensionStartup>();
             builder.Services.AddSingleton(_ => new ExtensionRepositorySource(updateHttpHandler?.Invoke(), portableUpdate?.Mirror?.BaseUri, clock));
+            builder.Services.AddSingleton(sp => new ExtensionMarketSource(sp.GetRequiredService<ExtensionRepositorySource>(), sp.GetRequiredService<TimeProvider>()));
             builder.Services.AddSingleton(sp =>
             {
                 var installer = sp.GetRequiredService<ExtensionInstaller>();

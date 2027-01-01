@@ -23,6 +23,12 @@ public partial interface IDesktopBackend
     Task<ExtensionPreviewReply> PreviewExtensionAddressAsync(string address, CancellationToken cancellationToken) =>
         Task.FromResult(new ExtensionPreviewReply(null, ExtensionsUnavailable));
 
+    /// <summary>最近一次读到的扩展市场名单；还没读过时为空。</summary>
+    ExtensionMarket? GetExtensionMarket() => null;
+
+    /// <summary>请后端读取扩展市场名单；后端自己限制频率，读完后通知界面。</summary>
+    Task RefreshExtensionMarketAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
     /// <summary>请后端检查从 GitHub 安装的扩展有没有新版本；后端自己限制频率，结果随扩展列表给出。</summary>
     Task CheckExtensionUpdatesAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

@@ -81,6 +81,7 @@ public sealed class ExtensionModules
     public void Sync()
     {
         AnswerFileRequests();
+        ExtensionLogos.Apply(backend.GetExtensions()?.Installed ?? []);
         var surfaces = backend.GetExtensionSurfaces()?.Surfaces ?? [];
         var names = backend.GetExtensions()?.Installed.ToDictionary(x => x.Id, x => x.Package?.DisplayNames, StringComparer.Ordinal) ?? [];
         var result = new List<ModuleDescriptor>();

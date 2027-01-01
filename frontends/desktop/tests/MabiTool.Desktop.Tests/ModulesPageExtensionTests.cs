@@ -114,6 +114,65 @@ public sealed class ModulesPageExtensionTests
     }
 
     [AvaloniaTheory]
+    [InlineData(UiLanguage.SimplifiedChinese, 1180)]
+    [InlineData(UiLanguage.TraditionalChinese, 900)]
+    public void MarketListsSearchesOpensTheRepositoryAndInstalls(UiLanguage language, double width)
+    {
+        var (backend, proxy) = Create(Installed("running"));
+        proxy.Market = new(true,
+        [
+            new("alice/timer", "alice.timer", "1.0.0", Text("计时器"), Text("已经装了")),
+            new("sakura-art/icons", "sakura.icons", "2.0.0", Text("樱花图标包"), Text("替换模块图标与窗口背景，说明写得比较长的时候换到第二行也不会被切掉或者超出卡片"), Logo()),
+            new("moonlab/notes", "moonlab.notes", "1.3.0", Text("首领笔记"), Text("在浮窗里显示机制提示"))
+        ]);
+        proxy.Preview = Preview("install", null, Origin);
+        var window = LayoutProbe.Open(backend, width, 760, "shell.modules", language);
+        var page = Page<ModulesPage>(window);
+        var model = (ModulesPageModel)page.DataContext!;
+        // 已安装的不再列出；有图标的用图标，没有的用名称第一个字。
+        Assert.Equal([("樱花图标包", "2.0.0", "sakura-art"), ("首领笔记", "1.3.0", "moonlab")], model.MarketRows.Select(row => (row.Name, row.Version, row.Author)));
+        Assert.NotNull(MabiTool.Desktop.Theme.IconRegistry.Resolve(model.MarketRows[0].Slot)?.Image);
+        Assert.Null(MabiTool.Desktop.Theme.IconRegistry.Resolve(model.MarketRows[1].Slot));
+        Assert.Empty(LayoutProbe.FindTextOverflow(window));
+
+        // 点图标与名称打开作者的仓库，市场里的与已安装的都一样。
+        var opened = new List<string>();
+        model.OpenLink = link => { opened.Add(link.AbsoluteUri); return Task.CompletedTask; };
+        foreach (var repository in new[] { "moonlab/notes", "alice/timer" })
+        {
+            var author = page.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("author") && button.CommandParameter as string == repository);
+            author.BringIntoView();
+            LayoutProbe.Render(window);
+            Click(window, author);
+        }
+        Assert.Equal(["https://github.com/moonlab/notes", "https://github.com/alice/timer"], opened);
+
+        // 同一个框：打字是搜索（支持拼音，不能按安装），填地址才是安装。
+        model.Address = "fuchuang";
+        Assert.Equal(["首领笔记"], model.MarketRows.Select(row => row.Name));
+        Assert.False(model.CanInstallAddress);
+        model.InstallAddressCommand.Execute(null);
+        Assert.Empty(proxy.Addresses);
+        model.Address = "没有这种东西";
+        Assert.True(model.HasMarket && model.HasMarketNote);
+        model.Address = "alice/other";
+        Assert.Equal(2, model.MarketRows.Count);
+        Assert.True(model.CanInstallAddress);
+        model.Address = string.Empty;
+        model.InstallListedCommand.Execute("moonlab/notes");
+        Assert.Equal(["moonlab/notes"], proxy.Addresses);
+        window.Close();
+    }
+
+    private static string Logo()
+    {
+        using var bitmap = new Avalonia.Media.Imaging.WriteableBitmap(new(96, 96), new(96, 96), Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Opaque);
+        using var stream = new MemoryStream();
+        bitmap.Save(stream, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        return Convert.ToBase64String(stream.ToArray());
+    }
+
+    [AvaloniaTheory]
     [InlineData(UiLanguage.SimplifiedChinese, 900)]
     [InlineData(UiLanguage.TraditionalChinese, 1400)]
     public void ExpandedBuiltInModulesKeepLongNamesAndReasonsInsideTheirTiles(UiLanguage language, double width)
@@ -161,6 +220,7 @@ public sealed class ModulesPageExtensionTests
         private readonly SampleBackend sample = new();
         public ExtensionCatalog Catalog { get; set; } = null!;
         public ExtensionInstallPreview? Preview { get; set; }
+        public ExtensionMarket? Market { get; set; }
         public string Failure { get; set; } = string.Empty;
         public List<string> Addresses { get; } = [];
         public List<string> Installed { get; } = [];
@@ -174,6 +234,7 @@ public sealed class ModulesPageExtensionTests
             {
                 case nameof(IDesktopBackend.GetExtensions): return Catalog;
                 case nameof(IDesktopBackend.GetModules): return sample.GetModules() with { CanInstall = true, Extensions = Catalog };
+                case nameof(IDesktopBackend.GetExtensionMarket): return Market;
                 case nameof(IDesktopBackend.CheckExtensionUpdatesAsync): UpdateChecks++; return Task.CompletedTask;
                 case nameof(IDesktopBackend.PreviewExtensionAddressAsync):
                     Addresses.Add((string)args![0]!);

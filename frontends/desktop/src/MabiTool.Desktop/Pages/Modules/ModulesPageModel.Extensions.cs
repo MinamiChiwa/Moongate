@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using MabiTool.Contracts;
+using MabiTool.Desktop.Backend;
 using MabiTool.Desktop.Infrastructure;
 using MabiTool.Desktop.Localization;
 using MabiTool.Desktop.Theme;
@@ -10,10 +11,15 @@ namespace MabiTool.Desktop.Pages.Modules;
 /// 一个已安装扩展的一行。<see cref="UninstallLabel"/> 在按过一次“卸载”后变为“确认卸载”；
 /// <see cref="CanUsePack"/> 为真表示扩展启用、完好且带素材包，后端给了素材包目录。
 /// </summary>
-public sealed record ExtensionRow(string Id, string Name, string Version, string Meta, string State, string Description,
+public sealed record ExtensionRow(string Id, string Name, string Version, string State, string Description,
     string ToggleLabel, bool CanToggle, string UninstallLabel, bool CanUsePack, bool IsActive)
 {
     public bool HasDescription => Description.Length > 0;
+    public string Slot => MabiTool.Desktop.Modules.ExtensionLogos.InstalledSlot(Id);
+    public string Glyph => Name[..1];
+    /// <summary>来源仓库（所有者/仓库）；本机 ZIP 安装的为空，名称不能点。</summary>
+    public string? Repository { get; init; }
+    public bool HasRepository => Repository is not null;
     /// <summary>损坏或程序没跑起来时的原因；正常时为空。</summary>
     public string Problem { get; init; } = string.Empty;
     public bool HasProblem => Problem.Length > 0;
@@ -42,6 +48,12 @@ public sealed record PermissionRow(string ExtensionId, string Id, string Name, s
 {
     public string Risk => UiText.Pick("高风险", "高風險");
     public string ToggleLabel => Granted ? UiText.Pick("已开启", "已開啟") : UiText.Pick("已关闭", "已關閉");
+}
+
+/// <summary>扩展市场里一个还没安装的扩展；<see cref="Slot"/> 是作者图标的槽名，没有图标时显示 <see cref="Glyph"/>。</summary>
+public sealed record MarketRow(string Repository, string Slot, string Name, string Version, string Author, string Description)
+{
+    public string Glyph => Name[..1];
 }
 
 /// <summary>投放位置里的一个待安装包。</summary>
@@ -79,10 +91,56 @@ public sealed partial class ModulesPageModel
     public string Address
     {
         get => address;
-        set { if (address == value) return; address = value ?? string.Empty; Raise(); Raise(nameof(CanInstallAddress)); }
+        set { if (address == value) return; address = value ?? string.Empty; Raise(); Raise(nameof(CanInstallAddress)); RaiseMarket(); }
     }
 
-    public bool CanInstallAddress => !busy && !string.IsNullOrWhiteSpace(address);
+    /// <summary>框里是仓库地址时“安装”可按；其他文字当作搜索，只筛选下面的列表。</summary>
+    public bool CanInstallAddress => !busy && address.Contains('/');
+
+    /// <summary>框里的搜索文字；填的是地址时为空，列表照常全部显示。</summary>
+    private string Query => address.Contains('/') ? string.Empty : address.Trim();
+
+    /// <summary>市场里还没安装的扩展，按搜索文字筛选（名称、作者、简介，支持简繁与拼音）。</summary>
+    public IReadOnlyList<MarketRow> MarketRows
+    {
+        get
+        {
+            var installed = Data.Extensions?.Installed.Select(item => item.Id).ToHashSet(StringComparer.Ordinal) ?? [];
+            return (Backend.GetExtensionMarket()?.Extensions ?? []).Where(item => !installed.Contains(item.Id))
+                .Select(item => new MarketRow(item.Repository, MabiTool.Desktop.Modules.ExtensionLogos.MarketSlot(item.Id), ModuleText.Pick(item.DisplayNames) ?? item.Id, item.Version,
+                    item.Repository.Split('/')[0], ModuleText.Pick(item.Descriptions) ?? string.Empty))
+                .Where(row => Query.Length == 0 || new[] { row.Name, row.Author, row.Description }.Any(text => ChineseSearch.Rank(text, Query) is not null)).ToList();
+        }
+    }
+
+    /// <summary>有扩展可列，或正在搜索、没读到名单需要说明时显示这一块。</summary>
+    public bool HasMarket => ExtensionsAvailable && (MarketRows.Count > 0 || MarketNote.Length > 0);
+    public string MarketNote => Backend.GetExtensionMarket() is { Available: false } ? UiText.Pick("暂时读不到扩展列表，重新打开本页会再试", "暫時讀不到擴充清單，重新開啟本頁會再試")
+        : Query.Length > 0 && MarketRows.Count == 0 ? UiText.Pick("没有找到相关的扩展", "沒有找到相關的擴充") : string.Empty;
+    public bool HasMarketNote => MarketNote.Length > 0;
+
+    private ExtensionMarket? shownMarket;
+
+    // 名单不在页面数据里，读到新名单时也要重新通知界面。
+    protected override bool OtherStateChanged()
+    {
+        var market = Backend.GetExtensionMarket();
+        if (ReferenceEquals(market, shownMarket)) return false;
+        shownMarket = market;
+        if (market is not null) MabiTool.Desktop.Modules.ExtensionLogos.Apply(market);
+        return true;
+    }
+
+    /// <summary>用系统浏览器打开网址；由页面提供。</summary>
+    public Func<Uri, Task>? OpenLink { get; set; }
+    public ICommand OpenRepositoryCommand { get; }
+
+    private void OpenRepository(string? repository)
+    {
+        if (repository is not null && OpenLink is { } open) _ = open(new Uri("https://github.com/" + repository));
+    }
+
+    public ICommand InstallListedCommand { get; }
     public ICommand InstallAddressCommand { get; }
     public ICommand UpgradeExtensionCommand { get; }
 
@@ -181,9 +239,8 @@ public sealed partial class ModulesPageModel
         var permissions = item.Permissions ?? [];
         var closed = permissions.Count(x => !x.Granted);
         var opened = permissionsFor == item.Id;
-        var meta = item.Origin is { } origin ? "github.com/" + origin.Repository : UiText.Pick($"发布者 {package?.Publisher ?? "未知"}", $"發布者 {package?.Publisher ?? "未知"}");
         return new(item.Id, ModuleText.Pick(package?.DisplayNames) ?? item.Id,
-            (item.Version ?? string.Empty) + (item.Development ? UiText.Pick(" 开发中", " 開發中") : string.Empty), meta, state,
+            (item.Version ?? string.Empty) + (item.Development ? UiText.Pick(" 开发中", " 開發中") : string.Empty), state,
             ModuleText.Pick(package?.Descriptions) ?? string.Empty,
             item.Enabled ? UiText.Pick("停用", "停用") : UiText.Pick("启用", "啟用"), !busy && (item.Enabled || !damaged),
             confirmingUninstall == item.Id ? UiText.Pick("确认卸载", "確認解除安裝") : UiText.Pick("卸载", "解除安裝"),
@@ -191,6 +248,7 @@ public sealed partial class ModulesPageModel
             item.Enabled && problem.Length == 0 && item.Runtime?.State is null or "running")
         {
             Problem = problem,
+            Repository = item.Origin?.Repository,
             UpgradeLabel = item is { Origin: not null, AvailableVersion: { } available } ? UiText.Pick($"升级到 {available}", $"升級到 {available}") : string.Empty,
             DeclaresPermissions = permissions.Count > 0,
             PermissionsLabel = opened ? UiText.Pick("收起权限", "收起權限")
@@ -204,10 +262,12 @@ public sealed partial class ModulesPageModel
         };
     }
 
-    // 打开页面时顺带检查一次升级，不显示进度；有新版本时卡片上出现“升级到”。
+    // 打开页面时检查一次升级并读取市场名单，都不显示进度；有新版本时卡片上出现“升级到”。
     protected override void OnShownChanged(bool shown)
     {
-        if (shown) _ = Backend.CheckExtensionUpdatesAsync(CancellationToken.None);
+        if (!shown) return;
+        _ = Backend.CheckExtensionUpdatesAsync(CancellationToken.None);
+        _ = Backend.RefreshExtensionMarketAsync(CancellationToken.None);
     }
 
     private string? permissionsFor;
@@ -297,7 +357,12 @@ public sealed partial class ModulesPageModel
         SetBusy(false, reply.Preview is null ? reply.Message : string.Empty);
     }
 
-    private Task InstallAddressAsync() => string.IsNullOrWhiteSpace(address) ? Task.CompletedTask : PreviewAddressAsync(address.Trim());
+    private void RaiseMarket()
+    {
+        foreach (var name in new[] { nameof(MarketRows), nameof(HasMarket), nameof(MarketNote), nameof(HasMarketNote) }) Raise(name);
+    }
+
+    private Task InstallAddressAsync() => CanInstallAddress ? PreviewAddressAsync(address.Trim()) : Task.CompletedTask;
 
     private async Task PreviewAddressAsync(string source)
     {

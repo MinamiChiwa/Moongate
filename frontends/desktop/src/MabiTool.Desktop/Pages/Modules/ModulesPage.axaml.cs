@@ -14,6 +14,7 @@ public sealed partial class ModulesPage : UserControl, MabiTool.Desktop.Infrastr
         if (model.PickFolder?.Target == this) model.PickFolder = null;
         if (model.PickPackage?.Target == this) model.PickPackage = null;
         if (model.OpenFolder?.Target == this) model.OpenFolder = null;
+        if (model.OpenLink?.Target == this) model.OpenLink = null;
     }
 
     public ModulesPage() => InitializeComponent();
@@ -26,6 +27,7 @@ public sealed partial class ModulesPage : UserControl, MabiTool.Desktop.Infrastr
         model.PickFolder = PickFolderAsync;
         model.PickPackage = PickPackageAsync;
         model.OpenFolder = OpenFolderAsync;
+        model.OpenLink = OpenLinkAsync;
     }
 
     private async Task<string?> PickPackageAsync()
@@ -43,6 +45,11 @@ public sealed partial class ModulesPage : UserControl, MabiTool.Desktop.Infrastr
     {
         if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher && Directory.Exists(path))
             await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(path));
+    }
+
+    private async Task OpenLinkAsync(Uri link)
+    {
+        if (TopLevel.GetTopLevel(this)?.Launcher is { } launcher) await launcher.LaunchUriAsync(link);
     }
 
     private async Task<string?> PickFolderAsync()

@@ -48,11 +48,14 @@ my-extension/
   extension.json        清单，必须在根目录
   MyExtension.dll       运行入口（按 runtime.kind 可以是 .exe、.dll 或脚本）
   MyExtension.runtimeconfig.json
+  logo.png              可选：扩展的图标
   assets/pack.json      可选：随扩展分发的素材包
   assets/icons/...
 ```
 
 安装后，扩展的程序在工具数据目录的 `extensions/<标识>/<版本>/`（解压版为 `userdata\data\extensions\`），自己的数据在 `extensions/<标识>/data/`，日志在 `extensions/<标识>/logs/`，临时文件在 `extensions/<标识>/temp/`。
+
+**图标**：根目录的 `logo.png`，正方形，边长 64–1024 像素，不超过 256 KB，不用写进清单。它显示在扩展卡片、侧栏入口与扩展市场里；没有时显示名称的第一个字。
 
 ### 3.2 清单字段
 
@@ -590,9 +593,19 @@ while True:
 
 **检查升级**：用户打开“模块与扩展”页时检查，同一扩展每 10 分钟最多一次。发布版以标签结尾的三段版本号为准，标签请写成 `v<版本>`，与清单的 `version` 一致；直接安装仓库文件的以清单的 `version` 为准。
 
-### 12.4 安装与升级
+### 12.4 上架到扩展市场
 
-1. 用户在“模块与扩展”页粘贴仓库地址后按“安装”，或按“从本机选 ZIP”，也可以把 ZIP 放进扩展文件夹的 `inbox`（卡片底部“打开扩展文件夹”可以找到），在“待安装”里逐个“检查”。
+“模块与扩展”页的“更多扩展”列出审核过的扩展，名单在 [moongate-extensions](https://github.com/MinamiChiwa/moongate-extensions) 仓库。
+
+1. 扩展发布后，在该仓库填一张上架申请，只填仓库地址。
+2. 自动检查下载、清单与图标，并把用途和权限列在申请下面；没通过时按说明改好，回复 `重新检查`。清单里必须有 `descriptions`。
+3. 审核同意后自动进入名单。之后发新版不用再申请，名单每小时更新版本、名称、简介与图标；仓库里取不到可安装的扩展时暂时不列出。
+
+没有上架的扩展仍可以粘贴仓库地址安装。检查与更新由本仓库的 `scripts/maintenance/ExtensionMarket` 完成，与工具安装扩展用同一份代码。
+
+### 12.5 安装与升级
+
+1. 用户在“模块与扩展”页的“更多扩展”里按“安装”，或粘贴仓库地址后按“安装”，或按“从本机选 ZIP”，也可以把 ZIP 放进扩展文件夹的 `inbox`（卡片底部“打开扩展文件夹”可以找到），在“待安装”里逐个“检查”。
 2. 工具先在暂存区检查，显示名称、版本、来源、随安装给出的权限，以及装好后由用户决定的高风险权限。
 3. 用户确认后安装并启用。
 4. 版本更高为升级，沿用原来的启用状态与已授予的高风险权限；来源仓库与原来不同时，高风险权限回到关闭。同版本同内容不重复安装。
@@ -615,6 +628,7 @@ while True:
 |---|---|
 | `GET /api/v1/extensions` | 已安装扩展、运行状态、权限与待安装包 |
 | `POST /api/v1/extensions/previews` | 正文 `uploadId`、`inboxName` 或 `address`（GitHub 地址）之一，返回安装预览 |
+| `GET /api/v1/extensions/market` | 扩展市场的名单 |
 | `POST /api/v1/extensions/updates` | 检查从 GitHub 安装的扩展有没有新版本，返回扩展列表 |
 | `POST /api/v1/extensions/previews/{id}/install` | 按预览安装并启用 |
 | `POST /api/v1/extensions/{id}/enabled` | 正文 `enabled`，启用或停用 |
