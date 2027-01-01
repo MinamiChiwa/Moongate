@@ -7,6 +7,7 @@ using MabiTool.Infrastructure;
 // 用法（都在名单仓库的工作目录里运行）：
 //   check <地址> <说明文件>      检查一个扩展，把给作者看的说明写进文件；能上架时退出码为 0，不能为 2
 //   approve <所有者/仓库>        重新检查后加入 extensions.json；不能上架时退出码为 2
+//   remove <所有者/仓库>         从 extensions.json 里撤下；本来就没有时不改动
 //   refresh                      更新名单里全部扩展的版本、名称、简介与图标
 var token = Environment.GetEnvironmentVariable("GITHUB_TOKEN");
 using var source = new ExtensionRepositorySource(new GitHubAuthorization(token));
@@ -43,6 +44,11 @@ switch (args)
         Console.WriteLine("已加入：" + entry.Id + " " + entry.Version);
         return 0;
     }
+    case ["remove", var repository]:
+    {
+        if (market.Remove(list, repository) is { } updated) await File.WriteAllBytesAsync(MarketList.FileName, updated.Serialize());
+        return 0;
+    }
     case ["refresh"]:
     {
         if (await market.RefreshAsync(list, Console.WriteLine, CancellationToken.None) is { } updated)
@@ -50,7 +56,7 @@ switch (args)
         return 0;
     }
     default:
-        Console.Error.WriteLine("用法：check <地址> <说明文件> | approve <所有者/仓库> | refresh");
+        Console.Error.WriteLine("用法：check <地址> <说明文件> | approve <所有者/仓库> | remove <所有者/仓库> | refresh");
         return 1;
 }
 

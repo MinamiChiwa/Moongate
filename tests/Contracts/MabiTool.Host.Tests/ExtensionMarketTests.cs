@@ -107,6 +107,12 @@ public sealed class ExtensionMarketTests
         list = (await Refresh(list))!;
         Assert.Equal(("1.2.0", false), (list.Extensions[0].Version, list.Extensions[0].Hidden));
 
+        // 下架后不会被定时更新加回来。
+        var removed = Market().Remove(list, "Alice/Timer")!;
+        Assert.Equal(["bob.icons"], removed.Extensions.Select(x => x.Id));
+        Assert.Null(Market().Remove(removed, "alice/timer"));
+        Assert.Null(await Refresh(removed));
+
         // 网络不通时保持原样；长期没有变化时也每七天更新一次检查时间。
         github.BlockEverythingDirect();
         foreach (var mirror in ExtensionRepositorySource.BuiltInMirrors) github.Blocked.Add(mirror);

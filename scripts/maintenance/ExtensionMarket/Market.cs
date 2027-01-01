@@ -68,6 +68,10 @@ public sealed class Market(ExtensionRepositorySource source, TimeProvider time)
         Extensions = [.. list.Extensions.Where(x => x.Id != entry.Id && !Same(x.Repository, entry.Repository)), entry]
     };
 
+    /// <summary>从名单里撤下一个仓库的扩展；名单里没有它时为空。</summary>
+    public MarketList? Remove(MarketList list, string repository) => list.Extensions.Any(x => Same(x.Repository, repository))
+        ? list with { CheckedAt = time.GetUtcNow(), Extensions = [.. list.Extensions.Where(x => !Same(x.Repository, repository))] } : null;
+
     /// <summary>
     /// 逐个查看名单里的扩展：有新版本就更新条目，仓库里取不到能装的扩展时先隐藏、恢复后再显示，网络不通的保持原样。
     /// 名单没有变化时返回空；但每七天至少改一次检查时间，免得 GitHub 因仓库长期没有提交而停掉定时任务。
@@ -134,7 +138,7 @@ public sealed class Market(ExtensionRepositorySource source, TimeProvider time)
 
     // ---- 给作者与审核者看的说明 ----
 
-    /// <summary>检查结果的说明，作为评论发在上架申请下面。最后一行的标记记下检查过的仓库，同意上架时以它为准，事后改申请内容不会换成别的仓库。</summary>
+    /// <summary>检查结果的说明，作为评论发在上架申请下面。最后一行的标记记下检查过的仓库，同意与下架都以它为准，事后改申请内容不会换成别的仓库。</summary>
     public static string Describe(MarketCheck check)
     {
         if (check.Entry is not { } entry || check.Package is not { } package)
@@ -152,7 +156,7 @@ public sealed class Market(ExtensionRepositorySource source, TimeProvider time)
         if (permissions.Any(x => x.Risk == "high")) Row("**高风险权限**", $"**{Names(permissions.Where(x => x.Risk == "high"))}**");
         if (package.NetworkHosts is { Count: > 0 } hosts) Row("访问的网站", string.Join("、", hosts));
         Row("logo", entry.Logo is null ? "没有，显示名称的第一个字" : "有");
-        return text.Append("\n审核者贴上“同意上架”标签后自动进入名单。\n\n<!-- market:").Append(entry.Repository).Append(" -->").ToString();
+        return text.Append("\n审核的人在这里回复 `同意` 就会上架，以后要撤下时回复 `下架`。\n\n<!-- market:").Append(entry.Repository).Append(" -->").ToString();
     }
 
     /// <summary>作者写的文字只当普通文字显示：不能冒充标记、打断表格或提及别人。</summary>
