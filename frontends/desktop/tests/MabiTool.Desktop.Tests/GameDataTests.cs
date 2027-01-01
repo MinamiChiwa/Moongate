@@ -29,47 +29,7 @@ public sealed class GameDataTests
     private static GameDataStatus Fresh(GameDataSource source = GameDataSource.Connector, string? reason = null, bool stale = false,
         params GameDataConflict[] conflicts) => new(source, reason, At, stale, conflicts);
 
-    private static GameMission Mission(string title, int current, int goal, bool done, bool received) =>
-        new(title, "说明", current, goal, done, received, false);
-
     private static string Local(DateTimeOffset value) => value.ToLocalTime().ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-
-    // ---- 任务 ----
-
-    [AvaloniaFact]
-    public void MissionsListTodoFirstUnclaimedRewardsSeparatelyAndOnlyCountReceivedOnes()
-    {
-        var list = new GameMissionList(Fresh(), [Mission("甲", 0, 3, false, false), Mission("乙", 5, 5, true, false), Mission("丙", 1, 1, true, true),
-            Mission("丁", 2, 5, false, false)]);
-        var tab = CharacterMapper.MissionTab(list);
-        Assert.Equal(["甲", "丁"], tab.Todo.Select(line => line.Title));
-        Assert.Equal(["乙"], tab.Ready.Select(line => line.Title));
-        Assert.True(tab.Ready[0].Ready);
-        Assert.Equal(1, tab.ReceivedCount);
-        Assert.Equal("已领奖 1 项", tab.ReceivedText);
-        Assert.Equal("待办 2 · 可领奖 1 · 已领奖 1", tab.Summary);
-        Assert.Equal("0 / 3", tab.Todo[0].Progress);
-        Assert.False(tab.Unread);
-    }
-
-    [AvaloniaFact]
-    public void AHeldEmptyListKeepsTheOldMissionsMarkedAsOldDataAndAnUnreadListIsNotNoMissions()
-    {
-        var held = new GameMissionList(Fresh(reason: "gameCli.emptyHeld", stale: true), [Mission("甲", 0, 3, false, false)]);
-        var tab = CharacterMapper.MissionTab(held);
-        Assert.Single(tab.Todo);
-        Assert.StartsWith("旧数据", tab.Note.Text);
-        Assert.True(tab.Note.Dim);
-        Assert.Contains("保留上次结果", tab.Note.Detail);
-
-        var cleared = CharacterMapper.MissionTab(new GameMissionList(Fresh(), []));
-        Assert.False(cleared.Unread);
-        Assert.Equal("当前没有任务", cleared.Summary);
-        var unread = CharacterMapper.MissionTab(new GameMissionList(new(GameDataSource.None, "gameCli.disabled", null, false, []), null));
-        Assert.True(unread.Unread);
-        Assert.Equal("未读取", unread.Summary);
-        Assert.Contains("CLI 工具未启用", unread.Note.Detail);
-    }
 
     // ---- 缺省字段、昵称与称号、来源标注 ----
 
@@ -319,13 +279,6 @@ public sealed class GameDataTests
 
         model.IntentCommand.Execute("character.refresh");
         Assert.Equal(1, backend.CharacterRefreshes);
-
-        Assert.True(model.ShowDaily);
-        var daily = model.SelectedMission;
-        model.SelectMissionCommand.Execute("weekly");
-        Assert.True(model.ShowWeekly);
-        Assert.NotSame(daily, model.SelectedMission);
-        Assert.Same(model.Data.Weekly, model.SelectedMission);
 
         backend.Offline = true;
         backend.RaiseChanged();
@@ -698,14 +651,14 @@ public sealed class GameDataTests
         Assert.Equal(0, stub.Count(Query));
         Assert.Empty(backend.WantedGameDataTopics);
 
-        // 角色页可见：读货币（归背包页）与附近玩家（只供附近演奏字幕）以外的主题，进入页面带 Refresh；结果映射成角色页数据。
+        // 角色页可见：只读属性与环境（任务进度来自抓包，货币归背包页，附近玩家只供附近演奏字幕），进入页面带 Refresh；结果映射成角色页数据。
         backend.SetSurfaceVisible("character", true);
-        Assert.Equal(["environment", "growth-guide", "missions", "profile"], backend.WantedGameDataTopics);
+        Assert.Equal(["environment", "profile"], backend.WantedGameDataTopics);
         await Until(() => stub.GameDataQueries.Count >= 1, "角色页可见后发出数据查询");
         Assert.True(stub.Count(Query) >= 1);
         var first = stub.GameDataQueries[0];
         Assert.True(first.Refresh);
-        Assert.Equal(4, first.Topics.Count);
+        Assert.Equal(2, first.Topics.Count);
         await Until(() => backend.GetCharacter().Read == CharacterRead.Loaded, "读到角色数据");
         Assert.Equal("艾薇", backend.GetCharacter().Overview.Nickname);
 
@@ -723,6 +676,46 @@ public sealed class GameDataTests
         backend.SetSurfaceVisible("overlay.environment", false);
         backend.SetSurfaceVisible("overlay.nearby", false);
         Assert.Empty(backend.WantedGameDataTopics);
+    }
+
+    [AvaloniaFact]
+    public async Task ProgressIsReadOnlyWhileTheCharacterPageOrItsWidgetIsShownAndAMissingInterfaceIsNotProbedAgain()
+    {
+        const string route = "GET /api/v1/inventory/progress";
+        var (backend, stub) = await ConnectAsync();
+        await using var _ = backend;
+        var now = DateTimeOffset.UtcNow;
+        CharacterProgressView View(int silver) => new("account", new(1), now.AddHours(5), now.AddDays(3),
+            [new("1", "艾薇", true, now, new("silverCoin", "銀幣", silver, 100, false, now.AddMinutes(20)), null, null, [new(CharacterTasks.FieldBoss, CharacterTaskPeriod.Weekly, "open", 0, 1, null, null)])]);
+        stub.Progress = View(6);
+        stub.ResetCounters();
+        await Task.Delay(1000, TestContext.Current.CancellationToken);
+        Assert.Equal(0, stub.Count(route));
+        Assert.Same(ProgressBoardData.NotReadYet, backend.GetProgress());
+
+        backend.SetSurfaceVisible("overlay.progress", true);
+        await Until(() => backend.GetProgress().HasColumns, "浮窗显示后读到任务进度");
+        var board = backend.GetProgress();
+        Assert.Equal("6", board.Resources[0].Cells[0]!.Value);
+        Assert.Same(board, backend.GetProgress());
+        Assert.Equal(1, stub.Count(route));
+
+        // 离开再进入角色页：重新读取；内容没变时仍是同一个对象，界面不重建。
+        backend.SetSurfaceVisible("overlay.progress", false);
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
+        backend.SetSurfaceVisible("character", true);
+        await Until(() => stub.Count(route) >= 2, "进入角色页后重新读取");
+        Assert.Same(board, backend.GetProgress());
+        backend.SetSurfaceVisible("character", false);
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
+
+        // 读不到（接口没有了）时保留上次的结果，也不再探测。
+        stub.Progress = null;
+        backend.SetSurfaceVisible("overlay.progress", true);
+        await Until(() => stub.Count(route) >= 3, "再次显示后读取");
+        await Task.Delay(3500, TestContext.Current.CancellationToken);
+        Assert.Equal(3, stub.Count(route));
+        Assert.Same(board, backend.GetProgress());
     }
 
     [AvaloniaFact]

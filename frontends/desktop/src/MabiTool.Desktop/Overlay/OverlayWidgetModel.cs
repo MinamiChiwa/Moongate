@@ -106,6 +106,24 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
     public bool IsNowPlaying => Live && WidgetId == "performance.now-playing";
     public bool IsNearby => Live && WidgetId == "performance.nearby";
     public bool IsEnvironment => Live && WidgetId == "environment.info";
+    public bool IsProgress => Live && WidgetId == WidgetPlacement.ProgressWidget;
+    /// <summary>全部角色的任务进度，去掉了设置里取消勾选的行；只有“任务进度”元件读取。</summary>
+    public ProgressBoardData? Progress { get; private set; }
+    private ProgressBoardData? progressSource;
+    private IReadOnlyList<string>? hiddenRows;
+
+    /// <summary>版面里任务进度浮窗不显示的行（画布按摆放数据写入）；变了才重排。</summary>
+    public IReadOnlyList<string>? HiddenRows
+    {
+        get => hiddenRows;
+        set
+        {
+            if ((value ?? []).SequenceEqual(hiddenRows ?? [])) return;
+            hiddenRows = value?.ToArray();
+            Progress = progressSource?.Without(hiddenRows);
+            Raise(nameof(Progress));
+        }
+    }
     public bool IsReadiness => Live && WidgetId == "rooms.readiness";
     public bool IsColor => Live && WidgetId == "color.current";
     public bool IsDps => Live && WidgetId == "combat.dps";
@@ -498,6 +516,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         : WidgetId is "performance.now-playing" or "rooms.readiness" ? "music"
         : WidgetId == "color.current" ? "color"
         : WidgetId == "environment.info" ? "overlay.environment"
+        : WidgetId == WidgetPlacement.ProgressWidget ? "overlay.progress"
         : WidgetId == "performance.nearby" ? "overlay.nearby"
         : WidgetId.StartsWith("life.", StringComparison.Ordinal) ? "overlay.life" : null;
     private bool stale, shownReported;
@@ -541,6 +560,7 @@ public sealed class OverlayWidgetModel : ObservableObject, IDisposable
         if (first || WidgetId == "rooms.readiness") changed |= Swap<RoomsPageData>(Rooms!, backend.GetRooms(), value => Rooms = value);
         if (first || WidgetId == "color.current") changed |= Swap<ColorPageData>(Color!, backend.GetColor(), value => Color = value);
         if (first || WidgetId == "environment.info") changed |= Swap<EnvironmentView>(Environment!, backend.GetEnvironment(), value => Environment = value);
+        if (WidgetId == WidgetPlacement.ProgressWidget) changed |= Swap<ProgressBoardData>(progressSource!, backend.GetProgress(), value => { progressSource = value; Progress = value.Without(hiddenRows); });
         if (first || WidgetId == "performance.nearby") changed |= Swap<NearbyView>(Nearby!, backend.GetNearby(), value => { Nearby = value; nearbyCaption.Observe(value); });
         var notice = Notice;
         changed |= !Equals(notice, shownNotice);

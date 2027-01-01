@@ -2,7 +2,7 @@ namespace MabiTool.GameIconExtractor;
 
 /// <summary>
 /// 一个随包图标：<see cref="Group"/>/<see cref="Key"/>.png。<see cref="Origin"/> 是客户端资源路径（相对 Assets/PatchableAssets/），
-/// 为空时由 <see cref="DrawnIcons"/> 按矢量形状自绘。<see cref="Glyph"/> 为真表示白色字形（界面按主题着色），否则为彩色图标原样显示。
+/// 为空时由 <see cref="DrawnIcons"/> 按矢量形状自绘，以 <see cref="IconManifest.PlayerAssets"/> 开头的为预先放入输出目录的图片。<see cref="Glyph"/> 为真表示白色字形（界面按主题着色），否则为彩色图标原样显示。
 /// <see cref="Names"/> 是游戏原文名称（生活技能与货币按名称对应图标），<see cref="MoneyTypes"/> 是该图标对应的钱包货币类型。
 /// </summary>
 internal sealed record IconSpec(string Group, string Key, string Role, string? Origin, bool Glyph = true,
@@ -21,6 +21,10 @@ internal static class IconManifest
     private const string I64 = "UI/Sprites/Common/Icon64/";
     private const string I256 = "UI/Sprites/Common/Icon256/";
     private const string Life = "UI/Sprites/LivingSkill/";
+    /// <summary>
+    /// 客户端主资源文件里的图（不在资源包里，本工具读不了）：用 UnityPy 按精灵名导出、居中补成 64×64 PNG 放进输出目录，本工具只登记来源、长度与哈希。
+    /// </summary>
+    public const string PlayerAssets = "MabinogiMobile_Data/resources.assets#";
     private const string Item = "Icons/CommonIcon/Item_Icon/";
 
     private static string Coin(string name, int side = 64) => $"{Item}{name}_Textures/{name}_{side}.png";
@@ -68,6 +72,14 @@ internal static class IconManifest
         new("mission", "weekly", "周常", I64 + "Icon64_Calendar_W.png"),
         new("mission", "ready", "已完成待领奖", I64 + "Icon64_GiftSelect.png"),
         new("mission", "growth", "成长指南", I64 + "Icon64_LevelUp2.png"),
+        // 任务进度（角色页与“任务进度”浮窗的各项）
+        new("mission", "weekdayDungeon", "週幾地下城", I64 + "Icon64_DailyDungeon.png"),
+        new("mission", "deepDungeon", "深層地下城", "UI/Sprites/CommonIcon/Icon_Pass_Deep.png"),
+        new("mission", "dimensionHole", "黑色坑洞", "UI/Sprites/Map/MapMarker_DimensionHole_Icon.png"),
+        new("mission", "summonCircle", "召喚結界", PlayerAssets + "Icon64_BFMission_SummonCircle"),
+        new("mission", "fieldBoss", "野外首領", I64 + "Icon64_FieldBoss.png"),
+        new("mission", "abyssDungeon", "深淵", PlayerAssets + "Icon64_AbyssDungeon"),
+        new("mission", "raid", "團隊副本", "Sprites/MapMarker/MapMarkerIcon_Boss_Raid.png"),
         // 周边
         new("surroundings", "area", "区域", I64 + "Icon64_MapTown.png"),
         new("surroundings", "channel", "频道", I64 + "Icon64_ChatChannelSelect.png"),
@@ -149,7 +161,8 @@ internal static class IconManifest
         // 货币（客户端 MoneyInfo 表的 DisplayName 与 IconPath，取 64 像素版本；金币只有 128 像素，缩到 64）
         new("currency", "gold", "金币", Coin("Coin_Gold", 128), false, ["金幣"], ["Gold"]),
         new("currency", "silverCoin", "银币", Coin("Coin_SilverCoin"), false, ["銀幣"], ["SilverCoin"]),
-        new("currency", "passDeep", "魔族贡品", Coin("Item_PassDeep"), false, ["魔族貢品"], ["Pass_Deep"]),
+        // 取游戏资源栏用的那张（一只兽首）；道具图是一堆骨头，缩到 20 像素左右看不清。
+        new("currency", "passDeep", "魔族贡品", PlayerAssets + "Icon_Resource_Pass_Deep", false, ["魔族貢品"], ["Pass_Deep"]),
         new("currency", "heartToken", "爱心币", Coin("Coin_SouthRegionToken"), false, ["愛心幣"], ["Coin_SouthRegionToken"]),
         new("currency", "guildCoin", "公会币", Coin("Token_Guild"), false, ["公會幣"], ["GuildCoin"]),
         new("currency", "catToken", "喵币", Coin("Coin_CatToken"), false, ["喵幣"], ["Coin_CatToken"]),

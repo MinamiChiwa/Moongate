@@ -7,14 +7,13 @@ namespace MabiTool.Desktop.Pages.Character;
 
 /// <summary>
 /// 角色信息页模型（人物与成长；货币在背包页）：数据来自后端适配层按页面可见性读取的 CLI 工具数据（可见处 <c>character</c>，进入页面读取一次，
-/// 之后环境与附近每 5 秒、属性/任务每 30 秒、成长指南每 60 秒），“刷新”按钮发 <c>character.refresh</c>。页面只做显示：任务按日常与周常两个页签，
-/// 页签选择是界面上的显示选择。“装备”卡的数据另由 <see cref="IDesktopBackend.GetEquipment"/> 给出（抓包，同一可见处与刷新），
+/// 之后环境与附近每 5 秒、属性每 30 秒），“刷新”按钮发 <c>character.refresh</c>。页面只做显示。“装备”卡的数据另由 <see cref="IDesktopBackend.GetEquipment"/> 给出（抓包，同一可见处与刷新），
 /// 各槽位的展开状态按槽位记在这里，数据刷新时保留。
 /// </summary>
 public sealed class CharacterPageModel : BackendPageModel<CharacterPageData>
 {
-    private bool weekly;
     private EquipmentCardData equipment;
+    private ProgressBoardData progress;
     private readonly Dictionary<int, EquipmentSlotItem> slotItems = [];
     private readonly HashSet<int> expandedSlots = [];
 
@@ -25,19 +24,13 @@ public sealed class CharacterPageModel : BackendPageModel<CharacterPageData>
 
     public CharacterPageModel(IDesktopBackend backend) : base(backend, source => source.GetCharacter())
     {
-        SelectMissionCommand = new RelayCommand(tab =>
-        {
-            var next = tab as string == "weekly";
-            if (next == weekly) return;
-            weekly = next;
-            Raise(nameof(ShowWeekly));
-            Raise(nameof(ShowDaily));
-            Raise(nameof(SelectedMission));
-        });
         shownNotice = CapabilityNotice;
-        equipment = backend.GetEquipment();
+        equipment = backend.GetEquipment(); progress = backend.GetProgress();
         SyncEquipment();
     }
+
+    /// <summary>任务进度卡的数据：同一账户全部角色（抓包记下、存在本机），与“任务进度”浮窗是同一份。</summary>
+    public ProgressBoardData Progress => progress;
 
     /// <summary>装备卡的数据（来源、未读取原因、文字表说明与汇总）。</summary>
     public EquipmentCardData Equipment => equipment;
@@ -64,14 +57,6 @@ public sealed class CharacterPageModel : BackendPageModel<CharacterPageData>
         EquipmentSlots.Sync(items);
     }
 
-    public ICommand SelectMissionCommand { get; }
-
-    public bool ShowWeekly => weekly;
-    public bool ShowDaily => !weekly;
-
-    /// <summary>当前页签的任务。</summary>
-    public MissionTabView SelectedMission => weekly ? Data.Weekly : Data.Daily;
-
     public bool HasStatus => Data.Status.Length > 0;
 
     /// <summary>刷新按钮：后端已连接且读到过数据接口时可点；样本、离线或后端没有数据接口时停用。</summary>
@@ -97,14 +82,14 @@ public sealed class CharacterPageModel : BackendPageModel<CharacterPageData>
     {
         var next = CapabilityNotice;
         var nextEquipment = Backend.GetEquipment();
-        if (next == shownNotice && ReferenceEquals(nextEquipment, equipment)) return false;
+        if (next == shownNotice && ReferenceEquals(nextEquipment, equipment) && ReferenceEquals(Backend.GetProgress(), progress)) return false;
         shownNotice = next;
         return true;
     }
 
     protected override void OnDataChanged()
     {
-        shownNotice = CapabilityNotice;
+        shownNotice = CapabilityNotice; progress = Backend.GetProgress();
         var next = Backend.GetEquipment();
         if (ReferenceEquals(next, equipment)) return;
         equipment = next;

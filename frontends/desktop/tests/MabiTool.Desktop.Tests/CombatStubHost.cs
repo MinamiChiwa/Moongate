@@ -73,6 +73,9 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
     /// <summary>游戏数据查询的答案（所有主题一并回）；为空时接口回 404（旧宿主）。</summary>
     public GameDataSnapshot? GameData { get { lock (gate) return gameData; } set { lock (gate) gameData = value; } }
     private GameDataSnapshot? gameData;
+    /// <summary>任务进度接口的返回；为空时 404（旧宿主没有这个接口）。</summary>
+    public CharacterProgressView? Progress { get { lock (gate) return progress; } set { lock (gate) progress = value; } }
+    private CharacterProgressView? progress;
 
     /// <summary>
     /// 收到的游戏数据查询，按先后记录（取值时的副本）。请求计数在进入处理之前就加一，查询在处理里才记入，
@@ -302,6 +305,7 @@ internal sealed partial class CombatStubHost : HttpMessageHandler
                 case ("POST", "/api/v1/game/data/query"):
                     gameDataQueries.Add(JsonSerializer.Deserialize<GameDataQuery>(content!.ReadAsStream(), ContractJson.Options)!);
                     return gameData is { } data ? Json(data) : NotFound();
+                case ("GET", "/api/v1/inventory/progress"): return progress is { } board ? Json(board) : NotFound();
                 case ("POST", "/api/v1/game/connector/score-support/query"):
                 {
                     var ids = JsonSerializer.Deserialize<GameScoreSupportQuery>(content!.ReadAsStream(), ContractJson.Options)!.ScoreIds;

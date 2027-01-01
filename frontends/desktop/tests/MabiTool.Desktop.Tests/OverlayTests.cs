@@ -123,7 +123,7 @@ public sealed class OverlayTests
     }
 
     [AvaloniaFact]
-    public void NewPlacementsStartUnlockedWhileOldFilesDefaultsAndReopenKeepTheirLock()
+    public void NewAndReopenedPlacementsStartUnlockedWhileOldFilesAndDefaultsKeepTheirLock()
     {
         var path = Path.Combine(Path.GetTempPath(), $"moongate-layout-{Guid.NewGuid():N}.json");
         try
@@ -145,10 +145,16 @@ public sealed class OverlayTests
             store.Flush();
             Assert.False(new OverlayLayoutStore(path).Active.Widgets.Single(widget => widget.WidgetId == "combat.skills").Locked);
 
-            // 在浮窗上关闭后重新打开保持关闭前的锁状态。
+            // 重启工具恢复的浮窗保持原来的锁状态；玩家关闭后自己再打开的默认解锁，可以直接拖动摆放。
             store.Close(dps);
+            Assert.True(dps.Locked);
             Assert.Same(dps, store.Place("combat.dps"));
-            Assert.Equal((false, true), (dps.Closed, dps.Locked));
+            Assert.Equal((false, false), (dps.Closed, dps.Locked));
+            dps.Locked = true;
+            store.Commit();
+            store.Flush();
+            Assert.True(new OverlayLayoutStore(path).Active.Widgets.Single(widget => widget.WidgetId == "combat.dps").Locked);
+            skills.Locked = true;
             store.Close(skills);
             store.Reopen(skills);
             Assert.Equal((false, false), (skills.Closed, skills.Locked));

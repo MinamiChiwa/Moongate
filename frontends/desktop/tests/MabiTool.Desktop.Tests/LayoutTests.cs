@@ -99,7 +99,7 @@ public sealed class LayoutTests
         foreach (var widget in shell.Catalog.Modules.Where(module => module.Origin == ModuleOrigin.BuiltIn).SelectMany(module => module.Widgets))
         {
             var placement = store.Place(widget.Id);
-            var size = minimum ? OverlayWidgetSizes.MinimumOf(widget) : OverlayWidgetSizes.DefaultOf(widget)!.Value * 1.5;
+            var size = minimum ? OverlayWidgetSizes.MinimumOf(widget) : (OverlayWidgetSizes.DefaultOf(widget) ?? OverlayWidgetSizes.MinimumOf(widget)) * 1.5;
             (placement.Width, placement.Height) = (size.Width, size.Height);
         }
         store.Commit();
@@ -132,7 +132,10 @@ public sealed class LayoutTests
                         var view = new Rect(scroller.Bounds.Size).TransformToAABB(scroller.TransformToVisual(frame)!.Value);
                         if (!view.Inflate(1).Contains(rect)) continue;
                     }
-                    if (!inner.Contains(rect)) problems.Add($"「{text.Text}」{rect} 超出外框 {inner}");
+                    // 任务进度用的内边距比外框小（第一行与右上角的按钮同高），按它自己的范围检查；它的范围仍在外框之内。
+                    var area = text.GetVisualAncestors().OfType<MabiTool.Desktop.Pages.Character.ProgressBoard>().FirstOrDefault() is { } board
+                        ? new Rect(frame.Bounds.Size).Deflate(4).Intersect(new Rect(board.Bounds.Size).TransformToAABB(board.TransformToVisual(frame)!.Value).Inflate(1)) : inner;
+                    if (!area.Contains(rect)) problems.Add($"「{text.Text}」{rect} 超出外框 {inner}");
                 }
             }
             Assert.True(problems.Count == 0, string.Join("；", problems));

@@ -615,12 +615,7 @@
   <sys:String x:Key="CH.Stats">屬性</sys:String>
   <sys:String x:Key="CH.Paladin">聖職屬性</sys:String>
   <sys:String x:Key="CH.Skills">生活技能</sys:String>
-  <sys:String x:Key="CH.Missions">任務</sys:String>
-  <sys:String x:Key="CH.Daily">日常</sys:String>
-  <sys:String x:Key="CH.Weekly">週常</sys:String>
-  <sys:String x:Key="CH.Todo">待辦</sys:String>
-  <sys:String x:Key="CH.Ready">已完成，待領獎</sys:String>
-  <sys:String x:Key="CH.Growth">成長指南</sys:String>
+  <sys:String x:Key="CH.Progress">任務進度</sys:String>
   <sys:String x:Key="CH.Surroundings">周邊</sys:String>
   <sys:String x:Key="CH.EnvChannel">頻道</sys:String>
   <sys:String x:Key="CH.EnvArea">區域</sys:String>

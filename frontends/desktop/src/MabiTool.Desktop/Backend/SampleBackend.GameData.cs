@@ -39,9 +39,6 @@ public sealed partial class SampleBackend
     {
         var now = DateTimeOffset.Now;
         var status = new GameDataStatus(GameDataSource.Connector, null, now, false, []);
-        GameMission Mission(string title, string description, int current, int goal, bool done, bool received) =>
-            new(title, description, current, goal, done, received, false);
-        GameMissionList Missions(params GameMission[] items) => new(status, items);
         return characterSample ??= new("sample",
             new(status, new("艾薇", "樂團的新星", "愛麗沙", 65, "魔法師",
                 [new("CombatScore", "戰鬥力", 32503), new("LivingScore", "生活力", 16369), new("AttackPower", "攻擊力", 15959),
@@ -52,11 +49,7 @@ public sealed partial class SampleBackend
                 [new("日常採集", 18, 3286, 3725), new("伐木", 28, 19378, 21040), new("釣魚", 22, 9293, 12180), new("料理", 19, 2812, 4875),
                  new("鍊金術", 10, null, null)])),
             new(status, [new("金幣", 12345678), new("銀幣", 1520), new("魔族貢品", 87)]),
-            new(Missions(Mission("擊敗哥布林", "擊敗 20 隻哥布林", 12, 20, false, false), Mission("採集原木", "採集 30 個原木", 30, 30, true, false),
-                    Mission("演奏一次", "在營火旁演奏一首樂曲", 1, 1, true, true), Mission("完成副本", "通關任一副本", 0, 1, false, false)),
-                Missions(Mission("本週討伐", "討伐 100 隻怪物", 64, 100, false, false), Mission("本週演奏", "演奏 10 次", 10, 10, true, true))),
-            new(status, false, null, [new("每日副本", "Daily", true, false, 1, null), new("每週團隊副本", "Weekly", true, true, 0, null),
-                new("深淵挑戰", "Weekly", false, null, null, "角色等級達 70")]),
+            null, null,
             new(new(GameDataSource.Connector, null, now, false, []), new("庫漢", "庫漢", 12.0674438, 52.9489059, "Sunny", "2968-6-08 13:13",
                 new(false, false, true, string.Empty, false))),
             new(status, [new("愛麗沙", "新手冒險家", 6.2, 41, "劍士", false, false, false, false, false,

@@ -16,6 +16,8 @@ public static class OverlayWidgetSizes
     {
         ["performance.now-playing"] = (new(272, 104), new(176, 104)),
         ["performance.nearby"] = (new(304, 48), new(168, 48)),
+        // 任务进度：宽高随角色数与任务数变化，没有默认尺寸，按内容显示；玩家拉过大小后整张表等比缩放，并按宽高换竖排或横排，最小高度按横排定。
+        ["character.progress"] = (default, new(260, 130)),
         ["environment.info"] = (new(256, 104), new(176, 92)),
         ["rooms.readiness"] = (new(312, 344), new(248, 232)),
         ["color.current"] = (new(288, 232), new(200, 120)),
@@ -39,9 +41,9 @@ public static class OverlayWidgetSizes
         ["life.queue"] = (new(280, 168), new(200, 132))
     };
 
-    /// <summary>元件的默认尺寸；扩展元件没有声明时为空（按内容的自然尺寸显示）。</summary>
+    /// <summary>元件的默认尺寸；没有声明（扩展元件）或登记为随内容变化时为空，按内容的自然尺寸显示。</summary>
     public static Size? DefaultOf(WidgetDescriptor widget) =>
-        widget.DefaultSize ?? (BuiltIn.TryGetValue(widget.Id, out var sizes) ? sizes.Default : null);
+        widget.DefaultSize ?? (BuiltIn.TryGetValue(widget.Id, out var sizes) && sizes.Default != default ? sizes.Default : null);
 
     public static Size MinimumOf(WidgetDescriptor widget) =>
         widget.MinimumSize ?? (BuiltIn.TryGetValue(widget.Id, out var sizes) ? sizes.Minimum : FallbackMinimum);
