@@ -11,9 +11,10 @@ namespace MabiTool.Providers.TwObservation.Inventory;
 /// <param name="StoppedAt">读取停止处的根字段名（其后的字段未读，见 <see cref="ClientInventoryDecoder.DecodeLogin"/>）；读到帧尾时为空。</param>
 /// <param name="Wallet">登录数据里的钱包与补充时间（停止处之后按 <see cref="LoginWalletLocator"/> 定位）；读到帧尾时直接取根字段。</param>
 /// <param name="Equipment">登录数据里的装备槽、槽位强化与开启唯一符文词条的装备；根字段里没有装备槽时为空。</param>
+/// <param name="Progress">登录数据里的任务进度原始读数（见 <see cref="LoginProgressLocator"/>）；钱包或补充时间没有定位到时为空。</param>
 public sealed record DecodedInventoryLogin(UInt64String CharacterId, IReadOnlyList<InventoryItem> Items,
     IReadOnlyList<InventoryCoverage> Coverage, UInt64String? Gold, string BodySha256, string? StoppedAt = null, LoginWallet? Wallet = null,
-    InventoryEquipmentChange? Equipment = null);
+    InventoryEquipmentChange? Equipment = null, LoginProgress? Progress = null);
 public sealed record InventoryUpdateLayout(string Category, InventoryContainer Container, string WireType,
     InventoryDeltaKind Kind, string? KeyType = null, bool Repeated = false, bool Collection = false);
 public sealed record DecodedInventoryUpdate(IReadOnlyList<InventoryDelta> Changes);
@@ -24,8 +25,10 @@ public sealed class ClientInventoryDecoder
     public const int MaximumBodyBytes = 16 * 1024 * 1024;
     private readonly JsonElement types;
     private readonly InventoryWireSchema wire;
-    public ClientInventoryDecoder(JsonElement schema)
+    private readonly IReadOnlyList<string> abyssTypes;
+    public ClientInventoryDecoder(JsonElement schema, IReadOnlyList<string>? abyssTypes = null)
     {
+        this.abyssTypes = abyssTypes ?? WalletProtocol.AbyssRaidTypes;
         if (!schema.TryGetProperty("types", out var source) || source.ValueKind != JsonValueKind.Object || source.EnumerateObject().Count() > 4096)
             throw new InvalidDataException("inventory.schemaInvalid");
         types = source.Clone(); wire = new(types);
@@ -55,7 +58,7 @@ public sealed class ClientInventoryDecoder
             if (character is null or 0) throw new InvalidDataException("inventory.characterInvalid");
             var rootFields = root.Fields ?? throw new InvalidDataException("inventory.rootInvalid");
             // 钱包、补充时间与 JamItem：顺序读取停在 Quest 时按整段类型化读取定位（LoginWalletLocator）；读到帧尾的构建直接取根字段。
-            var located = stoppedAt is not null ? LoginWalletLocator.Locate(body, wire, RootType, reader.Offset, cancellation)
+            var located = stoppedAt is not null ? LoginWalletLocator.Locate(body, wire, RootType, reader.Offset, abyssTypes, cancellation)
                 : new LocatedLogin(new LoginWallet(root.Field("Wallet") is { } direct ? WalletValues(direct) : null, null, null,
                     root.Field("Wallet") is null ? "inventory.walletNotFound" : null, "inventory.refillNotFound"), null, null);
             var domains = rootFields.Where(p => IsInventory(p.Key)).ToList();
@@ -113,7 +116,8 @@ public sealed class ClientInventoryDecoder
             UInt64String? gold = located.Wallet.Values is { } wallet && wallet.TryGetValue("goldPaid", out var paid) && wallet.TryGetValue("goldFree", out var free)
                 ? new(checked(paid + free)) : null;
             return new(new(character.Value), items, coverage, gold, Convert.ToHexStringLower(SHA256.HashData(body)), stoppedAt, located.Wallet,
-                LoginEquipment(rootFields));
+                LoginEquipment(rootFields), stoppedAt == "Quest" && located.Anchors is { } anchors
+                    ? LoginProgressLocator.Locate(body, wire, wire.Type(RootType).Fields, reader.Offset, anchors, cancellation) : null);
         }
         catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidOperationException or OverflowException)
         { throw new InvalidDataException("inventory.schemaOrBodyInvalid", error); }
@@ -153,6 +157,15 @@ public sealed class ClientInventoryDecoder
         }
         catch (Exception error) when (error is ArgumentException or KeyNotFoundException or InvalidOperationException or OverflowException)
         { throw new InvalidDataException("inventory.schemaOrBodyInvalid", error); }
+    }
+    /// <summary>按参数类型依次读出一条方法消息；必须恰好读到末尾。</summary>
+    internal IReadOnlyList<InventoryWireValue> DecodeArguments(byte[] body, InventoryProtocolMethod method)
+    {
+        CheckBody(body);
+        var reader = new InventoryWireReader(body, wire);
+        var values = method.Parameters.Select(parameter => reader.Value(parameter)).ToArray();
+        reader.EnsureEnd();
+        return values;
     }
     private static InventoryEquipmentSlot Slot(InventoryWireValue key, InventoryWireValue value)
     {

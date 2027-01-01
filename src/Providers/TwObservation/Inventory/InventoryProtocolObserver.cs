@@ -26,9 +26,12 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
     /// <summary>只读出账户主角色、还不知道游戏账户编号时的账户 ID 前缀（与 <c>InventoryResources.MasterAccountPrefix</c> 一致）。</summary>
     public const string MasterAccountPrefix = "master-";
     private readonly ClientInventoryDecoder decoder = layout.CreateDecoder();
-    private readonly WalletDecoder wallet = WalletProtocol.CreateDecoder(layout.Opcodes, layout.Resources);
+    private readonly WalletDecoder wallet = WalletProtocol.CreateDecoder(layout.Opcodes, layout.Resources, layout.AbyssRaidTypes);
     private readonly Dictionary<(string Category, InventoryContainer Container, string Key), InventoryItem> records = [];
     private DecodedInventoryLogin? pending;
+    // 任务进度：登录数据解码后建立，变化消息直接应用（等待身份期间也一样，不占用暂存队列）；已发出的读数没变时不重复发帧。
+    private CharacterProgressTracker? tasks;
+    private CharacterProgressReading? sentTasks;
     private InventoryIdentity? identity;
     // 装备栏：登录数据给出时才有基线（equipmentKnown），之后按装备槽增量更新；已装备标记随装备槽变化同步到装备条目。
     private readonly Dictionary<int, InventoryEquipmentSlot> slots = [];
@@ -56,6 +59,7 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
                 catch (Exception error) when (error is InvalidDataException or OverflowException or ArgumentException)
                 { Emit(InventoryFrameKind.Invalidated, mono, utc, [], [], "inventory.protocolInvalid"); return; }
                 pendingAt = mono;
+                tasks = pending.Progress is { } progress ? new(progress, pending.Wallet, utc) : null;
                 ResolveByMaster(mono, utc); return;
             }
             if ((uint)code == layout.Protocol.Profile)
@@ -101,6 +105,7 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
                 if (identity is not null) ApplyUpdate(code, body, mono, utc);
                 return;
             }
+            if (layout.Methods.TryGetValue((uint)code, out var task) && CharacterProgressTracker.Handles(task)) { ApplyTask(task, body, mono, utc); return; }
             // 负重、工具槽等复制帧（布局登记了协议号但没有逐件方法）不改变条目：跳过，不撤销当前库存；装备槽另有方法，见 ApplyEquipment。
             // 台服 2026-11-15 实采中这类帧每分钟数十次，此前一律按 inventory.updateUnsupported 撤销，完整同步发出后即被作废。
             if (!layout.Methods.ContainsKey((uint)code)) return;
@@ -116,6 +121,18 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
         catch (Exception error) when (error is InvalidDataException or OverflowException or ArgumentException)
         { Reset("inventory.protocolInvalid", mono, utc); }
     }
+    private void ApplyTask(InventoryProtocolMethod method, byte[] body, double mono, DateTimeOffset utc)
+    {
+        if (tasks is null) return;
+        tasks.Apply(method, body, decoder, utc);
+        if (identity is null || tasks.Read(layout.Resources?.Progress, utc) is not { } reading || Same(reading, sentTasks)) return;
+        sentTasks = reading;
+        Emit(InventoryFrameKind.Delta, mono, utc, [], [], progress: reading);
+    }
+    // 只比较次数：野外首領开放时间等与进度无关的更新也会刷新读取时刻，不为它发帧。跨过重置后次数相同也要发，读取时刻才会更新。
+    private static bool Same(CharacterProgressReading reading, CharacterProgressReading? sent) => sent is not null && reading.Tasks.Count == sent.Tasks.Count &&
+        reading.Tasks.Zip(sent.Tasks).All(pair => pair.First with { ObservedAt = pair.Second.ObservedAt } == pair.Second &&
+            !(sent.DailyResetAt > pair.Second.ObservedAt && sent.DailyResetAt <= pair.First.ObservedAt));
     /// <summary>等待身份期间暂存的增量帧上限。</summary>
     public const int MaximumQueuedUpdates = 512;
     private readonly List<(int Code, byte[] Body, double Mono, DateTimeOffset Utc)> queued = [];
@@ -240,7 +257,7 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
         foreach (var item in pending.Equipment?.Enhancements ?? []) enhancements[item.SlotType] = item.Data.GetRawText();
         uniqueRunes = UniqueKey(pending.Equipment?.UniqueRuneEnabled ?? []);
         Emit(InventoryFrameKind.Full, mono, utc, pending.Items, [], gold: pending.Gold, hash: pending.BodySha256, resources: wallet.Login(pending.Wallet, utc),
-            equipment: pending.Equipment);
+            equipment: pending.Equipment, progress: sentTasks = tasks?.Read(layout.Resources?.Progress, utc));
         pending = null;
         var updates = queued.ToArray(); queued.Clear();
         foreach (var (code, body, at, atUtc) in updates) ApplyUpdate(code, body, at, atUtc);
@@ -248,14 +265,14 @@ public sealed class InventoryProtocolObserver(string session, ObservationSource 
     public void Reset(string reason, double mono, DateTimeOffset utc)
     {
         if (Generation != 0 && (identity is not null || pending is not null)) Emit(InventoryFrameKind.Invalidated, mono, utc, [], [], reason);
-        records.Clear(); pending = null; identity = null; coverage = []; queued.Clear(); byMaster = false; master = null;
+        records.Clear(); pending = null; identity = null; tasks = null; sentTasks = null; coverage = []; queued.Clear(); byMaster = false; master = null;
         slots.Clear(); enhancements.Clear(); uniqueRunes = string.Empty; equipmentKnown = false;
     }
     private void Emit(InventoryFrameKind kind, double mono, DateTimeOffset utc, IReadOnlyList<InventoryItem> items,
         IReadOnlyList<InventoryDelta> changes, string? reason = null, UInt64String? gold = null, string? hash = null,
-        IReadOnlyList<InventoryResourceChange>? resources = null, InventoryEquipmentChange? equipment = null) =>
+        IReadOnlyList<InventoryResourceChange>? resources = null, InventoryEquipmentChange? equipment = null, CharacterProgressReading? progress = null) =>
         publish(new(1, source, session, new(Generation), new(++sequence), utc, mono, kind, identity, items, changes, coverage, gold, reason, hash,
-            Resources: resources, Equipment: equipment));
+            Resources: resources, Equipment: equipment, Progress: progress));
 }
 
 /// <summary>

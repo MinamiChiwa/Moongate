@@ -26,7 +26,8 @@ public sealed record InventoryFrame(int SchemaVersion, ObservationSource Source,
     OpenEnum<InventoryFrameKind> Kind, InventoryIdentity? Identity, IReadOnlyList<InventoryItem> Items,
     IReadOnlyList<InventoryDelta> Changes, IReadOnlyList<InventoryCoverage> Coverage, UInt64String? Gold = null,
     string? Reason = null, string? BodySha256 = null, UInt64String? BindingRevision = null,
-    IReadOnlyList<InventoryResourceChange>? Resources = null, InventoryEquipmentChange? Equipment = null);
+    IReadOnlyList<InventoryResourceChange>? Resources = null, InventoryEquipmentChange? Equipment = null,
+    CharacterProgressReading? Progress = null);
 /// <summary>
 /// 钱包资源的一次观察，随库存帧附带（<see cref="InventoryFrame.Resources"/>；完整同步帧带登录数据里读到的全部钱包数值，增量帧带变化消息）。<see cref="Key"/> 是钱包字段名（如 goldFree、silverCoin、passDeep），
 /// 深渊副本货币为 <c>abyssRaid:</c> 加 AbyssRaidMoneyType 名称。<see cref="Value"/> 是登录数据或变化消息给出的当前值；
@@ -161,6 +162,7 @@ public static class InventoryResources
         new(AbyssPrefix + "FossilofAbyss", "FossilofAbyss", false), new(AbyssPrefix + "FossilofAbyssHard", "FossilofAbyssHard", false),
         new(AbyssPrefix + "FossilofAbyssBari", "FossilofAbyssBari", false), new(AbyssPrefix + "FossilofAbyssAncient", "FossilofAbyssAncient", false),
         new(AbyssPrefix + "AbyssBariToken", "AbyssBariToken", false), new(AbyssPrefix + "FossilofAbyssRunda", "FossilofAbyssRunda", false),
+        new(AbyssPrefix + "FossilofAbyssRundaExtend", "FossilofAbyssRundaExtend", false),
         new(AbyssPrefix + "RaidGlasgavelenToken", "RaidGlasgavelenToken", false), new(AbyssPrefix + "RaidTabhartasToken", "RaidTabhartasToken", false),
         new(AbyssPrefix + "RaidTabhartasKillToken", "RaidTabhartasKillToken", false), new(AbyssPrefix + "RaidGairechToken", "RaidGairechToken", false),
     }.Select(d => d with { Scope = ScopeOf(d.Key) });
